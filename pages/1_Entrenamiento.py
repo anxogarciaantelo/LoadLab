@@ -2539,7 +2539,14 @@ with tab_ses:
                                     col_f = next((c for c in df.columns if str(c).strip().lower() == col_fecha_config.strip().lower()), None)
                                     if not col_f: col_f = next((c for c in df.columns if 'marca temporal' in str(c).lower() or 'activity date' in str(c).lower() or 'date' in str(c).lower() or 'fecha' in str(c).lower()), None)
                                     if col_f:
-                                        df['FECHA_TEMP'] = pd.to_datetime(df[col_f], errors='coerce').dt.strftime('%Y-%m-%d')
+                                        def _parsear_fecha(val):
+                                            if pd.isna(val): return pd.NaT
+                                            if isinstance(val, (pd.Timestamp, datetime, date)): return pd.to_datetime(val)
+                                            s = str(val).strip()
+                                            es_iso = len(s) >= 10 and s[:4].isdigit() and s[4] in ('-', '/')
+                                            return pd.to_datetime(s, dayfirst=not es_iso, errors='coerce')
+
+                                        df['FECHA_TEMP'] = df[col_f].apply(_parsear_fecha).dt.strftime('%Y-%m-%d')
                                         return df[df['FECHA_TEMP'] == fecha_sesion_str].drop(columns=['FECHA_TEMP'])
                                     return df
 
