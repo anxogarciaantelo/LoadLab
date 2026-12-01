@@ -430,10 +430,19 @@ def reconstruir_dataframes_globales():
         if 'ACC' not in df_master.columns: df_master['ACC'] = np.nan
         if 'ACC >3' in df_master.columns: df_master['ACC'] = df_master['ACC'].fillna(df_master['ACC >3'])
         
-        # Blindaje matemático: forzar conversión a números para evitar que un string ("") rompa el EWMA
-        for c in ['CARGA', 'DIS AI', 'ACC']:
+        # Blindaje matemático: forzar conversión a float para evitar que strings o columnas int64 rompan el EWMA en pandas 3+
+        cols_numericas = [
+            'CARGA', 'DIS AI', 'ACC', 'DCC', 'DIS', 'MIN', 'MIN_GPS', 'RPE',
+            'TQR', 'WELLNESS', 'W_Fatiga', 'W_Sueño', 'W_Dolor', 'W_Estres', 'W_Humor',
+            'VMAX', 'Nº SPR', 'HID >21', 'HID >24', 'SPR >24', 'SPR >27',
+            'ACC >2', 'ACC >3', 'ACC >4', 'DCC >2', 'DCC >3', 'DCC >4',
+            'V_Med', 'V_Max', 'ACC_Max',
+            'COMP_MIN', 'COMP_DIS', 'COMP_DIS_AI', 'COMP_SPR', 'COMP_ACC', 'COMP_DCC',
+            'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6'
+        ]
+        for c in cols_numericas:
             if c in df_master.columns:
-                df_master[c] = pd.to_numeric(df_master[c], errors='coerce').fillna(0.0)
+                df_master[c] = pd.to_numeric(df_master[c], errors='coerce').fillna(0.0).astype(float)
         # ------------------------------------------------------------------
         
         # --- CÁLCULO VECTORIZADO DEL RATIO A/C (EWMA) ---
@@ -443,8 +452,8 @@ def reconstruir_dataframes_globales():
         if 'COMP_DIS_AI' not in df_master.columns: df_master['COMP_DIS_AI'] = 0.0
         if 'COMP_ACC' not in df_master.columns: df_master['COMP_ACC'] = 0.0
         
-        df_master['EWMA_DIS_AI'] = pd.to_numeric(df_master['DIS AI'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_DIS_AI'], errors='coerce').fillna(0.0)
-        df_master['EWMA_ACC'] = pd.to_numeric(df_master['ACC'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_ACC'], errors='coerce').fillna(0.0)
+        df_master['EWMA_DIS_AI'] = (pd.to_numeric(df_master['DIS AI'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_DIS_AI'], errors='coerce').fillna(0.0)).astype(float)
+        df_master['EWMA_ACC'] = (pd.to_numeric(df_master['ACC'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_ACC'], errors='coerce').fillna(0.0)).astype(float)
         
         # Mapeo de columnas objetivo y sus sufijos para el DataFrame Maestro
         metricas_ewma = {'CARGA': '', 'EWMA_DIS_AI': ' HSR', 'EWMA_ACC': ' ACC'}
@@ -460,26 +469,26 @@ def reconstruir_dataframes_globales():
         for col_metrica, sufijo in metricas_ewma.items():
             if col_metrica not in df_master.columns: continue
                 
-            df_pivot = df_master.pivot_table(index='FECHA_DT', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0)
+            df_pivot = df_master.pivot_table(index='FECHA_DT', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
             
             if not df_pivot.empty:
                 fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
                 rango_fechas = pd.date_range(start=df_pivot.index.min() - pd.Timedelta(days=7), end=df_pivot.index.max(), freq='D')
-                df_pivot = df_pivot.reindex(rango_fechas, fill_value=0)
+                df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
                 
                 for col in df_pivot.columns:
                     s_cargas = df_pivot[col]
                     primer_dia_valido = s_cargas[s_cargas > 0].first_valid_index()
                     if primer_dia_valido:
                         ventana_ini = s_cargas.loc[primer_dia_valido : primer_dia_valido + pd.Timedelta(days=6)]
-                        media_ini = ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean()
+                        media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
                         inicio_semilla = primer_dia_valido - pd.Timedelta(days=7)
                         df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
                         df_pivot.loc[inicio_semilla : primer_dia_valido - pd.Timedelta(days=1), col] = media_ini
                 
                 # Cálculo Uncoupled EWMA con estabilizador de carga crónica y límite fisiológico (4.0)
-                aguda = df_pivot.ewm(span=7, adjust=False).mean() * 7
-                cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean() * 7
+                aguda = (df_pivot.ewm(span=7, adjust=False).mean() * 7).astype(float)
+                cronica = (df_pivot.shift(7).ewm(span=21, adjust=False).mean() * 7).astype(float)
                 
                 if len(fechas_pendientes) > 0:
                     aguda.loc[fechas_pendientes] = np.nan

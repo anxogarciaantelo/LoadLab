@@ -99,14 +99,15 @@ def calcular_ewma_historico(_sesiones, fecha_objetivo):
     for col_metrica, sufijo in metricas.items():
         if col_metrica not in df_hist.columns: continue
         
-        df_pivot = df_hist.pivot_table(index='fecha', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0)
+        df_hist[col_metrica] = pd.to_numeric(df_hist[col_metrica], errors='coerce').fillna(0.0).astype(float)
+        df_pivot = df_hist.pivot_table(index='fecha', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
         if df_pivot.empty: continue
         
         fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
             
         fecha_ini = min(df_pivot.index.min(), fecha_fin) - pd.Timedelta(days=7)
         rango_fechas = pd.date_range(start=fecha_ini, end=fecha_fin, freq='D')
-        df_pivot = df_pivot.reindex(rango_fechas, fill_value=0)
+        df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
         
         # Semilla de microciclo inicial para evitar picos artificiales en Día 1 y Día 8
         for col in df_pivot.columns:
@@ -114,14 +115,14 @@ def calcular_ewma_historico(_sesiones, fecha_objetivo):
             primer_idx = s_cargas[s_cargas > 0].first_valid_index()
             if primer_idx:
                 ventana_ini = s_cargas.loc[primer_idx : primer_idx + pd.Timedelta(days=6)]
-                media_ini = ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean()
+                media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
                 inicio_semilla = primer_idx - pd.Timedelta(days=7)
                 df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
                 df_pivot.loc[inicio_semilla : primer_idx - pd.Timedelta(days=1), col] = media_ini
 
         # Cálculo vectorizado C y A (Uncoupled EWMA)
-        aguda = df_pivot.ewm(span=7, adjust=False).mean()
-        cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean()
+        aguda = df_pivot.ewm(span=7, adjust=False).mean().astype(float)
+        cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean().astype(float)
         
         # Mantener el EWMA pre-sesión en sesiones donde aún no se ha registrado la carga del entrenamiento
         if len(fechas_pendientes) > 0:
