@@ -34,7 +34,7 @@ antro_data = st.session_state.get("antropometria", [])
 
 # --- HELPER VISUAL: TARJETA DOBLE DE PERÍMETROS CON ASIMETRÍA ---
 def render_kpi_perimetro_doble(titulo, val_d, val_i):
-    if pd.isna(val_d) or pd.isna(val_i) or val_d == 0 or val_i == 0:
+    if val_d is None or val_i is None or pd.isna(val_d) or pd.isna(val_i) or val_d <= 0 or val_i <= 0:
         d_str, i_str, asi_str = "-", "-", "-"
         color_asi = "#64748b"
     else:
@@ -458,11 +458,12 @@ with tab_antro_jug:
             for part, col_d, col_i in [('Bíceps', 'Per_Biceps_D', 'Per_Biceps_I'), 
                                        ('Muslo', 'Per_Muslo_D', 'Per_Muslo_I'), 
                                        ('Pierna', 'Per_Pierna_D', 'Per_Pierna_I')]:
-                max_vals = df_jug_antro[[col_d, col_i]].max(axis=1)
-                # Si no hay medición (max_vals == 0), asignamos NaN para que quede vacío
+                val_d = pd.to_numeric(df_jug_antro[col_d], errors='coerce')
+                val_i = pd.to_numeric(df_jug_antro[col_i], errors='coerce')
+                ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0) & (val_i > 0)
                 df_jug_antro[f'Asimetría {part}'] = np.where(
-                    max_vals > 0, 
-                    (abs(df_jug_antro[col_d] - df_jug_antro[col_i]) / max_vals) * 100, 
+                    ambos_validos,
+                    (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100,
                     np.nan
                 )
             
@@ -529,7 +530,8 @@ with tab_antro_jug:
             prom_biceps_jug = (ultimo_valido['Per_Biceps_D'] + ultimo_valido['Per_Biceps_I']) / 2 if (ultimo_valido['Per_Biceps_D']>0 and ultimo_valido['Per_Biceps_I']>0) else ultimo_valido['Per_Biceps_D'] or ultimo_valido['Per_Biceps_I']
             
             def calc_asim_str_jug(d, i):
-                if d == 0 or i == 0: return "-"
+                if d is None or i is None or pd.isna(d) or pd.isna(i) or d <= 0 or i <= 0:
+                    return "-"
                 dif = d - i
                 pct = (abs(dif) / max(d, i)) * 100
                 return f"{dif:+.1f} cm ({pct:.1f}%)"
@@ -725,8 +727,14 @@ with tab_antro_jug:
                                 }
                                 
                                 for part, col_d, col_i in [('Bíceps', 'Per_Biceps_D', 'Per_Biceps_I'), ('Muslo', 'Per_Muslo_D', 'Per_Muslo_I'), ('Pierna', 'Per_Pierna_D', 'Per_Pierna_I')]:
-                                    mx = df_jug_masivo[[col_d, col_i]].max(axis=1)
-                                    df_jug_masivo[f'Asimetría {part}'] = np.where(mx > 0, (abs(df_jug_masivo[col_d] - df_jug_masivo[col_i]) / mx) * 100, np.nan)
+                                    val_d = pd.to_numeric(df_jug_masivo[col_d], errors='coerce')
+                                    val_i = pd.to_numeric(df_jug_masivo[col_i], errors='coerce')
+                                    ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0) & (val_i > 0)
+                                    df_jug_masivo[f'Asimetría {part}'] = np.where(
+                                        ambos_validos,
+                                        (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100,
+                                        np.nan
+                                    )
                                 
                                 df_hist_m = df_jug_masivo[columnas_mostrar].rename(columns=nombres_columnas)
                                 

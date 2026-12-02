@@ -587,9 +587,9 @@ def aplicar_color_sidebar():
             # 4. LOGO ICONO Y BOTONES INFERIORES
             import base64
             try:
-                with open("assets/logo_icono.jpg", "rb") as image_file:
+                with open("assets/logo_icono.png", "rb") as image_file:
                     app_logo_b64 = base64.b64encode(image_file.read()).decode()
-                st.markdown(f"<div style='text-align: center; margin-bottom: 15px;'><img src='data:image/jpeg;base64,{app_logo_b64}' style='width: 38px; object-fit: contain; opacity: 0.9; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.5);'></div>", unsafe_allow_html=True)
+                st.markdown(f"<div style='text-align: center; margin-bottom: 15px;'><img src='data:image/png;base64,{app_logo_b64}' style='width: 38px; object-fit: contain; opacity: 0.9; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.5);'></div>", unsafe_allow_html=True)
             except:
                 pass
             
@@ -605,15 +605,22 @@ def aplicar_color_sidebar():
                 st.session_state.equipo_seleccionado = False
                 st.rerun()
             if st.button(":material/logout: Cerrar Sesión", use_container_width=True, key="btn_cerrar_ses_sb"):
-                # Bloqueamos el auto-login temporalmente y ordenamos el borrado de cookies
-                st.session_state.logout_intent = True 
-                st.session_state.borrar_cookies = True
-                
-                # Borramos los permisos de la memoria de sesión
-                st.session_state.autenticado = False
-                st.session_state.equipo_seleccionado = False
-                st.session_state.usuario_id = None
-                st.rerun()
+                try:
+                    from database.db_manager import get_supabase_client
+                    get_supabase_client().auth.sign_out()
+                except Exception:
+                    pass
+
+                st.session_state.clear()
+                st.session_state["logout_intent"] = True
+                st.session_state["borrar_cookies"] = True
+                st.session_state["autenticado"] = False
+                st.session_state["equipo_seleccionado"] = False
+                st.session_state["usuario_id"] = None
+                try:
+                    st.switch_page("Inicio.py")
+                except Exception:
+                    st.rerun()
                                
 def render_estado_vacio(icono, titulo, descripcion, accion_sugerida=None):
     """Renderiza una tarjeta moderna Dark Mode para pantallas sin datos (Onboarding)"""
