@@ -532,7 +532,7 @@ else:
                 
                 # Crónica Pre-Lesión
                 fecha_pre_lesion = (fecha_lesion_dt - timedelta(days=1)).strftime("%Y-%m-%d")
-                ewma_pre = calcular_ewma_historico(st.session_state.sesiones, fecha_pre_lesion)
+                ewma_pre = obtener_ewma_fecha(fecha_pre_lesion, sesiones=st.session_state.sesiones)
                 cronica_pre_lesion = ewma_pre.get(jug_rtp, {}).get("EWMA CRÓNICA", 0)
 
                 # 4. MOTOR DE PROGRESIÓN (EVALUACIÓN DE SESIONES DE ENTRENAMIENTO COMPLETADAS)
@@ -569,7 +569,7 @@ else:
                     return 0.0
 
                 for i, ses in enumerate(sesiones_rehab):
-                    ewma_dia = calcular_ewma_historico(st.session_state.sesiones, ses["fecha"])
+                    ewma_dia = obtener_ewma_fecha(ses["fecha"], sesiones=st.session_state.sesiones)
                     ratio_ac = ewma_dia.get(jug_rtp, {}).get("RATIO A/C", 1.0)
                     carga_aguda_sesion = ewma_dia.get(jug_rtp, {}).get("EWMA AGUDA", 0)
                     dolor_post = get_dolor_siguiente_dia(ses["fecha"], jug_rtp)
@@ -780,7 +780,7 @@ else:
                 crit_4 = (avg_dolor < 4 and avg_fatiga < 4) if (dolores and fatigas) else False
 
                 # --- EWMA del equipo y Tolerancia Crónica (Criterio 5) ---
-                ewma_hoy_eq = calcular_ewma_historico(st.session_state.sesiones, hoy_str)
+                ewma_hoy_eq = obtener_ewma_fecha(hoy_str, sesiones=st.session_state.sesiones)
                 ewma_c_vals = [v["EWMA CRÓNICA"] for k, v in ewma_hoy_eq.items() if k != limpiar_nombre(jug_rtp) and v["EWMA CRÓNICA"] > 0]
                 avg_ewma_c_eq = np.mean(ewma_c_vals) if ewma_c_vals else 1
                 ewma_jug = ewma_hoy_eq.get(jug_rtp, {"EWMA AGUDA": 0, "EWMA CRÓNICA": 0})

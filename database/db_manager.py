@@ -2,9 +2,11 @@ import streamlit as st
 from supabase import create_client
 import base64
 import unicodedata
+from datetime import date
 import numpy as np
 import pandas as pd
 from utils.math_helpers import get_default_config_mapeo, limpiar_nombre
+from utils.load_engine import construir_motor_ewma
 
 
 def get_supabase_client():
@@ -236,7 +238,7 @@ def cargar_datos_equipo(equipo_id):
         st.error(f"Error al cargar desde Supabase: {e}")
     return False
 
-def guardar_datos(modulo="todo"):
+def guardar_datos(modulo="todo", reconstruir=True):
     if "equipo_id" not in st.session_state: return False
     eq_id = st.session_state.equipo_id
     client = asegurar_sesion_supabase()
@@ -402,7 +404,8 @@ def guardar_datos(modulo="todo"):
             antro_db = [{"equipo_id": eq_id, "fecha": a.get("fecha"), "jugador": a.get("jugador"), "datos": a} for a in st.session_state.antropometria]
             safe_sync("antropometria_historial", antro_db)
 
-        reconstruir_dataframes_globales()
+        if reconstruir:
+            reconstruir_dataframes_globales()
         return True
             
     except Exception as e:
@@ -470,10 +473,22 @@ def reconstruir_dataframes_globales():
         # --- PARCHE DE COMPATIBILIDAD HISTÓRICA (+60 SESIONES ANTIGUAS) ---
         # Unifica las nomenclaturas antiguas (Excel) con las variables de cálculo EWMA
         if 'DIS AI' not in df_master.columns: df_master['DIS AI'] = np.nan
-        if 'HID >21' in df_master.columns: df_master['DIS AI'] = df_master['DIS AI'].fillna(df_master['HID >21'])
+        if 'HID >21' in df_master.columns:
+            hid21 = pd.to_numeric(df_master['HID >21'], errors='coerce')
+            dis_ai_num = pd.to_numeric(df_master['DIS AI'], errors='coerce')
+            df_master['DIS AI'] = dis_ai_num.where(dis_ai_num > 0, hid21)
         
         if 'ACC' not in df_master.columns: df_master['ACC'] = np.nan
-        if 'ACC >3' in df_master.columns: df_master['ACC'] = df_master['ACC'].fillna(df_master['ACC >3'])
+        if 'ACC >3' in df_master.columns:
+            acc3 = pd.to_numeric(df_master['ACC >3'], errors='coerce')
+            acc_num = pd.to_numeric(df_master['ACC'], errors='coerce')
+            df_master['ACC'] = acc_num.where(acc_num > 0, acc3)
+
+        if 'DCC' not in df_master.columns: df_master['DCC'] = np.nan
+        if 'DCC >3' in df_master.columns:
+            dcc3 = pd.to_numeric(df_master['DCC >3'], errors='coerce')
+            dcc_num = pd.to_numeric(df_master['DCC'], errors='coerce')
+            df_master['DCC'] = dcc_num.where(dcc_num > 0, dcc3)
         
         # Blindaje matemático: forzar conversión a float para evitar que strings o columnas int64 rompan el EWMA en pandas 3+
         cols_numericas = [
@@ -483,83 +498,19 @@ def reconstruir_dataframes_globales():
             'ACC >2', 'ACC >3', 'ACC >4', 'DCC >2', 'DCC >3', 'DCC >4',
             'V_Med', 'V_Max', 'ACC_Max',
             'COMP_MIN', 'COMP_DIS', 'COMP_DIS_AI', 'COMP_SPR', 'COMP_ACC', 'COMP_DCC',
-            'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6'
+            'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6', 'R_24_27', 'R_27_30', 'R_30_45'
         ]
         for c in cols_numericas:
             if c in df_master.columns:
                 df_master[c] = pd.to_numeric(df_master[c], errors='coerce').fillna(0.0).astype(float)
         # ------------------------------------------------------------------
         
-        # --- CÁLCULO VECTORIZADO DEL RATIO A/C (EWMA) ---
+        # --- MOTOR ÚNICO VECTORIZADO DE EWMA (CARGA, HSR, ACC, DCC, SPRINT) ---
         df_master['FECHA_DT'] = pd.to_datetime(df_master['FECHA'])
-        
-        # Integración de la Carga de Compensación Post-Partido
-        if 'COMP_DIS_AI' not in df_master.columns: df_master['COMP_DIS_AI'] = 0.0
-        if 'COMP_ACC' not in df_master.columns: df_master['COMP_ACC'] = 0.0
-        
-        df_master['EWMA_DIS_AI'] = (pd.to_numeric(df_master['DIS AI'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_DIS_AI'], errors='coerce').fillna(0.0)).astype(float)
-        df_master['EWMA_ACC'] = (pd.to_numeric(df_master['ACC'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_ACC'], errors='coerce').fillna(0.0)).astype(float)
-        
-        # Mapeo de columnas objetivo y sus sufijos para el DataFrame Maestro
-        metricas_ewma = {'CARGA': '', 'EWMA_DIS_AI': ' HSR', 'EWMA_ACC': ' ACC'}
-        
-        # Eliminar las columnas estáticas si vienen del JSON de Supabase para evitar conflictos de sufijos
-        columnas_dinamicas = ['EWMA AGUDA', 'EWMA CRÓNICA', 'RATIO A/C', 'EWMA AGUDA HSR', 'EWMA CRÓNICA HSR', 'RATIO A/C HSR', 'EWMA AGUDA ACC', 'EWMA CRÓNICA ACC', 'RATIO A/C ACC']
-        df_master.drop(columns=[col for col in columnas_dinamicas if col in df_master.columns], inplace=True, errors='ignore')
-        
-        # Detectar únicamente días pre-sesión (solo Wellness matutino cargado, CARGA total del equipo == 0)
-        df_carga_eq = df_master.groupby('FECHA_DT')['CARGA'].sum() if 'CARGA' in df_master.columns else pd.Series(dtype=float)
-        fechas_pendientes_carga = df_carga_eq[df_carga_eq == 0].index
-
-        for col_metrica, sufijo in metricas_ewma.items():
-            if col_metrica not in df_master.columns: continue
-                
-            df_pivot = df_master.pivot_table(index='FECHA_DT', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
-            
-            if not df_pivot.empty:
-                fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
-                rango_fechas = pd.date_range(start=df_pivot.index.min() - pd.Timedelta(days=7), end=df_pivot.index.max(), freq='D')
-                df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
-                
-                for col in df_pivot.columns:
-                    s_cargas = df_pivot[col]
-                    primer_dia_valido = s_cargas[s_cargas > 0].first_valid_index()
-                    if primer_dia_valido:
-                        ventana_ini = s_cargas.loc[primer_dia_valido : primer_dia_valido + pd.Timedelta(days=6)]
-                        media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
-                        inicio_semilla = primer_dia_valido - pd.Timedelta(days=7)
-                        df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
-                        df_pivot.loc[inicio_semilla : primer_dia_valido - pd.Timedelta(days=1), col] = media_ini
-                
-                # Cálculo Uncoupled EWMA con estabilizador de carga crónica y límite fisiológico (4.0)
-                aguda = (df_pivot.ewm(span=7, adjust=False).mean() * 7).astype(float)
-                cronica = (df_pivot.shift(7).ewm(span=21, adjust=False).mean() * 7).astype(float)
-                
-                if len(fechas_pendientes) > 0:
-                    aguda.loc[fechas_pendientes] = np.nan
-                    cronica.loc[fechas_pendientes] = np.nan
-                    aguda = aguda.ffill()
-                    cronica = cronica.ffill()
-                c_min = 10.0 if col_metrica == 'CARGA' else 1.0
-                cronica_segura = cronica.clip(lower=c_min).where(cronica > 0, np.nan)
-                ratio = (aguda / cronica_segura).clip(upper=4.0)
-                
-                a_melt = aguda.reset_index().melt(id_vars='index', var_name='JUGADOR', value_name=f'EWMA AGUDA{sufijo}')
-                c_melt = cronica.reset_index().melt(id_vars='index', var_name='JUGADOR', value_name=f'EWMA CRÓNICA{sufijo}')
-                r_melt = ratio.reset_index().melt(id_vars='index', var_name='JUGADOR', value_name=f'RATIO A/C{sufijo}')
-                
-                for df_melt in [a_melt, c_melt, r_melt]:
-                    df_melt.rename(columns={'index': 'FECHA_DT'}, inplace=True)
-                
-                df_master = df_master.merge(a_melt, on=['FECHA_DT', 'JUGADOR'], how='left')
-                df_master = df_master.merge(c_melt, on=['FECHA_DT', 'JUGADOR'], how='left')
-                df_master = df_master.merge(r_melt, on=['FECHA_DT', 'JUGADOR'], how='left')
-                
-                df_master[f'RATIO A/C{sufijo}'] = df_master[f'RATIO A/C{sufijo}'].fillna(1.0)
-                df_master[f'EWMA AGUDA{sufijo}'] = df_master[f'EWMA AGUDA{sufijo}'].fillna(0.0)
-                df_master[f'EWMA CRÓNICA{sufijo}'] = df_master[f'EWMA CRÓNICA{sufijo}'].fillna(0.0)
-                
+        df_master, ewma_cache = construir_motor_ewma(df_master, fecha_hasta=str(date.today()))
         df_master.drop(columns=['FECHA_DT'], inplace=True, errors='ignore')
+        st.session_state.ewma_diario_cache = ewma_cache
         st.session_state.df_master_informes = df_master
     else:
+        st.session_state.ewma_diario_cache = {}
         st.session_state.df_master_informes = pd.DataFrame()
