@@ -10,6 +10,7 @@ import streamlit as st
 import base64
 import io
 from PIL import Image
+from utils.load_engine import *
 
 DEFAULT_CONFIG_MAPEO = {
     "wellness": {
@@ -62,60 +63,6 @@ def get_default_config_mapeo():
     return copy.deepcopy(DEFAULT_CONFIG_MAPEO)
 
 
-_SENTINEL_STRINGS = {
-    "", "-", "--", "—", "–", "n/a", "na", "null", "none", "nan",
-    "#n/a", "#value!", "#div/0!", "#ref!", "s/d",
-}
-
-
-def safe_float(val):
-    """Convierte valores numéricos o cadenas (coma decimal española, unidades, vacíos) a float seguro."""
-    if val is None or isinstance(val, bool):
-        return 0.0
-    if isinstance(val, (int, float, np.integer, np.floating)):
-        num = float(val)
-        return num if np.isfinite(num) else 0.0
-    try:
-        if pd.isna(val):
-            return 0.0
-    except Exception:
-        pass
-
-    s = str(val).replace("\xa0", " ").strip()
-    if s.lower() in _SENTINEL_STRINGS:
-        return 0.0
-
-    try:
-        num = float(s)
-        return num if np.isfinite(num) else 0.0
-    except Exception:
-        pass
-
-    match = re.search(r"[-+]?\d+(?:[.,]\d+)*(?:[eE][-+]?\d+)?", s)
-    if not match:
-        return 0.0
-
-    token = match.group(0)
-    if "," in token and "." in token:
-        if token.rfind(",") > token.rfind("."):
-            token = token.replace(".", "").replace(",", ".")
-        else:
-            token = token.replace(",", "")
-    elif "," in token:
-        if token.count(",") > 1:
-            token = token.replace(",", "")
-        else:
-            token = token.replace(",", ".")
-    elif token.count(".") > 1:
-        token = token.replace(".", "")
-
-    try:
-        num = float(token)
-        return num if np.isfinite(num) else 0.0
-    except Exception:
-        return 0.0
-
-
 def get_col(row, possible_names):
     # Motor de búsqueda robusto: ignora mayúsculas y espacios invisibles en el Excel
     row_keys = {str(k).strip().lower(): k for k in row.index}
@@ -126,26 +73,6 @@ def get_col(row, possible_names):
             if not pd.isna(row[original_key]):
                 return safe_float(row[original_key])
     return 0.0
-
-
-def limpiar_nombre(nombre):
-    """Normaliza tildes/diacríticos y espacios para comparar nombres sin alterar el texto original."""
-    if nombre is None:
-        return ""
-    try:
-        if pd.isna(nombre):
-            return ""
-    except Exception:
-        pass
-    texto = str(nombre).replace("\xa0", " ").strip()
-    if not texto:
-        return ""
-    texto = "".join(
-        c for c in unicodedata.normalize("NFD", texto)
-        if unicodedata.category(c) != "Mn"
-    )
-    texto = re.sub(r"\s+", " ", texto).strip().lower()
-    return texto
 
 
 def extraer_minutos(tiempo_str):
@@ -417,118 +344,6 @@ def obtener_rango_fechas_semana(fecha_str):
     domingo = lunes + timedelta(days=6)
     return lunes.strftime("%d/%m"), domingo.strftime("%d/%m"), lunes, domingo
 
-def calcular_ewma_historico(_sesiones, fecha_objetivo):
-    """
-    Versión optimizada: Utiliza df_master_informes del session_state si existe,
-    evitando la costosa reconstrucción iterativa de diccionarios.
-    """
-    import pandas as pd
-    import numpy as np
-    import streamlit as st
-    
-    metricas = {'CARGA': '', 'DIS AI': ' HSR', 'ACC': ' ACC'}
-    res = {}
-    fecha_fin = pd.to_datetime(fecha_objetivo)
-    
-    # 1. Usar la caché maestra si está disponible para O(1) de acceso a datos base
-    if "df_master_informes" in st.session_state and not st.session_state.df_master_informes.empty:
-        df_hist = st.session_state.df_master_informes[st.session_state.df_master_informes['FECHA'] <= fecha_objetivo].copy()
-        if 'EWMA_DIS_AI' in df_hist.columns: df_hist['DIS AI'] = df_hist['EWMA_DIS_AI']
-        if 'EWMA_ACC' in df_hist.columns: df_hist['ACC'] = df_hist['EWMA_ACC']
-    else:
-        # Fallback de seguridad (solo se ejecuta si la caché falló)
-        df_hist = pd.DataFrame([
-            {
-                "fecha": s["fecha"], "JUGADOR": d["JUGADOR"], 
-                "CARGA": float(d.get("CARGA", 0)), 
-                "DIS AI": float(d.get("DIS AI", d.get("HID >21", 0))) + float(d.get("COMP_DIS_AI", 0)), 
-                "ACC": float(d.get("ACC", d.get("ACC >3", 0))) + float(d.get("COMP_ACC", 0))
-            }
-            for s in _sesiones if s.get("informe_generado") and s["fecha"] <= fecha_objetivo
-            for d in s["datos_informe"]
-        ])
-        if not df_hist.empty:
-            df_hist['fecha'] = pd.to_datetime(df_hist['fecha'])
-    
-    if df_hist.empty: return {}
-    
-    # Asegurar formato fecha para el pivot
-    if 'FECHA' in df_hist.columns:
-        df_hist['fecha'] = pd.to_datetime(df_hist['FECHA'])
-        
-    for jug in df_hist['JUGADOR'].unique():
-        res[jug] = {}
-        
-    # Detectar sesiones abiertas hoy/mañana donde solo hay Wellness matutino y aún no se ha subido CARGA
-    df_carga_dia = df_hist.groupby('fecha')['CARGA'].sum() if 'CARGA' in df_hist.columns else pd.Series(dtype=float)
-    fechas_pendientes_carga = df_carga_dia[df_carga_dia == 0].index
-
-    for col_metrica, sufijo in metricas.items():
-        if col_metrica not in df_hist.columns: continue
-        
-        df_hist[col_metrica] = pd.to_numeric(df_hist[col_metrica], errors='coerce').fillna(0.0).astype(float)
-        df_pivot = df_hist.pivot_table(index='fecha', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
-        if df_pivot.empty: continue
-        
-        fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
-            
-        fecha_ini = min(df_pivot.index.min(), fecha_fin) - pd.Timedelta(days=7)
-        rango_fechas = pd.date_range(start=fecha_ini, end=fecha_fin, freq='D')
-        df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
-        
-        # Semilla de microciclo inicial para evitar picos artificiales en Día 1 y Día 8
-        for col in df_pivot.columns:
-            s_cargas = df_pivot[col]
-            primer_idx = s_cargas[s_cargas > 0].first_valid_index()
-            if primer_idx:
-                ventana_ini = s_cargas.loc[primer_idx : primer_idx + pd.Timedelta(days=6)]
-                media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
-                inicio_semilla = primer_idx - pd.Timedelta(days=7)
-                df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
-                df_pivot.loc[inicio_semilla : primer_idx - pd.Timedelta(days=1), col] = media_ini
-
-        # Cálculo vectorizado C y A (Uncoupled EWMA)
-        aguda = df_pivot.ewm(span=7, adjust=False).mean().astype(float)
-        cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean().astype(float)
-        
-        # Mantener el EWMA pre-sesión en sesiones donde aún no se ha registrado la carga del entrenamiento
-        if len(fechas_pendientes) > 0:
-            aguda.loc[fechas_pendientes] = np.nan
-            cronica.loc[fechas_pendientes] = np.nan
-            aguda = aguda.ffill()
-            cronica = cronica.ffill()
-        
-        try:
-            aguda_hoy = aguda.loc[fecha_fin]
-            cronica_hoy = cronica.loc[fecha_fin]
-        except KeyError:
-            continue
-        
-        for jug in df_pivot.columns:
-            a = aguda_hoy.get(jug, 0.0)
-            c = cronica_hoy.get(jug, 0.0)
-            a_sem = (a if pd.notna(a) else 0.0) * 7
-            c_sem = (c if pd.notna(c) else 0.0) * 7
-            
-            # Por:
-            # Control de under-loading crónico (evita ratios infinitos irreales tras parón de verano)
-            c_sem_seguro = max(c_sem, 10.0) if col_metrica == 'CARGA' else max(c_sem, 1.0)
-            r = a_sem / c_sem_seguro if c_sem > 0 else 1.0
-            r = min(r, 4.0) # Límite fisiológico máximo para proteger matrices de color y modelo ML
-            
-            res[jug][f"EWMA AGUDA{sufijo}"] = round(a_sem, 2)
-            res[jug][f"EWMA CRÓNICA{sufijo}"] = round(c_sem, 2)
-            res[jug][f"RATIO A/C{sufijo}"] = round(r, 2)
-            
-    return res
-
-def color_ratio_ac(valor):
-    if valor >= 1.5: return '#ef4444'
-    if valor >= 1.31: return '#f59e0b'
-    if valor >= 0.8: return '#10b981'
-    if valor > 0: return '#C5A059'
-    return '#64748b'
-
 def categorizar_duracion(dias):
     if pd.isna(dias) or dias is None or dias == "": return "Activa"
     dias = int(dias)
@@ -536,39 +351,6 @@ def categorizar_duracion(dias):
     if dias <= 7: return "Leve (4-7d)"
     if dias <= 28: return "Moderada (8-28d)"
     return "Grave (>28d)"
-
-def calcular_monotonia_7d(_sesiones, jugador, fecha_objetivo, metrica="CARGA", devolver_strain=False):
-    fecha_fin = datetime.strptime(fecha_objetivo, "%Y-%m-%d")
-    fecha_ini = fecha_fin - timedelta(days=6)
-    
-    dic_cargas = {(fecha_ini + timedelta(days=i)).strftime("%Y-%m-%d"): 0.0 for i in range(7)}
-    
-    for s in _sesiones: 
-        if s.get("informe_generado") and s["fecha"] in dic_cargas:
-            for d in s["datos_informe"]:
-                if limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jugador):
-                    val_m = safe_float(d.get(metrica, 0))
-                    if metrica == "DIS AI":
-                        val_m += safe_float(d.get("COMP_DIS_AI", 0))
-                    dic_cargas[s["fecha"]] += val_m
-                    break
-                    
-    cargas = list(dic_cargas.values())
-    carga_7d = float(np.sum(cargas))
-    media = float(np.mean(cargas))
-    desviacion = float(np.std(cargas, ddof=1)) 
-    
-    if media > 0:
-        # Se establece 1.0 como estabilizador matemático recomendado para varianzas nulas
-        desviacion_segura = max(desviacion, 1.0)
-        monotonia = media / desviacion_segura
-        monotonia = min(monotonia, 3.0) # Límite fisiológico para no inflar el Strain artificialmente
-    else:
-        monotonia = 0.0
-        
-    if devolver_strain:
-        return monotonia, carga_7d * monotonia
-    return monotonia
 
 def validar_estructuras_memoria():
     for p in st.session_state.get("plantilla", []):
@@ -813,6 +595,16 @@ def obtener_clima(ciudad, fecha_str):
         print(f"Error clima: {e}")
     return None
 
+@st.cache_data(show_spinner=False)
+def cargar_imagen_base64(ruta_archivo):
+    """Lee y codifica una imagen en base64 con caché ligera para evitar lecturas en cada recarga."""
+    try:
+        with open(ruta_archivo, "rb") as image_file:
+            return base64.b64encode(image_file.read()).decode()
+    except Exception:
+        return None
+
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def cargar_css_global():
     """Lee el archivo CSS en tiempo real (Caché eliminada para evitar bloqueos visuales)"""
@@ -952,13 +744,9 @@ def aplicar_color_sidebar():
             st.markdown("<div class='spacer-bottom'></div>", unsafe_allow_html=True)
             
             # 4. LOGO ICONO Y BOTONES INFERIORES
-            import base64
-            try:
-                with open("assets/logo_icono.png", "rb") as image_file:
-                    app_logo_b64 = base64.b64encode(image_file.read()).decode()
+            app_logo_b64 = cargar_imagen_base64("assets/logo_icono.png")
+            if app_logo_b64:
                 st.markdown(f"<div style='text-align: center; margin-bottom: 15px;'><img src='data:image/png;base64,{app_logo_b64}' style='width: 38px; object-fit: contain; opacity: 0.9; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.5);'></div>", unsafe_allow_html=True)
-            except:
-                pass
             
             st.markdown(f"""
                 <div style='display: flex; justify-content: center; margin-bottom: 15px;'>
@@ -1058,104 +846,6 @@ def render_kpi_elite(titulo, valor, subtitulo="", icono="", color_borde="#C5A059
     )
     import streamlit as st
     st.markdown(html, unsafe_allow_html=True)
-def calcular_zscore_wellness(df_master, fecha_objetivo):
-    """
-    Calcula la media y desviación estándar histórica intra-sujeto para Wellness, Dolor y Fatiga.
-    Utiliza una ventana móvil de 28 días según literatura científica de élite.
-    Excluye la fecha objetivo para evitar que el valor actual contamine su propio baseline.
-    """
-    import pandas as pd
-    import numpy as np
-
-    if df_master.empty or 'WELLNESS' not in df_master.columns:
-        return {}
-        
-    fecha_obj = pd.to_datetime(fecha_objetivo)
-    fecha_inicio = fecha_obj - pd.Timedelta(days=28)
-    
-    df_hist = df_master[(pd.to_datetime(df_master['FECHA']) >= fecha_inicio) & (pd.to_datetime(df_master['FECHA']) < fecha_obj)].copy()
-    if df_hist.empty:
-        return {}
-        
-    for col in ['WELLNESS', 'W_Dolor', 'W_Fatiga']:
-        if col in df_hist.columns:
-            df_hist[col] = df_hist[col].replace(0, np.nan)
-        else:
-            df_hist[col] = np.nan
-            
-    stats_well = df_hist.groupby('JUGADOR')['WELLNESS'].agg(['mean', 'std']).fillna(0)
-    stats_dolor = df_hist.groupby('JUGADOR')['W_Dolor'].agg(['mean', 'std']).fillna(0)
-    stats_fatiga = df_hist.groupby('JUGADOR')['W_Fatiga'].agg(['mean', 'std']).fillna(0)
-    
-    res = {}
-    for jug in df_hist['JUGADOR'].unique():
-        m_w = stats_well.loc[jug, 'mean'] if jug in stats_well.index else 0
-        s_w = stats_well.loc[jug, 'std'] if jug in stats_well.index and stats_well.loc[jug, 'std'] > 0 else 1.0
-        
-        m_d = stats_dolor.loc[jug, 'mean'] if jug in stats_dolor.index else 0
-        s_d = stats_dolor.loc[jug, 'std'] if jug in stats_dolor.index and stats_dolor.loc[jug, 'std'] > 0 else 0.5
-        
-        m_f = stats_fatiga.loc[jug, 'mean'] if jug in stats_fatiga.index else 0
-        s_f = stats_fatiga.loc[jug, 'std'] if jug in stats_fatiga.index and stats_fatiga.loc[jug, 'std'] > 0 else 0.5
-        
-        res[jug] = {
-            'media': m_w, 'std': s_w,
-            'dolor_media': m_d, 'dolor_std': s_d,
-            'fatiga_media': m_f, 'fatiga_std': s_f
-        }
-        
-    return res
-def calcular_zscores_eficiencia(df_master, fecha_objetivo):
-    """
-    Calcula la media y desviación estándar de la Eficiencia Cardiovascular y Neuromuscular intra-sujeto,
-    aislando por contexto de sesión (MD) y excluyendo RPE=0 y datos GPS virtuales.
-    """
-    if df_master.empty or 'DIS' not in df_master.columns: 
-        return {}
-        
-    df_hist = df_master[(df_master['FECHA'] < fecha_objetivo) & (df_master['DIS'] > 0) & (df_master['MIN'] > 0) & (df_master['RPE'] > 0)].copy()
-    if 'GPS_VIRTUAL' in df_hist.columns:
-        df_hist = df_hist[df_hist['GPS_VIRTUAL'] != True]
-    if df_hist.empty: 
-        return {}
-        
-    df_hist['m_min'] = (df_hist['DIS'] * 1000) / df_hist['MIN']
-    df_hist['mec_total'] = df_hist['ACC'] + df_hist['DCC'] + df_hist['Nº SPR']
-    
-    df_hist['EFI_CARDIO'] = np.where(df_hist['m_min'] > 0, df_hist['RPE'] / df_hist['m_min'], np.nan)
-    df_hist['EFI_NEURO'] = np.where(df_hist['mec_total'] > 0, df_hist['RPE'] / df_hist['mec_total'], np.nan)
-    
-    res = {}
-    # 1. Baseline general del jugador (fallback)
-    stats_c = df_hist.groupby('JUGADOR')['EFI_CARDIO'].agg(['mean', lambda x: x.std(ddof=0)]).fillna(0)
-    stats_n = df_hist.groupby('JUGADOR')['EFI_NEURO'].agg(['mean', lambda x: x.std(ddof=0)]).fillna(0)
-    stats_c.columns = ['mean', 'std']
-    stats_n.columns = ['mean', 'std']
-    
-    for jug in df_hist['JUGADOR'].unique():
-        mc = stats_c.loc[jug, 'mean'] if jug in stats_c.index else 0
-        sc = stats_c.loc[jug, 'std'] if jug in stats_c.index and stats_c.loc[jug, 'std'] > 0 else (mc * 0.1 if mc > 0 else 0.05)
-        mn = stats_n.loc[jug, 'mean'] if jug in stats_n.index else 0
-        sn = stats_n.loc[jug, 'std'] if jug in stats_n.index and stats_n.loc[jug, 'std'] > 0 else (mn * 0.1 if mn > 0 else 0.05)
-        res[jug] = {'cardio_mean': mc, 'cardio_std': sc, 'neuro_mean': mn, 'neuro_std': sn}
-        
-    # 2. Baseline específico por contexto MD / Partido
-    if 'MD' in df_hist.columns:
-        stats_c_md = df_hist.groupby(['JUGADOR', 'MD'])['EFI_CARDIO'].agg(['mean', lambda x: x.std(ddof=0)]).fillna(0)
-        stats_n_md = df_hist.groupby(['JUGADOR', 'MD'])['EFI_NEURO'].agg(['mean', lambda x: x.std(ddof=0)]).fillna(0)
-        stats_c_md.columns = ['mean', 'std']
-        stats_n_md.columns = ['mean', 'std']
-        
-        for (jug, md_val) in stats_c_md.index:
-            mc = stats_c_md.loc[(jug, md_val), 'mean']
-            sc = stats_c_md.loc[(jug, md_val), 'std']
-            sc = sc if sc > 0 else (mc * 0.1 if mc > 0 else 0.05)
-            mn = stats_n_md.loc[(jug, md_val), 'mean'] if (jug, md_val) in stats_n_md.index else 0
-            sn = stats_n_md.loc[(jug, md_val), 'std'] if (jug, md_val) in stats_n_md.index else 0
-            sn = sn if sn > 0 else (mn * 0.1 if mn > 0 else 0.05)
-            res[(jug, md_val)] = {'cardio_mean': mc, 'cardio_std': sc, 'neuro_mean': mn, 'neuro_std': sn}
-            
-    return res
 def _limpiar_gps_virtual(reg, min_jug):
     """Revierte métricas virtuales previamente imputadas cuando el jugador ya no es elegible."""
     reg["MIN_GPS"] = min_jug

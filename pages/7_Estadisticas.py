@@ -350,17 +350,16 @@ with tab_pizarra:
             elif int(safe_float(v_k.get("Amarillas", 0))) > 0 and acum_ta.get(jc, 0) > 0 and acum_ta.get(jc, 0) % 5 == 0:
                 sancionados_set.add(jc)
 
-    # 2. Extraer Readiness y EWMA actual
+    # 2. Extraer Readiness y EWMA actual (Motor único y coherente con hoy_stats_str)
     ult_rd_map = {}
     for s_p in ses_pasadas_piz:
         if s_p.get("informe_generado") and s_p.get("datos_informe"):
             for d_p in s_p["datos_informe"]:
-                t_val, w_val = safe_float(d_p.get("TQR", 0)), safe_float(d_p.get("WELLNESS", 0))
-                if t_val > 0 and w_val > 0:
-                    ult_rd_map[limpiar_nombre(d_p["JUGADOR"])] = ((t_val / 10.0) * 50.0) + (((35.0 - w_val) / 30.0) * 50.0)
+                rd_val_p = calcular_readiness(d_p)
+                if rd_val_p is not None:
+                    ult_rd_map[limpiar_nombre(d_p["JUGADOR"])] = rd_val_p
 
-    fecha_ewma_piz = ses_pasadas_piz[-1]["fecha"] if ses_pasadas_piz else hoy_stats_str
-    ewma_piz_dict = calcular_ewma_historico(st.session_state.sesiones, fecha_ewma_piz)
+    ewma_piz_dict = obtener_ewma_fecha(hoy_stats_str, sesiones=st.session_state.sesiones)
     ewma_clean_map = {limpiar_nombre(k): v for k, v in ewma_piz_dict.items()}
 
     # 3. Impacto competitivo por jugador

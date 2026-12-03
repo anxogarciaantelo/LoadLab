@@ -50,16 +50,26 @@ for s in sesiones_crono:
  
 st.subheader(":material/calendar_month: Entrenamiento")
 
-tab_cal, tab_temp, tab_micro, tab_ses, tab_sim, tab_add = st.tabs([
-    ":material/calendar_view_month: Calendario", 
-    ":material/emoji_events: Temporada", 
-    ":material/sync: Microciclos", 
-    ":material/list_alt: Sesiones", 
+vistas_ent = [
+    ":material/calendar_view_month: Calendario",
+    ":material/emoji_events: Temporada",
+    ":material/sync: Microciclos",
+    ":material/list_alt: Sesiones",
     ":material/science: Simulador de Carga",
-    ":material/add_circle: Añadir Sesión"
-])
+    ":material/add_circle: Añadir Sesión",
+]
+vista_ent_sel = st.segmented_control(
+    "Sección de Entrenamiento",
+    vistas_ent,
+    default=vistas_ent[0],
+    selection_mode="single",
+    required=True,
+    label_visibility="collapsed",
+    width="stretch",
+    key="ent_vista_selector",
+) or vistas_ent[0]
 
-with tab_cal:
+if vista_ent_sel == vistas_ent[0]:
     # 1. ESTADO DE NAVEGACIÓN DEL CALENDARIO
     if 'cal_offset' not in st.session_state:
         st.session_state.cal_offset = 0
@@ -155,7 +165,7 @@ with tab_cal:
         
     st.markdown(html_cal, unsafe_allow_html=True)
 
-with tab_temp:
+elif vista_ent_sel == vistas_ent[1]:
     st.markdown("### Análisis de la Temporada")
     if not st.session_state.sesiones:
         st.info("No hay datos suficientes para generar el informe de temporada.")
@@ -517,7 +527,7 @@ with tab_temp:
                                 .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_bio.to_html(), unsafe_allow_html=True)
 
-with tab_micro:
+elif vista_ent_sel == vistas_ent[2]:
     if not st.session_state.sesiones:
         st.info("Genera sesiones en el calendario para calcular los microciclos automáticamente.")
     else:
@@ -987,7 +997,7 @@ with tab_micro:
                             del st.session_state[pdf_key]
                             st.rerun()
 
-with tab_ses:
+elif vista_ent_sel == vistas_ent[3]:
     # --- CSS ESPECÍFICO LIGERO PARA BOTONES ---
     st.markdown("""
     <style>
@@ -1235,14 +1245,23 @@ with tab_ses:
 
                     df_master_sesion = st.session_state.df_master_informes[st.session_state.df_master_informes['FECHA'] == sesion["fecha"]]
                     df_master_sesion = df_master_sesion.drop_duplicates(subset=['JUGADOR'], keep='last')
-                    cols_ewma = [c for c in ['EWMA AGUDA', 'EWMA CRÓNICA', 'RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC', 'EWMA AGUDA HSR'] if c in df_master_sesion.columns]
+                    cols_ewma = [
+                        c for c in [
+                            'EWMA AGUDA', 'EWMA CRÓNICA', 'RATIO A/C', 'EWMA_READY',
+                            'EWMA AGUDA HSR', 'EWMA CRÓNICA HSR', 'RATIO A/C HSR', 'EWMA_READY_HSR',
+                            'EWMA AGUDA ACC', 'EWMA CRÓNICA ACC', 'RATIO A/C ACC', 'EWMA_READY_ACC',
+                            'EWMA AGUDA DCC', 'EWMA CRÓNICA DCC', 'RATIO A/C DCC', 'EWMA_READY_DCC',
+                            'EWMA AGUDA SPRINT', 'EWMA CRÓNICA SPRINT', 'RATIO A/C SPRINT', 'EWMA_READY_SPRINT',
+                        ] if c in df_master_sesion.columns
+                    ]
                     dic_ewma = df_master_sesion.set_index('JUGADOR')[cols_ewma].to_dict('index') if not df_master_sesion.empty else {}
                     
-                    df_informe['EWMA AGUDA'] = df_informe['JUGADOR'].map(lambda j: dic_ewma.get(j, {}).get('EWMA AGUDA', 0.0))
-                    df_informe['EWMA CRÓNICA'] = df_informe['JUGADOR'].map(lambda j: dic_ewma.get(j, {}).get('EWMA CRÓNICA', 0.0))
-                    df_informe['RATIO A/C'] = df_informe['JUGADOR'].map(lambda j: dic_ewma.get(j, {}).get('RATIO A/C', 1.0))
-                    df_informe['RATIO A/C HSR'] = df_informe['JUGADOR'].map(lambda j: dic_ewma.get(j, {}).get('RATIO A/C HSR', 1.0))
-                    df_informe['RATIO A/C ACC'] = df_informe['JUGADOR'].map(lambda j: dic_ewma.get(j, {}).get('RATIO A/C ACC', 1.0))
+                    for col_ew in ['EWMA AGUDA', 'EWMA CRÓNICA', 'EWMA AGUDA HSR', 'EWMA CRÓNICA HSR', 'EWMA AGUDA ACC', 'EWMA CRÓNICA ACC', 'EWMA AGUDA DCC', 'EWMA CRÓNICA DCC', 'EWMA AGUDA SPRINT', 'EWMA CRÓNICA SPRINT']:
+                        df_informe[col_ew] = df_informe['JUGADOR'].map(lambda j, ce=col_ew: dic_ewma.get(j, {}).get(ce, 0.0))
+                    for col_rt in ['RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC', 'RATIO A/C DCC', 'RATIO A/C SPRINT']:
+                        df_informe[col_rt] = df_informe['JUGADOR'].map(lambda j, cr=col_rt: dic_ewma.get(j, {}).get(cr, 1.0))
+                    for col_rd in ['EWMA_READY', 'EWMA_READY_HSR', 'EWMA_READY_ACC', 'EWMA_READY_DCC', 'EWMA_READY_SPRINT']:
+                        df_informe[col_rd] = df_informe['JUGADOR'].map(lambda j, crd=col_rd: dic_ewma.get(j, {}).get(crd, False))
 
                     col_filt1, col_filt2 = st.columns([1, 2])
                     with col_filt1:
@@ -1292,117 +1311,37 @@ with tab_ses:
 
                         dict_zscore = calcular_zscore_wellness(st.session_state.df_master_informes, sesion["fecha"])
                         dict_zscore_efi = calcular_zscores_eficiencia(st.session_state.df_master_informes, sesion["fecha"])
+                        sesion_contexto = sesion.get('descripcion', 'TD') if not es_partido else "Partido"
                         alertas_jugadores = {}
                         activos = df_informe[df_informe['ESTADO'].isin(["Disponible", "Titular", "Suplente", "Recuperación Post-Partido", "Readaptación"])]
                         for _, row in activos.iterrows():
                             jug = row['JUGADOR']
                             alertas_jugadores[jug] = {'recuperacion': [], 'carga': [], 'total': 0}
-                            
-                            tqr, well = safe_float(row.get('TQR')), safe_float(row.get('WELLNESS'))
-                            w_dolor, w_fatiga = safe_float(row.get('W_Dolor')), safe_float(row.get('W_Fatiga'))
-                            
-                            st_j = dict_zscore.get(jug, {'media': 0, 'std': 1.0, 'dolor_media': 0, 'dolor_std': 0.5, 'fatiga_media': 0, 'fatiga_std': 0.5})
-                            z_well = (well - st_j['media']) / st_j['std'] if st_j['std'] > 0 else 0
-                            z_dolor = (w_dolor - st_j['dolor_media']) / st_j['dolor_std'] if st_j['dolor_std'] > 0 else 0
-                            z_fatiga = (w_fatiga - st_j['fatiga_media']) / st_j['fatiga_std'] if st_j['fatiga_std'] > 0 else 0
 
-                            # --- 1. ALERTAS DE READINESS CRUZADAS (Filtrado de Falsos Positivos) ---
-                            
-                            # A) Riesgo Estructural Directo (Daño Muscular aislado)
-                            if w_dolor > 0 and z_dolor >= 1.5:
-                                alertas_jugadores[jug]['recuperacion'].append(f"🔴 **Daño Muscular:** Dolor Anormal (Z: +{z_dolor:.1f})"); alertas_jugadores[jug]['total'] += 1
-                            elif w_dolor > 0 and z_dolor >= 1.0:
-                                alertas_jugadores[jug]['recuperacion'].append(f"🟡 **Sobrecarga Tisular:** Dolor elevado (Z: +{z_dolor:.1f})"); alertas_jugadores[jug]['total'] += 1
-                                
-                            # B) Fatiga Sistémica Integrada (Cruza TQR con Percepción Wellness)
-                            if tqr > 0 and well > 0:
-                                if tqr <= 3 and z_well >= 1.0:
-                                    alertas_jugadores[jug]['recuperacion'].append(f"🔴 **Fatiga Sistémica:** TQR {tqr:.0f}/10 y Wellness Z: +{z_well:.1f}"); alertas_jugadores[jug]['total'] += 1
-                                elif tqr <= 4 and z_fatiga >= 1.5:
-                                    alertas_jugadores[jug]['recuperacion'].append(f"🔴 **Fatiga Muscular:** TQR {tqr:.0f}/10 y Fatiga Z: +{z_fatiga:.1f}"); alertas_jugadores[jug]['total'] += 1
-                                elif (tqr <= 4 and z_well < 1.0) or (tqr > 4 and z_well >= 1.5):
-                                    alertas_jugadores[jug]['recuperacion'].append(f"🟡 **Readiness Desajustado:** Discordancia TQR/Wellness"); alertas_jugadores[jug]['total'] += 1
+                            # --- 1. ALERTAS DE READINESS Y DAÑO TISULAR (Motor único Z-Score) ---
+                            for al_r in evaluar_alertas_readiness(row, dict_zscore.get(jug)):
+                                ico_r = "🔴" if al_r["lvl"] == "rojo" else "🟡"
+                                alertas_jugadores[jug]['recuperacion'].append(f"{ico_r} **{al_r['titulo']}:** {al_r['txt']}")
+                                alertas_jugadores[jug]['total'] += 1
 
-                            # --- 2. ALERTAS DE CARGA Y RIESGO MECÁNICO ---
-                            
-                            ratio_ac = safe_float(row.get('RATIO A/C', 1.0))
-                            carga_aguda = safe_float(row.get('EWMA AGUDA', 0.0))
-                            ratio_hsr = safe_float(row.get('RATIO A/C HSR', 1.0))
-                            ratio_acc = safe_float(row.get('RATIO A/C ACC', 1.0))
-                            
-                            # A) Carga Interna (Protegida por volumen mínimo para no saltar tras vacaciones)
-                            if carga_aguda > 1500:
-                                if ratio_ac >= 1.5:
-                                    alertas_jugadores[jug]['carga'].append(f"🔴 **Spike Carga:** A/C {ratio_ac:.2f} ({carga_aguda:.0f} UA)"); alertas_jugadores[jug]['total'] += 1
-                                elif ratio_ac <= 0.8:
-                                    alertas_jugadores[jug]['carga'].append(f"🟡 **Desentrenamiento:** A/C {ratio_ac:.2f}"); alertas_jugadores[jug]['total'] += 1
-                                    
-                            # B) Carga Externa (Tejido conectivo y muscular)
-                            if ratio_hsr >= 1.5:
-                                alertas_jugadores[jug]['carga'].append(f"🔴 **Spike HSR:** A/C {ratio_hsr:.2f}"); alertas_jugadores[jug]['total'] += 1
-                            if ratio_acc >= 1.5:
-                                alertas_jugadores[jug]['carga'].append(f"🔴 **Spike Tensión (ACC):** A/C {ratio_acc:.2f}"); alertas_jugadores[jug]['total'] += 1
+                            # --- 2. ALERTAS DE CARGA (Interna, HSR, ACC, DCC, Sprint) + MONOTONÍA/STRAIN (Foster ddof=0) ---
+                            monot, strain = calcular_monotonia_7d(
+                                st.session_state.sesiones,
+                                jug,
+                                sesion['fecha'],
+                                devolver_strain=True,
+                                df_master=st.session_state.df_master_informes,
+                            )
+                            for al_c in evaluar_alertas_carga(row, monot=monot, strain=strain):
+                                ico_c = "🔴" if al_c["lvl"] == "rojo" else "🟡"
+                                alertas_jugadores[jug]['carga'].append(f"{ico_c} {al_c['txt']}")
+                                alertas_jugadores[jug]['total'] += 1
 
-                            # --- CÁLCULO DE EFICIENCIA (AISLADO POR MD, ASUMIENDO GPS VIRTUAL COMO VÁLIDO) ---
-                            sesion_contexto = sesion.get('descripcion', 'TD') if not es_partido else "Partido"
-                            df_hist_jug_md = st.session_state.df_master_informes[(st.session_state.df_master_informes['JUGADOR'] == jug) & (st.session_state.df_master_informes['FECHA'] < sesion["fecha"])].copy()
-                            
-                            if not es_partido:
-                                df_hist_jug_md = df_hist_jug_md[(df_hist_jug_md['TIPO_SESION'] == "Entrenamiento") & (df_hist_jug_md['MD'] == sesion_contexto)]
-                            else:
-                                df_hist_jug_md = df_hist_jug_md[df_hist_jug_md['TIPO_SESION'].str.contains("Partido", na=False)]
-                                
-                            efi_cardio, efi_neuro = 0, 0
-                            min_sesion = safe_float(row.get('MIN', 0.0))
-                            dis_sesion = safe_float(row.get('DIS', 0.0))
-                            rpe_sesion = safe_float(row.get('RPE', 0.0))
-                            
-                            if min_sesion > 0 and dis_sesion > 0:
-                                m_min_actual = (dis_sesion * 1000) / min_sesion
-                                mec_total_actual = safe_float(row.get('ACC', 0)) + safe_float(row.get('DCC', 0)) + safe_float(row.get('Nº SPR', 0))
-                                
-                                if m_min_actual > 0: efi_cardio = rpe_sesion / m_min_actual
-                                if mec_total_actual > 0: efi_neuro = rpe_sesion / mec_total_actual
-                                
-                            if not df_hist_jug_md.empty and (efi_cardio > 0 or efi_neuro > 0):
-                                df_hist_jug_md['m_min_h'] = np.where(df_hist_jug_md['MIN'] > 0, (df_hist_jug_md['DIS'] * 1000) / df_hist_jug_md['MIN'], 0)
-                                df_hist_jug_md['mec_h'] = df_hist_jug_md['ACC'] + df_hist_jug_md['DCC'] + df_hist_jug_md['Nº SPR']
-                                
-                                df_c_val = df_hist_jug_md[(df_hist_jug_md['m_min_h'] > 0) & (df_hist_jug_md['RPE'] > 0)].copy()
-                                df_n_val = df_hist_jug_md[(df_hist_jug_md['mec_h'] > 0) & (df_hist_jug_md['RPE'] > 0)].copy()
-                                
-                                if not df_c_val.empty: df_c_val['EFI_C'] = df_c_val['RPE'] / df_c_val['m_min_h']
-                                if not df_n_val.empty: df_n_val['EFI_N'] = df_n_val['RPE'] / df_n_val['mec_h']
-
-                                media_c = df_c_val['EFI_C'].mean() if not df_c_val.empty else 0
-                                std_c = df_c_val['EFI_C'].std(ddof=0) if not df_c_val.empty else 0
-                                std_c = std_c if std_c > 0 else (media_c * 0.1)
-
-                                media_n = df_n_val['EFI_N'].mean() if not df_n_val.empty else 0
-                                std_n = df_n_val['EFI_N'].std(ddof=0) if not df_n_val.empty else 0
-                                std_n = std_n if std_n > 0 else (media_n * 0.1)
-                                
-                                z_cardio = (efi_cardio - media_c) / std_c if media_c > 0 and std_c > 0 else 0
-                                z_neuro = (efi_neuro - media_n) / std_n if media_n > 0 and std_n > 0 else 0
-
-                                cardio_mal, neuro_mal = (z_cardio >= 1.5), (z_neuro >= 1.5)
-                                cardio_bien, neuro_bien = (z_cardio < 1.5), (z_neuro < 1.5)
-
-                                if cardio_mal and neuro_mal:
-                                    alertas_jugadores[jug]['carga'].append(f"🔴 **Fatiga Integral:** Coste Cardio Z:+{z_cardio:.1f} y Neuro Z:+{z_neuro:.1f}"); alertas_jugadores[jug]['total'] += 1
-                                elif cardio_mal and neuro_bien: 
-                                    alertas_jugadores[jug]['carga'].append(f"🟡 **Coste Metabólico Elevado:** Z:+{z_cardio:.1f}"); alertas_jugadores[jug]['total'] += 1
-                                elif neuro_mal and cardio_bien: 
-                                    alertas_jugadores[jug]['carga'].append(f"🟡 **Coste Neuromuscular Elevado:** Z:+{z_neuro:.1f}"); alertas_jugadores[jug]['total'] += 1
-                                
-                            # --- 3. MONOTONÍA Y BURNOUT PREVENTIVO ---
-                            monot, strain = calcular_monotonia_7d(st.session_state.sesiones, jug, sesion['fecha'], devolver_strain=True)
-                            if monot > 2.0 and strain > 4000:
-                                alertas_jugadores[jug]['carga'].append(f"🔴 **Riesgo Burnout:** Monotonía {monot:.1f} (Strain: {strain:.0f} UA)"); alertas_jugadores[jug]['total'] += 1
-                            
-                            monot_hsr, strain_hsr = calcular_monotonia_7d(st.session_state.sesiones, jug, sesion['fecha'], metrica="DIS AI", devolver_strain=True)
-                            if monot_hsr > 2.0 and strain_hsr > 1500:
-                                alertas_jugadores[jug]['carga'].append(f"🔴 **Sobrecarga Mecánica:** Monotonía HSR {monot_hsr:.1f}"); alertas_jugadores[jug]['total'] += 1
+                            # --- 3. EFICIENCIA METABÓLICA Y NEUROMUSCULAR (Consumiendo función centralizada, sin GPS virtual) ---
+                            for al_e in evaluar_alertas_eficiencia(row, sesion_contexto, dict_zscore_efi):
+                                ico_e = "🔴" if al_e["lvl"] == "rojo" else "🟡"
+                                alertas_jugadores[jug]['carga'].append(f"{ico_e} {al_e['txt']}")
+                                alertas_jugadores[jug]['total'] += 1
                                 
                         # --- AÑADE ESTO JUSTO AQUÍ (Alineado con el for _, row in activos.iterrows():) ---
                         alertas_multi, alertas_rec, alertas_car = [], [], []
@@ -1444,9 +1383,6 @@ with tab_ses:
                             acc_m = df_para_medias_gps['ACC'].mean() if pd.notna(df_para_medias_gps['ACC'].mean()) else 0.0
                             dcc_m = df_para_medias_gps['DCC'].mean() if pd.notna(df_para_medias_gps['DCC'].mean()) else 0.0
 
-                        efi_c_media = rpe_m / ((dis_m * 1000) / min_m) if min_m > 0 and dis_m > 0 else 0
-                        efi_n_media = rpe_m / (acc_m + dcc_m + spr_m) if (acc_m + dcc_m + spr_m) > 0 else 0                  
-
                         # --- CÁLCULO DE REFERENCIAS HISTÓRICAS (MD) PARA TENDENCIAS ---
                         ses_md_tend = sesion.get('descripcion', 'TD') if not es_partido else "Partido"
                         df_hist_tend = st.session_state.df_master_informes[st.session_state.df_master_informes['FECHA'] < sesion["fecha"]].copy()
@@ -1459,36 +1395,21 @@ with tab_ses:
                         if 'filtro_est' in locals() and filtro_est:
                             df_hist_tend = df_hist_tend[df_hist_tend['ESTADO'].isin(filtro_est)]
                             
-                        hist_tqr_m = df_hist_tend['TQR'].replace(0, np.nan).mean() if not df_hist_tend.empty else 0
-                        hist_well_m = df_hist_tend['WELLNESS'].replace(0, np.nan).mean() if not df_hist_tend.empty else 0
                         hist_rpe_m = df_hist_tend['RPE'].replace(0, np.nan).mean() if not df_hist_tend.empty else 0
                         if es_partido and not df_hist_tend.empty and df_hist_tend['MIN'].sum() > 0:
                             hist_carga_m = (df_hist_tend['CARGA'].sum() / df_hist_tend['MIN'].sum()) * 90.0
                         else:
                             hist_carga_m = df_hist_tend['CARGA'].replace(0, np.nan).mean() if not df_hist_tend.empty else 0
                         
-                        hist_readiness_m = 0
-                        if hist_well_m > 0 and hist_tqr_m > 0:
-                            hist_readiness_m = ((hist_tqr_m / 10) * 50) + (((35 - hist_well_m) / 30) * 50)
+                        rd_hist_s = calcular_readiness_df(df_hist_tend).dropna() if not df_hist_tend.empty else pd.Series(dtype=float)
+                        hist_readiness_m = float(rd_hist_s.mean()) if not rd_hist_s.empty else 0.0
                             
-                        hist_efi_c, hist_efi_n = 0, 0
-                        if not df_hist_tend.empty:
-                            df_hist_tend['m_min_h'] = np.where(df_hist_tend['MIN'] > 0, (df_hist_tend['DIS'] * 1000) / df_hist_tend['MIN'], 0)
-                            df_hist_tend['mec_h'] = df_hist_tend['ACC'] + df_hist_tend['DCC'] + df_hist_tend['Nº SPR']
-                            
-                            df_c_val = df_hist_tend[(df_hist_tend['m_min_h'] > 0) & (df_hist_tend['RPE'] > 0)]
-                            df_n_val = df_hist_tend[(df_hist_tend['mec_h'] > 0) & (df_hist_tend['RPE'] > 0)]
-                            
-                            hist_efi_c = (df_c_val['RPE'] / df_c_val['m_min_h']).mean() if not df_c_val.empty else 0
-                            hist_efi_n = (df_n_val['RPE'] / df_n_val['mec_h']).mean() if not df_n_val.empty else 0
+                        hist_efi_c, hist_efi_n = calcular_eficiencia_media_df(df_hist_tend)
 
                         # --- CÁLCULO ACTUAL DE EFICIENCIAS Y READINESS ---
-                        efi_c_media = rpe_m / ((dis_m * 1000) / min_m) if min_m > 0 and dis_m > 0 else 0
-                        efi_n_media = rpe_m / (acc_m + dcc_m + spr_m) if (acc_m + dcc_m + spr_m) > 0 else 0
-                        
-                        readiness_m = 0
-                        if well_m > 0 and tqr_m > 0:
-                            readiness_m = ((tqr_m / 10) * 50) + (((35 - well_m) / 30) * 50)
+                        efi_c_media, efi_n_media = calcular_eficiencia_media_df(df_para_medias)
+                        rd_act_s = calcular_readiness_df(df_para_medias).dropna()
+                        readiness_m = float(rd_act_s.mean()) if not rd_act_s.empty else 0.0
 
                         # --- FUNCIÓN TENDENCIA HTML ---
                         def calc_tend_html(actual, historico, inverso=False):
@@ -1510,7 +1431,7 @@ with tab_ses:
 
                         # --- ESTRUCTURAS HTML DE TARJETAS ---
                         def html_card_readiness(valor, tendencia_html):
-                            color = "#10b981" if valor >= 75 else ("#f59e0b" if valor >= 60 else "#ef4444")
+                            color = color_readiness(valor)
                             return f"""
                             <div style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid {color}; border-radius: 8px; padding: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); display: flex; flex-direction: column; justify-content: center; height: 100%; min-height: 110px;">
                                 <span style="font-size: 0.9rem; color: #94a3b8; font-weight: 800; text-transform: uppercase; text-align: center; margin-bottom: 2px;">Readiness</span>
@@ -1659,26 +1580,24 @@ with tab_ses:
                         
                         # --- GRÁFICO PANORÁMICO DE READINESS INDIVIDUAL ---
                         if 'TQR' in df_graficos.columns and 'WELLNESS' in df_graficos.columns:
-                            df_graficos['READINESS'] = np.where(
-                                (df_graficos['TQR'] > 0) & (df_graficos['WELLNESS'] > 0),
-                                ((df_graficos['TQR'] / 10) * 50) + (((35 - df_graficos['WELLNESS']) / 30) * 50),
-                                0
-                            )
-                            if df_graficos['READINESS'].sum() > 0:
-                                df_rd = df_graficos[df_graficos['READINESS'] > 0].sort_values('READINESS', ascending=False)
-                                fig_rd = px.bar(
-                                    df_rd, x='JUGADOR', y='READINESS', color='READINESS', 
-                                    color_continuous_scale="RdYlGn", range_color=[0, 100], 
-                                    title="<b>Índice de Readiness Individual</b> (TQR + Wellness)",
-                                    text='READINESS'
-                                )
-                                fig_rd.update_traces(
-                                    texttemplate='%{text:.0f}', textposition='outside', 
-                                    marker_line_color='#1c1f26', marker_line_width=1
-                                )
+                            df_graficos['READINESS'] = calcular_readiness_df(df_graficos)
+                            df_rd = df_graficos[df_graficos['READINESS'].notna() & (df_graficos['READINESS'] > 0)].sort_values('READINESS', ascending=False)
+                            if not df_rd.empty:
+                                colores_rd = [color_readiness(r_v, w_d) for r_v, w_d in zip(df_rd['READINESS'], df_rd.get('W_Dolor', pd.Series(0.0, index=df_rd.index)))]
+                                fig_rd = go.Figure(data=[
+                                    go.Bar(
+                                        x=df_rd['JUGADOR'],
+                                        y=df_rd['READINESS'],
+                                        text=df_rd['READINESS'],
+                                        texttemplate='%{text:.0f}',
+                                        textposition='outside',
+                                        marker=dict(color=colores_rd, line=dict(color='#1c1f26', width=1)),
+                                    )
+                                ])
                                 fig_rd.update_layout(
+                                    title="<b>Índice de Readiness Individual</b> (TQR + Wellness)",
                                     height=250, plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', 
-                                    margin=dict(t=40, b=20, l=40, r=40), coloraxis_showscale=False,
+                                    margin=dict(t=40, b=20, l=40, r=40), showlegend=False,
                                     xaxis_title="", yaxis_title="Puntos (0-100)",
                                     yaxis_range=[0, 115] # Espacio adicional para el texto superior
                                 )
@@ -1699,8 +1618,8 @@ with tab_ses:
                                 
                                 umbrales_z = []
                                 for jug_bar in df_well['JUGADOR']:
-                                    st_j = dict_zscore.get(jug_bar, {'media': 0, 'std': 1.0})
-                                    umbrales_z.append(st_j['media'] + (1.5 * st_j['std']) if st_j['media'] > 0 else 24)
+                                    st_j = dict_zscore.get(jug_bar, {})
+                                    umbrales_z.append(st_j['media'] + (1.5 * st_j['std']) if st_j.get('baseline_well_ok') and st_j.get('media', 0) > 0 else 24)
                                     
                                 fig_well.add_trace(go.Scatter(x=df_well['JUGADOR'], y=umbrales_z, mode='lines+markers', name='Límite Z-Score (+1.5)', line=dict(color='red', width=2, dash='dot'), marker=dict(symbol='diamond-open', size=8)))
                                 
@@ -1732,9 +1651,15 @@ with tab_ses:
                                 df_ac = df_graficos[df_graficos['RATIO A/C'] > 0].copy()
                                 df_ac = df_ac.sort_values('RATIO A/C', ascending=False)
                                 
-                                z_data = df_ac[['RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC']].values
+                                cols_ac_heat = ['RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC', 'RATIO A/C DCC']
+                                x_labels = ['A/C INT', 'A/C HSR', 'A/C ACC', 'A/C DCC']
+                                tiene_sprint_ac = (df_ac.get('EWMA AGUDA SPRINT', pd.Series(0.0)).sum() > 0) or (df_ac.get('EWMA CRÓNICA SPRINT', pd.Series(0.0)).sum() > 0)
+                                if tiene_sprint_ac:
+                                    cols_ac_heat.append('RATIO A/C SPRINT')
+                                    x_labels.append('A/C SPR')
+
+                                z_data = df_ac[cols_ac_heat].values
                                 y_labels = df_ac['JUGADOR'].tolist()
-                                x_labels = ['A/C INT', 'A/C HSR', 'A/C ACC']
                                 
                                 # Escala de colores estricta adaptada al Sweet Spot Model (0.8 - 1.3)
                                 colorscale = [
@@ -1763,8 +1688,13 @@ with tab_ses:
                                 st.plotly_chart(fig3, use_container_width=True, key=f"ses_ac_{idx_real}")
                         
                         with st.expander(":material/list_alt: Ver Tabla Detallada de Carga Interna"):
-                            cols_ver_ci = ['JUGADOR', 'ESTADO', 'MIN', 'RPE', 'CARGA', 'EWMA AGUDA', 'EWMA CRÓNICA', 'RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC']
-                            df_tabla_riesgo = df_informe[cols_ver_ci].rename(columns={'RATIO A/C': 'A/C INT', 'RATIO A/C HSR': 'A/C HSR', 'RATIO A/C ACC': 'A/C ACC'})
+                            tiene_spr_tab = (df_informe.get('EWMA AGUDA SPRINT', pd.Series(0.0)).sum() > 0) or (df_informe.get('EWMA CRÓNICA SPRINT', pd.Series(0.0)).sum() > 0)
+                            cols_ver_ci = ['JUGADOR', 'ESTADO', 'MIN', 'RPE', 'CARGA', 'EWMA AGUDA', 'EWMA CRÓNICA', 'RATIO A/C', 'RATIO A/C HSR', 'RATIO A/C ACC', 'RATIO A/C DCC']
+                            rename_ci = {'RATIO A/C': 'A/C INT', 'RATIO A/C HSR': 'A/C HSR', 'RATIO A/C ACC': 'A/C ACC', 'RATIO A/C DCC': 'A/C DCC'}
+                            if tiene_spr_tab:
+                                cols_ver_ci.append('RATIO A/C SPRINT')
+                                rename_ci['RATIO A/C SPRINT'] = 'A/C SPR'
+                            df_tabla_riesgo = df_informe[cols_ver_ci].rename(columns=rename_ci)
                             
                             css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
                             
@@ -1776,9 +1706,14 @@ with tab_ses:
                                 if v == "Readaptación": return f"<span class='status-pill pill-amber'>RTP</span>"
                                 return f"<span class='status-pill pill-red'>{v}</span>"
 
+                            cols_ac_fmt = ['A/C INT', 'A/C HSR', 'A/C ACC', 'A/C DCC'] + (['A/C SPR'] if tiene_spr_tab else [])
+                            fmt_dict_ci = {"ESTADO": fmt_estado_pill, "MIN": "{:.0f}'", "RPE": "{:.0f}", "CARGA": "{:.0f}", "EWMA AGUDA": "{:.0f}", "EWMA CRÓNICA": "{:.0f}"}
+                            for c_ac in cols_ac_fmt:
+                                fmt_dict_ci[c_ac] = "{:.2f}"
+
                             estilo_ci = (df_tabla_riesgo.style.hide(axis="index")
-                                         .format({"ESTADO": fmt_estado_pill, "MIN": "{:.0f}'", "RPE": "{:.0f}", "CARGA": "{:.0f}", "EWMA AGUDA": "{:.0f}", "EWMA CRÓNICA": "{:.0f}", "A/C INT": "{:.2f}", "A/C HSR": "{:.2f}", "A/C ACC": "{:.2f}"})
-                                         .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=['A/C INT', 'A/C HSR', 'A/C ACC'])
+                                         .format(fmt_dict_ci)
+                                         .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=cols_ac_fmt)
                                          .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_ci.to_html(), unsafe_allow_html=True)
                         
@@ -2490,10 +2425,9 @@ with tab_ses:
 
                                 comp_min_ses = safe_float(row.get("COMP_MIN", 0.0))
                                 carga_total_man = (min_ses + comp_min_ses) * safe_float(row["RPE"])
-                                ewma_actual = calcular_ewma_historico(st.session_state.sesiones, sesion["fecha"]).get(row["JUGADOR"], {})
-                                ewma_aguda = ewma_actual.get("EWMA AGUDA", carga_total_man)
-                                ewma_cronica = ewma_actual.get("EWMA CRÓNICA", ewma_aguda)
-                                ratio_ac = ewma_actual.get("RATIO A/C", 1.0)
+                                ewma_aguda = 0.0
+                                ewma_cronica = 0.0
+                                ratio_ac = 1.0
                                 
                                 full_records.append({
                                     "JUGADOR": row["JUGADOR"],
@@ -2559,23 +2493,22 @@ with tab_ses:
                             st.session_state.sesiones[idx_real]['datos_informe'] = full_records
                             st.session_state.sesiones[idx_real]['informe_generado'] = True
                             
-                            # Actualizar primero el DataFrame maestro en RAM para que el EWMA incluya esta sesión
+                            # Actualizar primero el DataFrame maestro en RAM una sola vez y leer EWMA en O(1)
                             reconstruir_dataframes_globales()
-                            ewma_post = calcular_ewma_historico(st.session_state.sesiones, sesion["fecha"])
+                            ewma_post = obtener_ewma_fecha(sesion["fecha"])
                             for reg_item in st.session_state.sesiones[idx_real]['datos_informe']:
                                 d_ewma = ewma_post.get(reg_item["JUGADOR"], {})
                                 reg_item["EWMA AGUDA"] = d_ewma.get("EWMA AGUDA", reg_item["CARGA"])
                                 reg_item["EWMA CRÓNICA"] = d_ewma.get("EWMA CRÓNICA", reg_item["CARGA"])
                                 reg_item["RATIO A/C"] = d_ewma.get("RATIO A/C", 1.0)
                                 
-                            guardar_datos(modulo="sesiones")
+                            guardar_datos(modulo="sesiones", reconstruir=False)
                             st.success(":material/check_circle: Datos de la sesión guardados y calculados correctamente.")
                             st.rerun()
                             
                         elif del_manual:
                             st.session_state.sesiones[idx_real]['datos_informe'] = []
                             st.session_state.sesiones[idx_real]['informe_generado'] = False
-                            reconstruir_dataframes_globales()
                             guardar_datos(modulo="sesiones")
                             st.warning(":material/delete: Los datos de la sesión han sido vaciados correctamente.")
                             st.rerun()
@@ -2846,16 +2779,16 @@ with tab_ses:
                                 st.session_state.sesiones[idx_real]['datos_informe'] = registros_sesion
                                 st.session_state.sesiones[idx_real]['informe_generado'] = True
                                 
-                                # Actualizar DataFrame maestro en RAM y asignar EWMA actualizado de una sola pasada
+                                # Actualizar DataFrame maestro en RAM una sola pasada y asignar EWMA en O(1)
                                 reconstruir_dataframes_globales()
-                                ewma_post_exc = calcular_ewma_historico(st.session_state.sesiones, sesion["fecha"])
+                                ewma_post_exc = obtener_ewma_fecha(sesion["fecha"])
                                 for reg_item in st.session_state.sesiones[idx_real]['datos_informe']:
                                     d_ewma = ewma_post_exc.get(reg_item["JUGADOR"], {})
                                     reg_item["EWMA AGUDA"] = d_ewma.get("EWMA AGUDA", reg_item["CARGA"])
                                     reg_item["EWMA CRÓNICA"] = d_ewma.get("EWMA CRÓNICA", reg_item["CARGA"])
                                     reg_item["RATIO A/C"] = d_ewma.get("RATIO A/C", 1.0)
                                     
-                                guardar_datos(modulo="sesiones")
+                                guardar_datos(modulo="sesiones", reconstruir=False)
                                 
                                 msgs = [f":material/check_circle: Sincronización completada. Se generó la tabla con los {len(nombres_plantilla)} jugadores de tu plantilla."]
                                 if fact_g.get("metros_detectados") or fact_gc.get("metros_detectados"):
@@ -3046,9 +2979,9 @@ with tab_ses:
                             guardar_datos(modulo="sesiones")
                             st.success(f":material/check_circle: ¡Estadísticas guardadas! Marcador: {gf_final} - {gc_final} y presencia en goles (+/-) calculada automáticamente.")
                             st.rerun()
-with tab_sim:
+elif vista_ent_sel == vistas_ent[4]:
     st.markdown("### :material/science: Simulador de Carga Pre-Sesión (Forecasting ACWR)")
-    st.caption("Proyecta matemáticamente cómo quedarán los Ratios Agudo/Crónico (Uncoupled EWMA) de Carga Interna, HSR (>21 km/h) y Tensión Mecánica (ACC >3 m/s²) al finalizar la tarea o sesión según su orientación táctica y duración.")
+    st.caption("Proyecta matemáticamente cómo quedarán los Ratios Agudo/Crónico (Uncoupled EWMA) de Carga Interna, HSR (>21 km/h), Tensión Mecánica (ACC/DCC >3 m/s²) y Sprint (>24 km/h) actualizando la carga crónica real (shift 7d) y apuntando al Sweet Spot (A/C ≤ 1.30).")
 
     if not st.session_state.plantilla:
         st.info("Añade jugadores en la sección Plantilla para utilizar el simulador.")
@@ -3056,12 +2989,12 @@ with tab_sim:
         with st.container(border=True):
             cs_1, cs_2, cs_3, cs_4 = st.columns([1.6, 1, 1, 1.2])
             Perfiles_Tarea = {
-                "Espacios Reducidos / Tensión (MD-4)": {"md_codes": ["MD-4"], "rpe_def": 7.0, "hsr_pm": 3.2, "acc_pm": 0.95},
-                "Espacios Amplios / Intensidad (MD-3)": {"md_codes": ["MD-3"], "rpe_def": 7.5, "hsr_pm": 6.8, "acc_pm": 0.65},
-                "Técnico-Táctico / Mixto (TD)": {"md_codes": ["TD", "MD-5"], "rpe_def": 6.0, "hsr_pm": 4.5, "acc_pm": 0.70},
-                "Activación / Tapering (MD-2 / MD-1)": {"md_codes": ["MD-2", "MD-1"], "rpe_def": 4.0, "hsr_pm": 2.2, "acc_pm": 0.45},
-                "Compensatorio / Post-Partido (MD+1)": {"md_codes": ["MD+1", "Post-Partido"], "rpe_def": 6.5, "hsr_pm": 5.5, "acc_pm": 0.80},
-                "Partido Competitivo (MD)": {"md_codes": ["MD"], "rpe_def": 8.5, "hsr_pm": 7.5, "acc_pm": 0.85}
+                "Espacios Reducidos / Tensión (MD-4)": {"md_codes": ["MD-4"], "rpe_def": 7.0, "hsr_pm": 3.2, "acc_pm": 0.95, "dcc_pm": 0.90, "spr_pm": 0.6},
+                "Espacios Amplios / Intensidad (MD-3)": {"md_codes": ["MD-3"], "rpe_def": 7.5, "hsr_pm": 6.8, "acc_pm": 0.65, "dcc_pm": 0.65, "spr_pm": 2.1},
+                "Técnico-Táctico / Mixto (TD)": {"md_codes": ["TD", "MD-5"], "rpe_def": 6.0, "hsr_pm": 4.5, "acc_pm": 0.70, "dcc_pm": 0.65, "spr_pm": 1.1},
+                "Activación / Tapering (MD-2 / MD-1)": {"md_codes": ["MD-2", "MD-1"], "rpe_def": 4.0, "hsr_pm": 2.2, "acc_pm": 0.45, "dcc_pm": 0.45, "spr_pm": 0.5},
+                "Compensatorio / Post-Partido (MD+1)": {"md_codes": ["MD+1", "Post-Partido"], "rpe_def": 6.5, "hsr_pm": 5.5, "acc_pm": 0.80, "dcc_pm": 0.75, "spr_pm": 1.4},
+                "Partido Competitivo (MD)": {"md_codes": ["MD"], "rpe_def": 8.5, "hsr_pm": 7.5, "acc_pm": 0.85, "dcc_pm": 0.85, "spr_pm": 2.5},
             }
             tipo_tarea_sim = cs_1.selectbox("1. Orientación de la Tarea / Sesión:", list(Perfiles_Tarea.keys()), key="sim_tipo_tarea")
             cfg_t = Perfiles_Tarea[tipo_tarea_sim]
@@ -3070,12 +3003,15 @@ with tab_sim:
             factor_int_sim = cs_4.slider("4. Intensidad GPS vs Media (%):", min_value=60, max_value=140, value=100, step=5, key="sim_f_int") / 100.0
 
         hoy_sim_str = str(date.today())
-        ewma_pre_sim = calcular_ewma_historico(st.session_state.sesiones, hoy_sim_str)
-        df_hist_sim = st.session_state.df_master_informes.copy()
+        df_hist_sim = st.session_state.get("df_master_informes", pd.DataFrame()).copy()
+        estados_sim, has_sprint_sim = obtener_estado_simulador_ewma(
+            hoy_sim_str, df_master=df_hist_sim, sesiones=st.session_state.sesiones
+        )
+
         if not df_hist_sim.empty and 'GPS_VIRTUAL' in df_hist_sim.columns:
             df_hist_sim = df_hist_sim[df_hist_sim['GPS_VIRTUAL'] != True]
 
-        # Calcular densidades históricas reales por jugador y por posición en ese tipo de tarea
+        # Calcular densidades históricas reales (excluyendo GPS virtual) por jugador y posición
         den_jug_hist = {}
         den_pos_hist = {}
         if not df_hist_sim.empty:
@@ -3086,12 +3022,12 @@ with tab_sim:
                 min_ef_h = np.where(df_h_valid.get('MIN_GPS', df_h_valid['MIN']) > 0, df_h_valid.get('MIN_GPS', df_h_valid['MIN']), df_h_valid['MIN'])
                 df_h_valid['hsr_pm'] = df_h_valid['DIS AI'] / min_ef_h
                 df_h_valid['acc_pm'] = df_h_valid['ACC'] / min_ef_h
-                den_jug_hist = df_h_valid.groupby('JUGADOR')[['hsr_pm', 'acc_pm']].mean().to_dict('index')
-                den_pos_hist = df_h_valid.groupby('POS')[['hsr_pm', 'acc_pm']].mean().to_dict('index')
+                df_h_valid['dcc_pm'] = df_h_valid['DCC'] / min_ef_h if 'DCC' in df_h_valid.columns else cfg_t["dcc_pm"]
+                df_h_valid['spr_pm'] = extraer_distancia_sprint_df(df_h_valid) / min_ef_h
+                den_jug_hist = df_h_valid.groupby('JUGADOR')[['hsr_pm', 'acc_pm', 'dcc_pm', 'spr_pm']].mean().to_dict('index')
+                den_pos_hist = df_h_valid.groupby('POS')[['hsr_pm', 'acc_pm', 'dcc_pm', 'spr_pm']].mean().to_dict('index')
 
-        # Excluir lesionados activos del simulador por defecto
         les_act_sim = {limpiar_nombre(l["jugador"]) for l in st.session_state.get("lesiones", []) if l.get("estado") == "Activa"}
-        alpha_aguda = 2.0 / (7.0 + 1.0) # 0.25 (Uncoupled EWMA 7d)
 
         sim_rows = []
         for p in st.session_state.plantilla:
@@ -3100,77 +3036,103 @@ with tab_sim:
             if limpiar_nombre(j_nom) in les_act_sim:
                 continue
 
-            ew_j = ewma_pre_sim.get(j_nom, {})
-            ag_int_pre = safe_float(ew_j.get("EWMA AGUDA", 1200.0))
-            cr_int_pre = max(safe_float(ew_j.get("EWMA CRÓNICA", 1200.0)), 10.0)
-            ac_int_pre = safe_float(ew_j.get("RATIO A/C", 1.0))
-
-            ag_hsr_pre = safe_float(ew_j.get("EWMA AGUDA HSR", 800.0))
-            cr_hsr_pre = max(safe_float(ew_j.get("EWMA CRÓNICA HSR", 800.0)), 1.0)
-            ac_hsr_pre = safe_float(ew_j.get("RATIO A/C HSR", 1.0))
-
-            ag_acc_pre = safe_float(ew_j.get("EWMA AGUDA ACC", 120.0))
-            cr_acc_pre = max(safe_float(ew_j.get("EWMA CRÓNICA ACC", 120.0)), 1.0)
-            ac_acc_pre = safe_float(ew_j.get("RATIO A/C ACC", 1.0))
-
-            # Densidad específica del jugador -> fallback posición -> fallback estándar tarea
+            est_j = estados_sim.get(j_nom, {})
             d_hsr = den_jug_hist.get(j_nom, {}).get('hsr_pm', den_pos_hist.get(pos_j, {}).get('hsr_pm', cfg_t["hsr_pm"]))
             d_acc = den_jug_hist.get(j_nom, {}).get('acc_pm', den_pos_hist.get(pos_j, {}).get('acc_pm', cfg_t["acc_pm"]))
+            d_dcc = den_jug_hist.get(j_nom, {}).get('dcc_pm', den_pos_hist.get(pos_j, {}).get('dcc_pm', cfg_t["dcc_pm"]))
+            d_spr = den_jug_hist.get(j_nom, {}).get('spr_pm', den_pos_hist.get(pos_j, {}).get('spr_pm', cfg_t["spr_pm"]))
 
             carga_proy = min_sim * rpe_sim
             hsr_proy = (min_sim * d_hsr * factor_int_sim) if pos_j != "POR" else 0.0
             acc_proy = (min_sim * d_acc * factor_int_sim) if pos_j != "POR" else (min_sim * 0.25 * factor_int_sim)
+            dcc_proy = (min_sim * d_dcc * factor_int_sim) if pos_j != "POR" else (min_sim * 0.20 * factor_int_sim)
+            spr_proy = (min_sim * d_spr * factor_int_sim) if (pos_j != "POR" and has_sprint_sim) else 0.0
 
-            # Proyección matemática exacta Uncoupled EWMA
-            ag_int_post = (ag_int_pre * (1.0 - alpha_aguda)) + ((carga_proy * 7.0) * alpha_aguda)
-            ac_int_post = min(ag_int_post / cr_int_pre, 4.0) if ew_j else 1.0
+            p_int = proyectar_sesion_ewma(est_j.get("CARGA", {}), carga_proy, c_min=10.0)
+            p_hsr = proyectar_sesion_ewma(est_j.get("EWMA_DIS_AI", {}), hsr_proy, c_min=1.0)
+            p_acc = proyectar_sesion_ewma(est_j.get("EWMA_ACC", {}), acc_proy, c_min=1.0)
+            p_dcc = proyectar_sesion_ewma(est_j.get("EWMA_DCC", {}), dcc_proy, c_min=1.0)
+            p_spr = proyectar_sesion_ewma(est_j.get("EWMA_SPRINT", {}), spr_proy, c_min=1.0)
 
-            ag_hsr_post = (ag_hsr_pre * (1.0 - alpha_aguda)) + ((hsr_proy * 7.0) * alpha_aguda)
-            ac_hsr_post = min(ag_hsr_post / cr_hsr_pre, 4.0) if (ew_j and pos_j != "POR") else 1.0
+            ac_int_pre = safe_float(est_j.get("CARGA", {}).get("ratio_pre", 1.0))
+            ac_hsr_pre = safe_float(est_j.get("EWMA_DIS_AI", {}).get("ratio_pre", 1.0))
+            ac_acc_pre = safe_float(est_j.get("EWMA_ACC", {}).get("ratio_pre", 1.0))
+            ac_dcc_pre = safe_float(est_j.get("EWMA_DCC", {}).get("ratio_pre", 1.0))
+            ac_spr_pre = safe_float(est_j.get("EWMA_SPRINT", {}).get("ratio_pre", 1.0))
 
-            ag_acc_post = (ag_acc_pre * (1.0 - alpha_aguda)) + ((acc_proy * 7.0) * alpha_aguda)
-            ac_acc_post = min(ag_acc_post / cr_acc_pre, 4.0) if ew_j else 1.0
+            ac_int_post = p_int["ratio_post"]
+            ac_hsr_post = p_hsr["ratio_post"] if pos_j != "POR" else 1.0
+            ac_acc_post = p_acc["ratio_post"]
+            ac_dcc_post = p_dcc["ratio_post"]
+            ac_spr_post = p_spr["ratio_post"] if (pos_j != "POR" and has_sprint_sim) else 1.0
 
-            # Cálculo del Techo de Minutos Seguro (para no superar A/C = 1.45 en ninguna dimensión)
+            # Techo de Minutos Seguro apuntando estrictamente al Sweet Spot (A/C <= 1.30)
             limites_min = [120.0]
-            if ew_j:
-                max_carga_segura = ((1.45 * cr_int_pre) - (ag_int_pre * 0.75)) / (7.0 * 0.25)
-                if rpe_sim > 0:
-                    limites_min.append(max(0.0, max_carga_segura / rpe_sim))
-                if pos_j != "POR" and d_hsr * factor_int_sim > 0:
-                    max_hsr_seguro = ((1.45 * cr_hsr_pre) - (ag_hsr_pre * 0.75)) / (7.0 * 0.25)
-                    limites_min.append(max(0.0, max_hsr_seguro / (d_hsr * factor_int_sim)))
-                if pos_j != "POR" and d_acc * factor_int_sim > 0:
-                    max_acc_seguro = ((1.45 * cr_acc_pre) - (ag_acc_pre * 0.75)) / (7.0 * 0.25)
-                    limites_min.append(max(0.0, max_acc_seguro / (d_acc * factor_int_sim)))
-            techo_min = min(limites_min)
+            if p_int["max_carga_segura"] is not None and rpe_sim > 0:
+                limites_min.append(p_int["max_carga_segura"] / rpe_sim)
+            if pos_j != "POR":
+                if p_hsr["max_carga_segura"] is not None and d_hsr * factor_int_sim > 0:
+                    limites_min.append(p_hsr["max_carga_segura"] / (d_hsr * factor_int_sim))
+                if p_acc["max_carga_segura"] is not None and d_acc * factor_int_sim > 0:
+                    limites_min.append(p_acc["max_carga_segura"] / (d_acc * factor_int_sim))
+                if p_dcc["max_carga_segura"] is not None and d_dcc * factor_int_sim > 0:
+                    limites_min.append(p_dcc["max_carga_segura"] / (d_dcc * factor_int_sim))
+                if has_sprint_sim and p_spr["max_carga_segura"] is not None and d_spr * factor_int_sim > 0:
+                    limites_min.append(p_spr["max_carga_segura"] / (d_spr * factor_int_sim))
+            techo_min = max(0.0, min(limites_min))
 
-            max_ac_post = max(ac_int_post, ac_hsr_post, ac_acc_post)
-            if max_ac_post >= 1.50:
+            ratios_eval = [ac_int_post, ac_hsr_post, ac_acc_post, ac_dcc_post]
+            if has_sprint_sim:
+                ratios_eval.append(ac_spr_post)
+            max_ac_post = max(ratios_eval)
+
+            if max_ac_post >= ACWR_DANGER:
                 pauta = f"🔴 RIESGO SPIKE: Limitar a máx. {techo_min:.0f}' (Comodín / Fuera en últimas series)"
-            elif max_ac_post >= 1.35:
-                pauta = f"🟡 PRECAUCIÓN: Cerca del límite (Techo seguro: {techo_min:.0f}')"
-            elif ac_int_post < 0.80:
+            elif max_ac_post > ACWR_SWEET_MAX:
+                pauta = f"🟡 PRECAUCIÓN (>1.30): Techo Sweet Spot {techo_min:.0f}'"
+            elif ac_int_post < ACWR_LOW:
                 pauta = "🔵 SUBCARGA: Admite bloque compensatorio extra"
             else:
                 pauta = "🟢 SWEET SPOT: Carga óptima asimilable"
 
-            sim_rows.append({
+            row_sim = {
                 "JUGADOR": j_nom, "POS": pos_j,
-                "Carga Proy.": carga_proy, "HSR Proy. (m)": hsr_proy, "ACC Proy.": acc_proy,
+                "Carga Proy.": carga_proy, "HSR Proy. (m)": hsr_proy, "ACC Proy.": acc_proy, "DCC Proy.": dcc_proy,
                 "A/C INT (Actual)": ac_int_pre, "A/C INT (Post)": ac_int_post,
                 "A/C HSR (Actual)": ac_hsr_pre, "A/C HSR (Post)": ac_hsr_post,
                 "A/C ACC (Actual)": ac_acc_pre, "A/C ACC (Post)": ac_acc_post,
+                "A/C DCC (Actual)": ac_dcc_pre, "A/C DCC (Post)": ac_dcc_post,
                 "Techo Seguro (min)": min(techo_min, 120.0), "Pauta Fisiológica": pauta
-            })
+            }
+            if has_sprint_sim:
+                row_sim["A/C SPR (Actual)"] = ac_spr_pre
+                row_sim["A/C SPR (Post)"] = ac_spr_post
+            sim_rows.append(row_sim)
 
         df_sim = pd.DataFrame(sim_rows)
         if not df_sim.empty:
-            en_sweet = len(df_sim[(df_sim["A/C INT (Post)"] >= 0.8) & (df_sim["A/C INT (Post)"] <= 1.35) & (df_sim["A/C HSR (Post)"] <= 1.45) & (df_sim["A/C ACC (Post)"] <= 1.45)])
-            en_riesgo = len(df_sim[(df_sim["A/C INT (Post)"] >= 1.5) | (df_sim["A/C HSR (Post)"] >= 1.5) | (df_sim["A/C ACC (Post)"] >= 1.5)])
+            cond_sweet = (
+                (df_sim["A/C INT (Post)"] >= ACWR_LOW)
+                & (df_sim["A/C INT (Post)"] <= ACWR_SWEET_MAX)
+                & (df_sim["A/C HSR (Post)"] <= ACWR_SWEET_MAX)
+                & (df_sim["A/C ACC (Post)"] <= ACWR_SWEET_MAX)
+                & (df_sim["A/C DCC (Post)"] <= ACWR_SWEET_MAX)
+            )
+            cond_riesgo = (
+                (df_sim["A/C INT (Post)"] >= ACWR_DANGER)
+                | (df_sim["A/C HSR (Post)"] >= ACWR_DANGER)
+                | (df_sim["A/C ACC (Post)"] >= ACWR_DANGER)
+                | (df_sim["A/C DCC (Post)"] >= ACWR_DANGER)
+            )
+            if has_sprint_sim:
+                cond_sweet = cond_sweet & (df_sim["A/C SPR (Post)"] <= ACWR_SWEET_MAX)
+                cond_riesgo = cond_riesgo | (df_sim["A/C SPR (Post)"] >= ACWR_DANGER)
+
+            en_sweet = len(df_sim[cond_sweet])
+            en_riesgo = len(df_sim[cond_riesgo])
 
             ks1, ks2, ks3, ks4 = st.columns(4)
-            with ks1: render_kpi_elite("En Sweet Spot (Post)", f"{en_sweet}/{len(df_sim)}", color_borde="#10b981")
+            with ks1: render_kpi_elite("En Sweet Spot (≤1.30)", f"{en_sweet}/{len(df_sim)}", color_borde="#10b981")
             with ks2: render_kpi_elite("Jugadores en Spike (≥1.5)", f"{en_riesgo}", color_borde="#ef4444" if en_riesgo > 0 else "#10b981")
             with ks3: render_kpi_elite("A/C Interno Medio (Post)", f"{df_sim['A/C INT (Post)'].mean():.2f}", subtitulo=f"Pre: {df_sim['A/C INT (Actual)'].mean():.2f}", color_borde="#C5A059")
             with ks4: render_kpi_elite("A/C HSR Medio (Post)", f"{df_sim[df_sim['POS']!='POR']['A/C HSR (Post)'].mean():.2f}", subtitulo=f"HSR medio: {df_sim[df_sim['POS']!='POR']['HSR Proy. (m)'].mean():.0f} m", color_borde="#0ea5e9")
@@ -3199,19 +3161,27 @@ with tab_sim:
 
             css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
             df_sim_table = df_sim.sort_values("A/C INT (Post)", ascending=False)
+            cols_post_sim = ["A/C INT (Post)", "A/C HSR (Post)", "A/C ACC (Post)", "A/C DCC (Post)"]
+            fmt_sim = {
+                "Carga Proy.": "{:.0f} UA", "HSR Proy. (m)": "{:.0f} m", "ACC Proy.": "{:.0f}", "DCC Proy.": "{:.0f}",
+                "A/C INT (Actual)": "{:.2f}", "A/C INT (Post)": "{:.2f}",
+                "A/C HSR (Actual)": "{:.2f}", "A/C HSR (Post)": "{:.2f}",
+                "A/C ACC (Actual)": "{:.2f}", "A/C ACC (Post)": "{:.2f}",
+                "A/C DCC (Actual)": "{:.2f}", "A/C DCC (Post)": "{:.2f}",
+                "Techo Seguro (min)": "{:.0f}'"
+            }
+            if has_sprint_sim:
+                cols_post_sim.append("A/C SPR (Post)")
+                fmt_sim["A/C SPR (Actual)"] = "{:.2f}"
+                fmt_sim["A/C SPR (Post)"] = "{:.2f}"
+
             estilo_sim = (df_sim_table.style.hide(axis="index")
-                .format({
-                    "Carga Proy.": "{:.0f} UA", "HSR Proy. (m)": "{:.0f} m", "ACC Proy.": "{:.0f}",
-                    "A/C INT (Actual)": "{:.2f}", "A/C INT (Post)": "{:.2f}",
-                    "A/C HSR (Actual)": "{:.2f}", "A/C HSR (Post)": "{:.2f}",
-                    "A/C ACC (Actual)": "{:.2f}", "A/C ACC (Post)": "{:.2f}",
-                    "Techo Seguro (min)": "{:.0f}'"
-                })
-                .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=["A/C INT (Post)", "A/C HSR (Post)", "A/C ACC (Post)"])
+                .format(fmt_sim)
+                .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=cols_post_sim)
                 .set_table_attributes('class="modern-dark-table"'))
             st.markdown(css_dark_table + estilo_sim.to_html(), unsafe_allow_html=True)
 
-with tab_add:
+elif vista_ent_sel == vistas_ent[5]:
     st.markdown("### :material/add_circle: Planificación de Sesiones")
     st.caption("Gestiona el calendario del equipo: añade nuevos eventos a la izquierda o modifica/elimina los existentes a la derecha.")
     

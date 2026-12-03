@@ -144,15 +144,13 @@ if not st.session_state.autenticado:
     if "mostrar_login_view" not in st.session_state:
         st.session_state.mostrar_login_view = False
 
-    import base64
     import os
     ruta_logo = os.path.join("assets", "logo_completo.png")
-    try:
-        with open(ruta_logo, "rb") as image_file:
-            logo_b64 = base64.b64encode(image_file.read()).decode()
+    logo_b64 = cargar_imagen_base64(ruta_logo)
+    if logo_b64:
         logo_html_nav = f'<img src="data:image/png;base64,{logo_b64}" style="height: 46px; object-fit: contain;">'
         logo_html = f'<img src="data:image/png;base64,{logo_b64}" style="width: 260px; margin-bottom: 10px;">'
-    except FileNotFoundError:
+    else:
         logo_html_nav = '<span style="font-size: 1.5rem; font-weight: 900; color: #f8fafc;">LOAD<span style="color: #C5A059;">LAB</span></span>'
         logo_html = '<h2 style="font-size: 2.2rem; font-weight: 900; color: #f8fafc;">LOAD<span style="color: #C5A059;">LAB</span></h2>'
 
@@ -627,9 +625,9 @@ if st.session_state.get("equipo_seleccionado", False):
     rd_vals_b = []
     if ses_pasadas_b:
         for d_b in ses_pasadas_b[-1].get("datos_informe", []):
-            tv, wv = safe_float(d_b.get("TQR", 0)), safe_float(d_b.get("WELLNESS", 0))
-            if tv > 0 and wv > 0:
-                rd_vals_b.append(((tv / 10.0) * 50.0) + (((35.0 - wv) / 30.0) * 50.0))
+            rd_val_b = calcular_readiness(d_b)
+            if rd_val_b is not None:
+                rd_vals_b.append(rd_val_b)
     rd_medio_b = f"{np.mean(rd_vals_b):.0f}%" if rd_vals_b else "S/D"
 
     nom_eq_b = st.session_state.get("nombre_equipo", "CLUB DEPORTIVO")
@@ -758,8 +756,8 @@ if st.session_state.get("equipo_seleccionado", False):
     readaptacion = []
 
     df_master = st.session_state.get("df_master_informes", pd.DataFrame())
-    dict_zscore = calcular_zscore_wellness(df_master, hoy_str)
-    dict_zscore_efi = calcular_zscores_eficiencia(df_master, hoy_str)
+    zscore_well_cache = {}
+    zscore_efi_cache = {}
     
     # 1. Extraer última sesión con datos ORDENADA CRONOLÓGICAMENTE por fecha
     ultimas_sesiones = {}
@@ -797,43 +795,30 @@ if st.session_state.get("equipo_seleccionado", False):
             if safe_float(d.get("TQR", 0)) > 0 or safe_float(d.get("WELLNESS", 0)) > 0 or safe_float(d.get("MIN", 0)) > 0:
                 ultimas_sesiones[limpiar_nombre(d["JUGADOR"])] = {"fecha": s["fecha"], "md": md_s, "datos": d}
 
+    bajas_set = {b["jug"] for b in bajas_medicas}
     for jug_limpio, info_ult in ultimas_sesiones.items():
         jug = info_ult["datos"]["JUGADOR"]
-        if jug in [b["jug"] for b in bajas_medicas]: continue
-        
-        d = info_ult["datos"]
-        tqr, well = safe_float(d.get("TQR", 0)), safe_float(d.get("WELLNESS", 0))
-        w_dolor, w_fatiga = safe_float(d.get('W_Dolor', 0)), safe_float(d.get('W_Fatiga', 0))
-        
-        # --- A. ALERTAS DE READINESS Y DAÑO TISULAR ---
-        st_j = dict_zscore.get(jug, {'media': 0, 'std': 1.0, 'dolor_media': 0, 'dolor_std': 0.5, 'fatiga_media': 0, 'fatiga_std': 0.5})
-        z_well = (well - st_j['media']) / st_j['std'] if st_j['std'] > 0 else 0
-        z_dolor = (w_dolor - st_j['dolor_media']) / st_j['dolor_std'] if st_j['dolor_std'] > 0 else 0
-        z_fatiga = (w_fatiga - st_j['fatiga_media']) / st_j['fatiga_std'] if st_j['fatiga_std'] > 0 else 0
+        if jug in bajas_set:
+            continue
 
-        if w_dolor > 0 and z_dolor >= 1.5: alertas_readiness.append({"jug": jug, "txt": f"Daño Muscular (Z: +{z_dolor:.1f})", "lvl": "rojo"})
-        elif w_dolor > 0 and z_dolor >= 1.0: alertas_readiness.append({"jug": jug, "txt": f"Sobrecarga Tisular (Z: +{z_dolor:.1f})", "lvl": "amarillo"})
-        
-        if tqr > 0 and well > 0:
-            if tqr <= 3 and z_well >= 1.0: alertas_readiness.append({"jug": jug, "txt": f"Fatiga Sistémica (Z: +{z_well:.1f})", "lvl": "rojo"})
-            elif tqr <= 4 and z_fatiga >= 1.5: alertas_readiness.append({"jug": jug, "txt": f"Fatiga Muscular (Z: +{z_fatiga:.1f})", "lvl": "rojo"})
-            elif (tqr <= 4 and z_well < 1.0) or (tqr > 4 and z_well >= 1.5): alertas_readiness.append({"jug": jug, "txt": "Discordancia TQR/Wellness", "lvl": "amarillo"})
+        fecha_ult_str = info_ult["fecha"]
+        dias_antig = (hoy_dt - datetime.strptime(fecha_ult_str, "%Y-%m-%d").date()).days
+        if dias_antig > VENTANA_EXPIRACION_WELLNESS_DIAS:
+            continue
+
+        if fecha_ult_str not in zscore_well_cache:
+            zscore_well_cache[fecha_ult_str] = calcular_zscore_wellness(df_master, fecha_ult_str)
+        st_j = zscore_well_cache[fecha_ult_str].get(jug)
+
+        for al_r in evaluar_alertas_readiness(info_ult["datos"], st_j):
+            alertas_readiness.append({"jug": jug, "txt": al_r["txt"], "lvl": al_r["lvl"]})
     
     # --- B. ALERTAS DE CARGA Y EFICIENCIA METABÓLICA ---
-    fecha_ewma = hoy_str
-    if sesiones_con_datos:
-        fecha_ewma = sorted(sesiones_con_datos, key=lambda x: x["fecha"])[-1]["fecha"]
-    
-    ewma_hoy = calcular_ewma_historico(st.session_state.sesiones, fecha_ewma)
-    hsr_dict = {}
+    ewma_hoy = obtener_ewma_fecha(hoy_str, df_master=df_master, sesiones=st.session_state.sesiones)
     vmax_hist_dict = {}
     ult_sprint_dict = {}
     
-    if not df_master.empty and 'DIS AI' in df_master.columns:
-        df_7d = df_master[(df_master['FECHA'] <= hoy_str) & (df_master['FECHA'] > str(hoy_dt - timedelta(days=7)))]
-        if not df_7d.empty:
-            hsr_dict = df_7d.groupby('JUGADOR')['DIS AI'].sum().to_dict()
-            
+    if not df_master.empty:
         # Vacuna de Velocidad: Última exposición a >= 85% Vmax (SOLO GPS REAL)
         if 'VMAX' in df_master.columns:
             df_real_gps = df_master[df_master.get('GPS_VIRTUAL', False) != True].copy()
@@ -852,53 +837,27 @@ if st.session_state.get("equipo_seleccionado", False):
                 altas_medicas_dict[jug_alta] = fecha_alta
 
     for jug, vals in ewma_hoy.items():
-        if jug in [b["jug"] for b in bajas_medicas]: continue
-        
-        ratio_int = vals.get("RATIO A/C", 1.0)
-        aguda_int = vals.get("EWMA AGUDA", 0)
-        ratio_hsr = vals.get("RATIO A/C HSR", 1.0)
-        ratio_acc = vals.get("RATIO A/C ACC", 1.0)
-        
-        # 1. Picos de Carga y Desentrenamiento
-        if aguda_int > 1500:
-            if ratio_int >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Spike Carga: {ratio_int:.2f}", "lvl": "rojo"})
-            elif ratio_int <= 0.8: alertas_carga.append({"jug": jug, "txt": f"Desentrenamiento: A/C {ratio_int:.2f}", "lvl": "amarillo"})
-            
-        if ratio_hsr >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Spike HSR: {ratio_hsr:.2f}", "lvl": "rojo"})
-        if ratio_acc >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Spike Tensión: {ratio_acc:.2f}", "lvl": "rojo"})
+        if jug in bajas_set:
+            continue
 
-        # 2. Eficiencia Metabólica y Neuromuscular (Cruzado con la última sesión del mismo MD)
+        # 1. Picos de Carga (Interna, HSR, ACC, DCC, Sprint) y Burnout (Foster ddof=0)
+        monot, strain = calcular_monotonia_7d(st.session_state.sesiones, jug, hoy_str, devolver_strain=True, df_master=df_master)
+        for al_c in evaluar_alertas_carga(vals, monot=monot, strain=strain):
+            alertas_carga.append({"jug": jug, "txt": al_c["txt"], "lvl": al_c["lvl"]})
+
+        # 2. Eficiencia Metabólica y Neuromuscular (con ventana de expiración y n >= 5, excluyendo GPS virtual)
         jug_l = limpiar_nombre(jug)
         if jug_l in ultimas_sesiones:
-            d_ult = ultimas_sesiones[jug_l]["datos"]
-            md_ult = ultimas_sesiones[jug_l].get("md", "TD")
-            min_ses = safe_float(d_ult.get('MIN', 0))
-            dis_ses = safe_float(d_ult.get('DIS', 0))
-            rpe_ses = safe_float(d_ult.get('RPE', 0))
-            es_virtual_ult = d_ult.get('GPS_VIRTUAL', False)
-            
-            if min_ses > 0 and dis_ses > 0 and rpe_ses > 0 and not es_virtual_ult:
-                m_min_actual = (dis_ses * 1000) / min_ses
-                mec_actual = safe_float(d_ult.get('ACC', 0)) + safe_float(d_ult.get('DCC', 0)) + safe_float(d_ult.get('Nº SPR', 0))
-                
-                efi_cardio = rpe_ses / m_min_actual if m_min_actual > 0 else 0
-                efi_neuro = rpe_ses / mec_actual if mec_actual > 0 else 0
-                
-                st_efi = dict_zscore_efi.get((jug, md_ult), dict_zscore_efi.get(jug, {'cardio_mean': 0, 'cardio_std': 0.05, 'neuro_mean': 0, 'neuro_std': 0.05}))
-                if st_efi['cardio_mean'] > 0 and st_efi['neuro_mean'] > 0:
-                    z_cardio = (efi_cardio - st_efi['cardio_mean']) / st_efi['cardio_std']
-                    z_neuro = (efi_neuro - st_efi['neuro_mean']) / st_efi['neuro_std']
-                    
-                    if z_cardio >= 1.5 and z_neuro >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Fatiga Integral (Cardio Z:+{z_cardio:.1f}, Neuro Z:+{z_neuro:.1f})", "lvl": "rojo"})
-                    elif z_cardio >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Coste Cardio Z:+{z_cardio:.1f}", "lvl": "amarillo"})
-                    elif z_neuro >= 1.5: alertas_carga.append({"jug": jug, "txt": f"Coste Neuro Z:+{z_neuro:.1f}", "lvl": "amarillo"})
+            info_ult = ultimas_sesiones[jug_l]
+            fecha_ult_str = info_ult["fecha"]
+            dias_antig_efi = (hoy_dt - datetime.strptime(fecha_ult_str, "%Y-%m-%d").date()).days
+            if dias_antig_efi <= VENTANA_EXPIRACION_EFICIENCIA_DIAS:
+                if fecha_ult_str not in zscore_efi_cache:
+                    zscore_efi_cache[fecha_ult_str] = calcular_zscores_eficiencia(df_master, fecha_ult_str)
+                for al_e in evaluar_alertas_eficiencia(info_ult["datos"], info_ult.get("md", "TD"), zscore_efi_cache[fecha_ult_str]):
+                    alertas_carga.append({"jug": jug, "txt": al_e["txt"], "lvl": al_e["lvl"]})
 
-        # 3. Riesgo de Burnout (Monotonía y Strain 7 días)
-        monot, strain = calcular_monotonia_7d(st.session_state.sesiones, jug, hoy_str, devolver_strain=True)
-        if monot > 2.0 and strain > 4000:
-            alertas_carga.append({"jug": jug, "txt": f"Riesgo Burnout (Monotonía {monot:.1f})", "lvl": "rojo"})
-
-        # 4. Vacuna de Velocidad
+        # 3. Vacuna de Velocidad
         if vmax_hist_dict.get(jug, 0) > 25.0:
             ult_fecha_str = ult_sprint_dict.get(jug)
             fecha_base_conteo = datetime.strptime(ult_fecha_str, "%Y-%m-%d").date() if ult_fecha_str else None

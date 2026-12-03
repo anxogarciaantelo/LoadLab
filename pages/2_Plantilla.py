@@ -60,9 +60,9 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
         for s_pl in ses_pasadas_pl:
             if s_pl.get("informe_generado") and s_pl.get("datos_informe"):
                 for d_pl in s_pl["datos_informe"]:
-                    t_v, w_v = safe_float(d_pl.get("TQR", 0)), safe_float(d_pl.get("WELLNESS", 0))
-                    if t_v > 0 and w_v > 0:
-                        ult_readiness_pl[limpiar_nombre(d_pl["JUGADOR"])] = ((t_v / 10.0) * 50.0) + (((35.0 - w_v) / 30.0) * 50.0)
+                    rd_det_pl = calcular_readiness(d_pl, devolver_detalle=True)
+                    if rd_det_pl["readiness"] is not None:
+                        ult_readiness_pl[limpiar_nombre(d_pl["JUGADOR"])] = rd_det_pl
 
         for i in range(0, len(jugadores_lista), 6):
             cols = st.columns(6)
@@ -86,10 +86,11 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
                         else:
                             est_txt, est_col = "DISP", "#10b981"
                             
-                        # Readiness Bar
-                        rd_val = ult_readiness_pl.get(j_clean, 0.0)
-                        rd_col = "#10b981" if rd_val >= 75 else ("#f59e0b" if rd_val >= 60 else ("#ef4444" if rd_val > 0 else "#334155"))
-                        rd_txt = f"{rd_val:.0f}%" if rd_val > 0 else "S/D"
+                        # Readiness Bar (Fórmula unificada + veto dolor >= 5)
+                        rd_info = ult_readiness_pl.get(j_clean)
+                        rd_val = rd_info["readiness"] if rd_info else 0.0
+                        rd_col = color_readiness(rd_val, rd_info["w_dolor"]) if rd_info else "#334155"
+                        rd_txt = f"{rd_val:.0f}%" if rd_info else "S/D"
                         
                         if jug.get("foto"):
                             try:
@@ -340,6 +341,9 @@ else:
                             
                             u_tqr = safe_float(ultimo_w['TQR'])
                             u_well = safe_float(ultimo_w['WELLNESS'])
+                            fecha_ult_w = str(ultimo_w['FECHA'])[:10]
+                            z_well_map = calcular_zscore_wellness(st.session_state.get("df_master_informes", pd.DataFrame()), fecha_ult_w)
+                            st_j_w = z_well_map.get(jugador["JUGADOR"])
                             
                             alertas_w = []
                             if u_tqr > 0:
@@ -353,11 +357,18 @@ else:
                                     alertas_w.append(f"🔴 Wellness Crítico ({u_well:.1f})")
                                 elif 18 <= u_well <= 23:
                                     alertas_w.append(f"🟡 Wellness Moderado ({u_well:.1f})")
+
+                            if st_j_w and st_j_w.get("baseline_ok"):
+                                for al_z in evaluar_alertas_readiness(ultimo_w, st_j_w):
+                                    ico_z = "🔴" if al_z["lvl"] == "rojo" else "🟡"
+                                    alertas_w.append(f"{ico_z} {al_z['txt']}")
                             
                             if alertas_w:
                                 for al in alertas_w: st.warning(al)
                             else:
                                 st.success(":material/check_circle: Valores de bienestar en rangos óptimos.")
+                            if not st_j_w or not st_j_w.get("baseline_ok"):
+                                st.caption(":material/info: Sin baseline Z-Score individual suficiente (< 6 registros previos en 28 días).")
                                 
                             st.markdown("#### Últimos Registros")
                             # --- NUEVO: Renombrar columnas de la tabla ---
@@ -375,8 +386,10 @@ else:
                     if df_j.empty or 'CARGA' not in df_j.columns:
                         st.info("No hay datos de carga para este jugador.")
                     else:
-                        ewma_dict = calcular_ewma_historico(st.session_state.sesiones, str(date.today()))
-                        j_ewma = ewma_dict.get(jugador["JUGADOR"], {"EWMA AGUDA": 0, "EWMA CRÓNICA": 0, "RATIO A/C": 0})
+                        hoy_ci_str = str(date.today())
+                        df_master_ci = st.session_state.get("df_master_informes", pd.DataFrame())
+                        ewma_dict = obtener_ewma_fecha(hoy_ci_str, df_master=df_master_ci, sesiones=st.session_state.sesiones)
+                        j_ewma = ewma_dict.get(jugador["JUGADOR"], {"EWMA AGUDA": 0, "EWMA CRÓNICA": 0, "RATIO A/C": 1.0})
                         
                         # --- NUEVO: KPIs del Último Registro de Carga ---
                         # --- CÓDIGO OPTIMIZADO: Lectura directa en milisegundos ---
@@ -400,17 +413,13 @@ else:
                         cc4.metric("Carga Crónica Actual", f"{j_ewma['EWMA CRÓNICA']:.0f}")
                         cc5.metric("EWMA Actual", f"{j_ewma['RATIO A/C']:.2f}")
                         
-                        ratio_ac_ind = j_ewma['RATIO A/C']
-                        carga_aguda_ind = j_ewma['EWMA AGUDA']
-                        monot_ind, strain_ind = calcular_monotonia_7d(st.session_state.sesiones, jugador["JUGADOR"], str(date.today()), devolver_strain=True)
-                        
-                        alertas_carga_ind = []
-                        if carga_aguda_ind > 1000:
-                            if ratio_ac_ind >= 1.5: alertas_carga_ind.append(f"🔴 Ratio A/C en riesgo alto ({ratio_ac_ind:.2f})")
-                            elif 1.35 <= ratio_ac_ind < 1.5: alertas_carga_ind.append(f"🟡 Ratio A/C en riesgo moderado ({ratio_ac_ind:.2f})")
-                                
-                        if monot_ind > 2.0 and strain_ind > 4000:
-                            alertas_carga_ind.append(f"🟡 Riesgo por monotonía y fatiga acumulada (Monotonía {monot_ind:.2f}, Strain {strain_ind:.0f})")
+                        monot_ind, strain_ind = calcular_monotonia_7d(
+                            st.session_state.sesiones, jugador["JUGADOR"], hoy_ci_str, devolver_strain=True, df_master=df_master_ci
+                        )
+                        alertas_carga_ind = [
+                            f"{'🔴' if a['lvl'] == 'rojo' else '🟡'} {a['txt']}"
+                            for a in evaluar_alertas_carga(j_ewma, monot=monot_ind, strain=strain_ind, incluir_moderado=True)
+                        ]
                             
                         if alertas_carga_ind:
                             for al in alertas_carga_ind: st.warning(al)
