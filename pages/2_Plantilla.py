@@ -338,8 +338,8 @@ else:
                             cw6.metric("Estrés", f"{df_w.get('W_Estres', pd.Series([0])).mean():.1f}")
                             cw7.metric("Humor", f"{df_w.get('W_Humor', pd.Series([0])).mean():.1f}")
                             
-                            u_tqr = safe_float(df_w.iloc[-1]['TQR'])
-                            u_well = safe_float(df_w.iloc[-1]['WELLNESS'])
+                            u_tqr = safe_float(ultimo_w['TQR'])
+                            u_well = safe_float(ultimo_w['WELLNESS'])
                             
                             alertas_w = []
                             if u_tqr > 0:
@@ -450,7 +450,10 @@ else:
                         df_j['GPS_VIRTUAL'] = False
                     df_jg = df_j[(df_j['DIS'] > 0) & (df_j['GPS_VIRTUAL'] != True)].copy()
                     
-                    if f_tipo_g != "TODOS": df_jg = df_jg[df_jg['TIPO'] == f_tipo_g]
+                    if f_tipo_g == "Partido":
+                        df_jg = df_jg[df_jg['TIPO'].isin(["Partido", "Partido Oficial", "Partido Amistoso"])]
+                    elif f_tipo_g != "TODOS":
+                        df_jg = df_jg[df_jg['TIPO'] == f_tipo_g]
                     if f_tipo_g == "Entrenamiento" and f_md_g != "TODOS": df_jg = df_jg[df_jg['MD'] == f_md_g]
                     
                     if df_jg.empty:

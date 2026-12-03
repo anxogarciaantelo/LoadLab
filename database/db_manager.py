@@ -3,30 +3,48 @@ from supabase import create_client
 import base64
 import unicodedata
 import numpy as np
+import pandas as pd
 
-url = st.secrets["SUPABASE_URL"]
-key = st.secrets["SUPABASE_KEY"]
-supabase = create_client(url, key)
+
+def get_supabase_client():
+    """Devuelve un cliente Supabase independiente por sesión de usuario."""
+    client = st.session_state.get("_supabase_client")
+    if client is None:
+        url = st.secrets["SUPABASE_URL"]
+        key = st.secrets["SUPABASE_KEY"]
+        client = create_client(url, key)
+        st.session_state["_supabase_client"] = client
+    return client
+
+
+class _SupabaseSessionProxy:
+    """Proxy compatible para archivos que importan `supabase` directamente."""
+    def __getattr__(self, name):
+        return getattr(get_supabase_client(), name)
+
+
+supabase = _SupabaseSessionProxy()
+
 
 def asegurar_sesion_supabase():
+    client = get_supabase_client()
     if "access_token" in st.session_state and st.session_state.access_token:
         try:
-            supabase.postgrest.auth(st.session_state.access_token)
+            client.postgrest.auth(st.session_state.access_token)
         except Exception:
             pass
         if "refresh_token" in st.session_state and st.session_state.refresh_token:
             try:
-                sesion_actual = supabase.auth.get_session()
+                sesion_actual = client.auth.get_session()
                 if not sesion_actual:
-                    res = supabase.auth.set_session(st.session_state.access_token, st.session_state.refresh_token)
+                    res = client.auth.set_session(st.session_state.access_token, st.session_state.refresh_token)
                     if res and res.session:
                         st.session_state.access_token = res.session.access_token
                         st.session_state.refresh_token = res.session.refresh_token
-                        supabase.postgrest.auth(res.session.access_token)
+                        client.postgrest.auth(res.session.access_token)
             except Exception:
                 pass
-
-asegurar_sesion_supabase()
+    return client
 
 def sanitizar_para_supabase(obj):
     """Convierte tipos de NumPy/Pandas y limpia NaN/Inf para que PostgreSQL JSONB nunca rechace el guardado."""
@@ -57,14 +75,15 @@ def limpiar_nombre_archivo(texto):
 
 def _fetch_all_tabla(tabla, equipo_id):
     """Descarga todas las filas ordenadas cronológicamente por ID sin el límite de 1.000 filas de Supabase."""
+    client = get_supabase_client()
     rows = []
     offset = 0
     step = 1000
     while True:
         try:
-            res = supabase.table(tabla).select("*").eq("equipo_id", equipo_id).order("id", desc=False).range(offset, offset + step - 1).execute()
+            res = client.table(tabla).select("*").eq("equipo_id", equipo_id).order("id", desc=False).range(offset, offset + step - 1).execute()
         except Exception:
-            res = supabase.table(tabla).select("*").eq("equipo_id", equipo_id).range(offset, offset + step - 1).execute()
+            res = client.table(tabla).select("*").eq("equipo_id", equipo_id).range(offset, offset + step - 1).execute()
         batch = res.data if res and res.data else []
         rows.extend(batch)
         if len(batch) < step:
@@ -72,15 +91,14 @@ def _fetch_all_tabla(tabla, equipo_id):
         offset += step
     return rows
 
-@st.cache_data(ttl=3600, show_spinner=False)
 def fetch_datos_equipo_supabase(equipo_id):
-    asegurar_sesion_supabase()
-    res_eq = supabase.table("equipos").select("*").eq("id", equipo_id).execute()
+    client = asegurar_sesion_supabase()
+    res_eq = client.table("equipos").select("*").eq("id", equipo_id).execute()
     plan_data = _fetch_all_tabla("plantilla", equipo_id)
     ses_data = _fetch_all_tabla("sesiones", equipo_id)
     les_data = _fetch_all_tabla("lesiones_historial", equipo_id)
     ant_data = _fetch_all_tabla("antropometria_historial", equipo_id)
-    res_cfg = supabase.table("configuracion_equipo").select("*").eq("equipo_id", equipo_id).execute()
+    res_cfg = client.table("configuracion_equipo").select("*").eq("equipo_id", equipo_id).execute()
     return res_eq.data, plan_data, ses_data, les_data, ant_data, res_cfg.data
 
 def _score_completitud_sesion(s):
@@ -179,6 +197,10 @@ def cargar_datos_equipo(equipo_id):
             st.session_state.antropometria = list(mapa_ant.values())
 
             cfg = cfg_data[0] if cfg_data else {}
+            if cfg:
+                st.session_state["_cfg_columnas_disponibles"] = set(cfg.keys())
+            else:
+                st.session_state.pop("_cfg_columnas_disponibles", None)
             st.session_state.val_inicial = cfg.get("val_inicial", [])
             st.session_state.val_rom = cfg.get("val_rom", [])
             st.session_state.val_1rm = cfg.get("val_1rm", [])
@@ -186,8 +208,12 @@ def cargar_datos_equipo(equipo_id):
             st.session_state.rivales_guardados = cfg.get("rivales_guardados", {})
             if cfg.get("lapreferente_comp_id"):
                 st.session_state.lapreferente_comp_id = cfg.get("lapreferente_comp_id")
+            else:
+                st.session_state.pop("lapreferente_comp_id", None)
             if cfg.get("lapreferente_copa_id"):
                 st.session_state.lapreferente_copa_id = cfg.get("lapreferente_copa_id")
+            else:
+                st.session_state.pop("lapreferente_copa_id", None)
             
             st.session_state.config_mapeo = cfg.get("config_mapeo", {})
             if not st.session_state.config_mapeo:
@@ -215,7 +241,7 @@ def cargar_datos_equipo(equipo_id):
 def guardar_datos(modulo="todo"):
     if "equipo_id" not in st.session_state: return False
     eq_id = st.session_state.equipo_id
-    asegurar_sesion_supabase()
+    client = asegurar_sesion_supabase()
 
     def safe_sync(tabla, datos_nuevos):
         if "equipo_id" not in st.session_state: return
@@ -248,22 +274,22 @@ def guardar_datos(modulo="todo"):
             datos_limpios = list(mapa_limpios.values())
 
             # 3. Borrado completo por equipo_id y por lotes de IDs
-            supabase.table(tabla).delete().eq("equipo_id", eq_id).execute()
+            client.table(tabla).delete().eq("equipo_id", eq_id).execute()
             if ids_existentes:
                 for i in range(0, len(ids_existentes), 100):
-                    supabase.table(tabla).delete().in_("id", ids_existentes[i:i+100]).execute()
+                    client.table(tabla).delete().in_("id", ids_existentes[i:i+100]).execute()
 
             # 4. Inserción en lotes seguros
             batch_size = 20 if tabla == "sesiones" else 50
             if datos_limpios:
                 for i in range(0, len(datos_limpios), batch_size):
-                    supabase.table(tabla).insert(datos_limpios[i:i+batch_size]).execute()
+                    client.table(tabla).insert(datos_limpios[i:i+batch_size]).execute()
         except Exception as e:
             print(f"Error crítico en {tabla}: {e}. Restaurando backup...")
             if backup:
-                supabase.table(tabla).delete().eq("equipo_id", eq_id).execute()
+                client.table(tabla).delete().eq("equipo_id", eq_id).execute()
                 for i in range(0, len(backup), 20):
-                    supabase.table(tabla).insert(backup[i:i+20]).execute()
+                    client.table(tabla).insert(backup[i:i+20]).execute()
             raise e
 
     try:
@@ -275,26 +301,50 @@ def guardar_datos(modulo="todo"):
                     b64_clean = escudo_actual.split(",")[1] if escudo_actual.startswith("data:image") else escudo_actual
                     img_bytes = base64.b64decode(b64_clean)
                     nombre_arch = f"{eq_id}/escudo_club.jpg"
-                    supabase.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "upsert": "true"})
+                    client.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "upsert": "true"})
                     import time
-                    url_base = supabase.storage.from_("loadlab_media").get_public_url(nombre_arch)
+                    url_base = client.storage.from_("loadlab_media").get_public_url(nombre_arch)
                     escudo_actual = f"{url_base}?t={int(time.time())}"
                     st.session_state.escudo_equipo = escudo_actual
                 except Exception as e:
                     print(f"Error subiendo escudo: {e}")
 
-            supabase.table("equipos").update({
+            client.table("equipos").update({
                 "nombre": st.session_state.nombre_equipo, "categoria": st.session_state.categoria_equipo,
                 "division": st.session_state.division_equipo, "temporada": st.session_state.temporada_equipo,
                 "escudo_base64": escudo_actual 
             }).eq("id", eq_id).execute()
 
-            supabase.table("configuracion_equipo").upsert({
+            payload_cfg_base = {
                 "equipo_id": eq_id, "ubicacion_local": st.session_state.get("ubicacion_local", "Santiago de Compostela"),
                 "color_sidebar": st.session_state.get("color_sidebar", "#f1f5f9"), "rivales_guardados": st.session_state.get("rivales_guardados", {}),
                 "config_mapeo": st.session_state.get("config_mapeo", {}), "val_inicial": st.session_state.get("val_inicial", []),
                 "val_rom": st.session_state.get("val_rom", []), "val_1rm": st.session_state.get("val_1rm", [])
-            }).execute()
+            }
+            payload_cfg = dict(payload_cfg_base)
+
+            cols_cfg = st.session_state.get("_cfg_columnas_disponibles")
+            if cols_cfg is None:
+                try:
+                    res_cols = client.table("configuracion_equipo").select("*").eq("equipo_id", eq_id).limit(1).execute()
+                    if res_cols and res_cols.data:
+                        cols_cfg = set(res_cols.data[0].keys())
+                        st.session_state["_cfg_columnas_disponibles"] = cols_cfg
+                except Exception:
+                    cols_cfg = None
+
+            for col_extra in ("lapreferente_comp_id", "lapreferente_copa_id"):
+                if col_extra in st.session_state and (cols_cfg is None or col_extra in cols_cfg):
+                    payload_cfg[col_extra] = st.session_state.get(col_extra)
+
+            try:
+                client.table("configuracion_equipo").upsert(payload_cfg).execute()
+            except Exception as cfg_err:
+                err_msg = str(cfg_err).lower()
+                if payload_cfg != payload_cfg_base and any(k in err_msg for k in ("lapreferente_comp_id", "lapreferente_copa_id", "pgrst204", "column")):
+                    client.table("configuracion_equipo").upsert(payload_cfg_base).execute()
+                else:
+                    raise cfg_err
 
         # 2. GUARDAR PLANTILLA
         if modulo in ["todo", "plantilla"]:
@@ -306,9 +356,9 @@ def guardar_datos(modulo="todo"):
                         b64_clean = foto_url.split(",")[1] if foto_url.startswith("data:image") else foto_url
                         img_bytes = base64.b64decode(b64_clean)
                         nombre_arch = f"{eq_id}/jugadores/{limpiar_nombre_archivo(p['JUGADOR'])}.jpg"
-                        supabase.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "x-upsert": "true"})
+                        client.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "x-upsert": "true"})
                         import time
-                        url_base = supabase.storage.from_("loadlab_media").get_public_url(nombre_arch)
+                        url_base = client.storage.from_("loadlab_media").get_public_url(nombre_arch)
                         foto_url = f"{url_base}?t={int(time.time())}"
                         p["foto"] = foto_url
                     except Exception as e:
@@ -354,7 +404,6 @@ def guardar_datos(modulo="todo"):
             antro_db = [{"equipo_id": eq_id, "fecha": a.get("fecha"), "jugador": a.get("jugador"), "datos": a} for a in st.session_state.antropometria]
             safe_sync("antropometria_historial", antro_db)
 
-        fetch_datos_equipo_supabase.clear()
         reconstruir_dataframes_globales()
         return True
             
@@ -362,8 +411,6 @@ def guardar_datos(modulo="todo"):
         st.error(f"🚨 Error crítico al guardar en Supabase ({modulo}): {e}")
         st.stop()
         return False
-
-import pandas as pd
 
 def reconstruir_dataframes_globales():
     """Construye todos los DataFrames pesados una sola vez en la RAM listos para usar"""
@@ -430,10 +477,19 @@ def reconstruir_dataframes_globales():
         if 'ACC' not in df_master.columns: df_master['ACC'] = np.nan
         if 'ACC >3' in df_master.columns: df_master['ACC'] = df_master['ACC'].fillna(df_master['ACC >3'])
         
-        # Blindaje matemático: forzar conversión a números para evitar que un string ("") rompa el EWMA
-        for c in ['CARGA', 'DIS AI', 'ACC']:
+        # Blindaje matemático: forzar conversión a float para evitar que strings o columnas int64 rompan el EWMA en pandas 3+
+        cols_numericas = [
+            'CARGA', 'DIS AI', 'ACC', 'DCC', 'DIS', 'MIN', 'MIN_GPS', 'RPE',
+            'TQR', 'WELLNESS', 'W_Fatiga', 'W_Sueño', 'W_Dolor', 'W_Estres', 'W_Humor',
+            'VMAX', 'Nº SPR', 'HID >21', 'HID >24', 'SPR >24', 'SPR >27',
+            'ACC >2', 'ACC >3', 'ACC >4', 'DCC >2', 'DCC >3', 'DCC >4',
+            'V_Med', 'V_Max', 'ACC_Max',
+            'COMP_MIN', 'COMP_DIS', 'COMP_DIS_AI', 'COMP_SPR', 'COMP_ACC', 'COMP_DCC',
+            'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6'
+        ]
+        for c in cols_numericas:
             if c in df_master.columns:
-                df_master[c] = pd.to_numeric(df_master[c], errors='coerce').fillna(0.0)
+                df_master[c] = pd.to_numeric(df_master[c], errors='coerce').fillna(0.0).astype(float)
         # ------------------------------------------------------------------
         
         # --- CÁLCULO VECTORIZADO DEL RATIO A/C (EWMA) ---
@@ -443,8 +499,8 @@ def reconstruir_dataframes_globales():
         if 'COMP_DIS_AI' not in df_master.columns: df_master['COMP_DIS_AI'] = 0.0
         if 'COMP_ACC' not in df_master.columns: df_master['COMP_ACC'] = 0.0
         
-        df_master['EWMA_DIS_AI'] = pd.to_numeric(df_master['DIS AI'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_DIS_AI'], errors='coerce').fillna(0.0)
-        df_master['EWMA_ACC'] = pd.to_numeric(df_master['ACC'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_ACC'], errors='coerce').fillna(0.0)
+        df_master['EWMA_DIS_AI'] = (pd.to_numeric(df_master['DIS AI'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_DIS_AI'], errors='coerce').fillna(0.0)).astype(float)
+        df_master['EWMA_ACC'] = (pd.to_numeric(df_master['ACC'], errors='coerce').fillna(0.0) + pd.to_numeric(df_master['COMP_ACC'], errors='coerce').fillna(0.0)).astype(float)
         
         # Mapeo de columnas objetivo y sus sufijos para el DataFrame Maestro
         metricas_ewma = {'CARGA': '', 'EWMA_DIS_AI': ' HSR', 'EWMA_ACC': ' ACC'}
@@ -460,26 +516,26 @@ def reconstruir_dataframes_globales():
         for col_metrica, sufijo in metricas_ewma.items():
             if col_metrica not in df_master.columns: continue
                 
-            df_pivot = df_master.pivot_table(index='FECHA_DT', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0)
+            df_pivot = df_master.pivot_table(index='FECHA_DT', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
             
             if not df_pivot.empty:
                 fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
                 rango_fechas = pd.date_range(start=df_pivot.index.min() - pd.Timedelta(days=7), end=df_pivot.index.max(), freq='D')
-                df_pivot = df_pivot.reindex(rango_fechas, fill_value=0)
+                df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
                 
                 for col in df_pivot.columns:
                     s_cargas = df_pivot[col]
                     primer_dia_valido = s_cargas[s_cargas > 0].first_valid_index()
                     if primer_dia_valido:
                         ventana_ini = s_cargas.loc[primer_dia_valido : primer_dia_valido + pd.Timedelta(days=6)]
-                        media_ini = ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean()
+                        media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
                         inicio_semilla = primer_dia_valido - pd.Timedelta(days=7)
                         df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
                         df_pivot.loc[inicio_semilla : primer_dia_valido - pd.Timedelta(days=1), col] = media_ini
                 
                 # Cálculo Uncoupled EWMA con estabilizador de carga crónica y límite fisiológico (4.0)
-                aguda = df_pivot.ewm(span=7, adjust=False).mean() * 7
-                cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean() * 7
+                aguda = (df_pivot.ewm(span=7, adjust=False).mean() * 7).astype(float)
+                cronica = (df_pivot.shift(7).ewm(span=21, adjust=False).mean() * 7).astype(float)
                 
                 if len(fechas_pendientes) > 0:
                     aguda.loc[fechas_pendientes] = np.nan

@@ -41,8 +41,11 @@ jugadores = sorted([j["JUGADOR"] for j in st.session_state.get("plantilla", [])]
 
 # --- FUNCIONES MATEMÁTICAS CIENTÍFICAS ---
 def calc_asimetria(der, izq):
+    if der is None or izq is None or pd.isna(der) or pd.isna(izq):
+        return None
     d, i = safe_float(der), safe_float(izq)
-    if max(d, i) == 0: return 0.0
+    if d <= 0 or i <= 0:
+        return None
     return (abs(d - i) / max(d, i)) * 100
 
 def obtener_ultimo_peso_antropometria(nombre_jug, fecha_limite=None):
@@ -129,6 +132,8 @@ def tarjeta_kpi_doble(titulo, val_d, val_i, lbl_d="Der", lbl_i="Izq", tooltip=""
     """, unsafe_allow_html=True)
 
 def badge_asi_detallado(val, der, izq):
+    if val is None or pd.isna(val):
+        return "-"
     if val < 10: 
         return f"🟢 {val:.1f}% (Óptimo)"
     else:
@@ -226,8 +231,12 @@ with tab_informes:
             else: perfil_vector = "Datos insuficientes"
 
             ca1, ca2, ca3, ca4 = st.columns(4)
-            with ca1: tarjeta_kpi("Asimetría Vertical", f"{asi_cmj:.1f}%", badge_asi_detallado(asi_cmj, cmj_d, cmj_i).split(' ', 1)[1])
-            with ca2: tarjeta_kpi("Asimetría Horizontal", f"{asi_sh:.1f}%", badge_asi_detallado(asi_sh, sh_d, sh_i).split(' ', 1)[1])
+            asi_cmj_val = f"{asi_cmj:.1f}%" if asi_cmj is not None and not pd.isna(asi_cmj) else "-"
+            asi_cmj_sub = badge_asi_detallado(asi_cmj, cmj_d, cmj_i).split(' ', 1)[1] if asi_cmj is not None and not pd.isna(asi_cmj) else ""
+            asi_sh_val = f"{asi_sh:.1f}%" if asi_sh is not None and not pd.isna(asi_sh) else "-"
+            asi_sh_sub = badge_asi_detallado(asi_sh, sh_d, sh_i).split(' ', 1)[1] if asi_sh is not None and not pd.isna(asi_sh) else ""
+            with ca1: tarjeta_kpi("Asimetría Vertical", asi_cmj_val, asi_cmj_sub)
+            with ca2: tarjeta_kpi("Asimetría Horizontal", asi_sh_val, asi_sh_sub)
             with ca3: tarjeta_kpi("Déficit Bilateral (BLD)", f"{dbl}%", dbl_txt, tooltip="Óptimo: -15% a 0% | Déficit Alto: < -15% | Facilitación (Falta fuerza Uni): > 0%")
             with ca4: tarjeta_kpi("Ratio Vectores (H/V)", str(ratio_vectores), perfil_vector, tooltip="Dom. Vertical: < 3.5 | Equilibrado: 3.5 - 4.5 | Dom. Horizontal: > 4.5")
 
@@ -460,12 +469,11 @@ with tab_informes:
                 
                 val_t, txt_t, col_t, pr_t = [], [], [], []
                 for n, der, izq in pruebas_uni:
-                    d, i_val = safe_float(der), safe_float(izq)
-                    max_v = max(d, i_val)
-                    if max_v == 0:
-                        val_t.append(0); txt_t.append("0%"); col_t.append('#64748b'); pr_t.append(n)
+                    diff = calc_asimetria(der, izq)
+                    if diff is None or pd.isna(diff):
+                        val_t.append(0); txt_t.append("-"); col_t.append('#64748b'); pr_t.append(n)
                     else:
-                        diff = (abs(d - i_val) / max_v) * 100
+                        d, i_val = safe_float(der), safe_float(izq)
                         if d > i_val:
                             val_t.append(diff); txt_t.append(f"{diff:.1f}%"); col_t.append('#10b981'); pr_t.append(n)
                         elif i_val > d:
@@ -545,7 +553,9 @@ with tab_informes:
                             st.write(f"Procesando informe de {jug_masivo}...")
                             vals_j = sorted([v for v in valoraciones if v['jugador'] == jug_masivo], key=lambda x: x.get('fecha', ''))
                             v_latest = vals_j[-1]
-                            peso_act = safe_float(v_latest.get('peso_corporal', 70.0))
+                            peso_act = safe_float(v_latest.get('peso_corporal', 0.0))
+                            if peso_act <= 0:
+                                peso_act = obtener_ultimo_peso_antropometria(jug_masivo, v_latest.get('fecha'))
                             jug_datos = next((j for j in st.session_state.plantilla if j["JUGADOR"] == jug_masivo), None)
                             
                             # (Aquí regeneras los 3 gráficos en silencio para el jugador del loop, extraes el img_paths y llamas a generar_pdf_valoracion_jugador, al igual que arriba, pero dentro del bucle ZIP)
@@ -629,11 +639,11 @@ with tab_informes:
                             ]
                             vt, tt, ct, pt = [], [], [], []
                             for n, d_val, i_val in pr_uni:
-                                d, i_v = safe_float(d_val), safe_float(i_val)
-                                mx = max(d, i_v)
-                                if mx == 0: vt.append(0); tt.append("0%"); ct.append('#64748b'); pt.append(n)
+                                df_asim = calc_asimetria(d_val, i_val)
+                                if df_asim is None or pd.isna(df_asim):
+                                    vt.append(0); tt.append("-"); ct.append('#64748b'); pt.append(n)
                                 else:
-                                    df_asim = (abs(d - i_v) / mx) * 100
+                                    d, i_v = safe_float(d_val), safe_float(i_val)
                                     if d > i_v: vt.append(df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#10833d'); pt.append(n)
                                     elif i_v > d: vt.append(-df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#09274e'); pt.append(n)
                                     else: vt.append(0); tt.append("0%"); ct.append('#64748b'); pt.append(n)
@@ -666,365 +676,6 @@ with tab_informes:
                                 r2=r2,
                                 pauta_fv=pauta_fv
                             )
-                            zip_file.writestr(f"Valoracion_{jug_masivo}.pdf", pdf_bytes_final)
-
-                            def ext_kpis(v_obj, p_ref):
-                                return (safe_float(v_obj.get('cmj_bi', 0)), 
-                                        safe_float(v_obj.get('sh_bi', v_obj.get('sj_bi', 0))), 
-                                        safe_float(v_obj.get('rm_sq', v_obj.get('rm_sentadilla', 0))) / p_ref if p_ref > 0 else 0, 
-                                        ((safe_float(v_obj.get('iso_ext_d', 0)) + safe_float(v_obj.get('iso_ext_i', 0))) / 2) / p_ref if p_ref > 0 else 0, 
-                                        ((safe_float(v_obj.get('iso_flx_d', 0)) + safe_float(v_obj.get('iso_flx_i', 0))) / 2) / p_ref if p_ref > 0 else 0, 
-                                        ((safe_float(v_obj.get('iso_add_d', 0)) + safe_float(v_obj.get('iso_add_i', 0))) / 2) / p_ref if p_ref > 0 else 0)
-
-                            v_ref = {}
-                            for col in ['peso_corporal', 'cmj_bi', 'sh_bi', 'sj_bi', 'rm_sq', 'rm_sentadilla', 'iso_ext_d', 'iso_ext_i', 'iso_flx_d', 'iso_flx_i', 'iso_add_d', 'iso_add_i']:
-                                if col in df_eq.columns:
-                                    val_v = df_eq[col].apply(safe_float)
-                                    v_ref[col] = val_v[val_v > 0].mean() if not val_v[val_v > 0].empty else 0.0
-                                else: v_ref[col] = 0.0
-                            p_ini = v_ref['peso_corporal'] if v_ref['peso_corporal'] > 0 else 70.0
-                            
-                            c_r, sh_r, sq_r, e_r, i_r, a_r = ext_kpis(v_ref, p_ini)
-                            c_a, sh_a, sq_a, e_a, i_a, a_a = ext_kpis(v_latest, peso_act)
-                            mc, ms, mq, me, mi, ma = max(c_r, c_a, 1), max(sh_r, sh_a, 1), max(sq_r, sq_a, 0.1), max(e_r, e_a, 0.1), max(i_r, i_a, 0.1), max(a_r, a_a, 0.1)
-                            
-                            df_rad_m = pd.DataFrame({
-                                'Métrica': ['CMJ', 'Salto Horiz.', '1RM SQ', 'F. Cuádriceps', 'F. Isquios', 'F. Aductores'] * 2,
-                                'Valor': [(c_r/mc)*100, (sh_r/ms)*100, (sq_r/mq)*100, (e_r/me)*100, (i_r/mi)*100, (a_r/ma)*100] + [(c_a/mc)*100, (sh_a/ms)*100, (sq_a/mq)*100, (e_a/me)*100, (i_a/mi)*100, (a_a/ma)*100],
-                                'Test': ['Media del Equipo'] * 6 + ['Actual'] * 6
-                            })
-                            fig_rad_m = px.line_polar(df_rad_m, r='Valor', theta='Métrica', color='Test', line_close=True, color_discrete_map={'Media del Equipo': '#1c1c1e', 'Actual': '#dc2626'})
-                            fig_rad_m.update_traces(fill='toself', opacity=0.4)
-                            fig_rad_m.update_layout(polar=dict(radialaxis=dict(visible=False, range=[0, 100])), height=350, margin=dict(l=20, r=20, t=30, b=20), showlegend=False)
-
-                            pr_uni = [
-                                ("Mov: Rot. Ext Cadera", v_latest.get('mov_rot_ext_d',0), v_latest.get('mov_rot_ext_i',0)),
-                                ("Mov: Rot. Int Cadera", v_latest.get('mov_rot_int_d',0), v_latest.get('mov_rot_int_i',0)),
-                                ("Mov: Dorsiflexión", v_latest.get('mov_dorsi_d',0), v_latest.get('mov_dorsi_i',0)),
-                                ("CMJ Unilateral", v_latest.get('cmj_uni_d',0), v_latest.get('cmj_uni_i',0)),
-                                ("Salto Horizontal", v_latest.get('sh_d',0), v_latest.get('sh_i',0)),
-                                ("Fuerza ISO Cuádriceps", v_latest.get('iso_ext_d',0), v_latest.get('iso_ext_i',0)),
-                                ("Fuerza ISO Isquiosurales", v_latest.get('iso_flx_d',0), v_latest.get('iso_flx_i',0)),
-                                ("Fuerza ISO Aductores", v_latest.get('iso_add_d',0), v_latest.get('iso_add_i',0))
-                            ]
-                            vt, tt, ct, pt = [], [], [], []
-                            for n, d_val, i_val in pr_uni:
-                                d, i_v = safe_float(d_val), safe_float(i_val)
-                                mx = max(d, i_v)
-                                if mx == 0: vt.append(0); tt.append("0%"); ct.append('#64748b'); pt.append(n)
-                                else:
-                                    df_asim = (abs(d - i_v) / mx) * 100
-                                    if d > i_v: vt.append(df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#10833d'); pt.append(n)
-                                    elif i_v > d: vt.append(-df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#09274e'); pt.append(n)
-                                    else: vt.append(0); tt.append("0%"); ct.append('#64748b'); pt.append(n)
-                            df_tor_m = pd.DataFrame({'Prueba': pt, 'Asimetria': vt, 'Texto': tt, 'Color': ct}).iloc[::-1]
-                            fig_tor_m = go.Figure(go.Bar(y=df_tor_m['Prueba'], x=df_tor_m['Asimetria'], orientation='h', marker_color=df_tor_m['Color'], text=df_tor_m['Texto'], textposition='outside'))
-                            max_x = max(abs(df_tor_m['Asimetria']).max() + 8, 20)
-                            fig_tor_m.update_layout(title="Asimetrías Clínicas", xaxis=dict(range=[-max_x, max_x]), height=350, margin=dict(l=10, r=10, t=40, b=10))
-                            
-                            img_paths = {}
-                            for name, f_obj in [('fv', fig_sq_m), ('rad', fig_rad_m), ('tor', fig_tor_m)]:
-                                if f_obj:
-                                    f_obj.update_layout(paper_bgcolor="white", plot_bgcolor="white", font=dict(color="black"))
-                                    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-                                    tmp.close()
-                                    f_obj.write_image(tmp.name, engine="kaleido", width=700, height=350, format="jpg")
-                                    img_paths[name] = tmp.name
-
-                            # --- 2. GENERACIÓN DEL PDF MAQUETADO (IGUAL A LA APP) ---
-                            pdf = FPDF(orientation='L', unit='mm', format='A4')
-                            pdf.set_auto_page_break(auto=True, margin=10)
-                            
-                            def cln(t): return str(t).encode('latin-1', 'ignore').decode('latin-1').strip()
-                            def no_emo(t): return cln(str(t)[2:].strip() if len(str(t))>2 and str(t)[0] in '🟢🟡🔴' else str(t))
-                            
-                            pdf.add_page()
-                            
-                            # Cabecera (Nombre + Foto)
-                            pdf.set_font("Arial", 'B', 18)
-                            pdf.cell(200, 10, cln(jug_masivo.upper()), ln=False)
-                            
-                            if jug_datos and jug_datos.get("foto"):
-                                tmp_foto = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-                                fb64 = jug_datos["foto"]
-                                if str(fb64).startswith("http"):
-                                    import requests
-                                    r = requests.get(fb64)
-                                    tmp_foto.write(r.content)
-                                else:
-                                    tmp_foto.write(base64.b64decode(fb64.split(',')[1] if ',' in fb64 else fb64))
-                                tmp_foto.close()
-                                pdf.image(tmp_foto.name, x=260, y=8, w=22)
-                                os.unlink(tmp_foto.name)
-                            
-                            pdf.ln(12)
-                            
-                            # Función auxiliar para dibujar las tarjetas visuales
-                            def draw_card(pdf_obj, x, y, w, h, title, v_left, v_right=None, l_left="", l_right="", b_lbl="", b_val=""):
-                                pdf_obj.set_xy(x, y)
-                                pdf_obj.set_fill_color(255, 255, 255)
-                                pdf_obj.set_draw_color(220, 220, 220)
-                                pdf_obj.cell(w, h, "", border=1, fill=True)
-                                
-                                pdf_obj.set_xy(x+3, y+2)
-                                pdf_obj.set_font("Arial", 'B', 6)
-                                pdf_obj.set_text_color(80, 80, 80)
-                                pdf_obj.cell(w-6, 4, cln(title.upper()), ln=0)
-                                
-                                pdf_obj.set_xy(x+3, y+8)
-                                if v_right is not None:
-                                    pdf_obj.set_font("Arial", '', 7)
-                                    pdf_obj.set_text_color(120, 120, 120)
-                                    pdf_obj.cell(6, 6, cln(l_left), ln=0)
-                                    pdf_obj.set_font("Arial", 'B', 11)
-                                    pdf_obj.set_text_color(220, 38, 38)
-                                    pdf_obj.cell(w/2 - 12, 6, cln(v_left), ln=0)
-                                    pdf_obj.set_font("Arial", '', 7)
-                                    pdf_obj.set_text_color(120, 120, 120)
-                                    pdf_obj.cell(6, 6, cln(l_right), ln=0)
-                                    pdf_obj.set_font("Arial", 'B', 11)
-                                    pdf_obj.set_text_color(220, 38, 38)
-                                    pdf_obj.cell(w/2 - 12, 6, cln(v_right), ln=0)
-                                else:
-                                    pdf_obj.set_font("Arial", 'B', 12)
-                                    pdf_obj.set_text_color(0, 0, 0)
-                                    pdf_obj.cell(w-6, 6, cln(v_left), ln=0)
-                                    
-                                if b_lbl:
-                                    pdf_obj.set_xy(x, y + h)
-                                    pdf_obj.set_fill_color(240, 248, 255)
-                                    pdf_obj.cell(w, 6, "", border=1, fill=True)
-                                    pdf_obj.set_xy(x+3, y + h + 1)
-                                    pdf_obj.set_font("Arial", 'B', 7)
-                                    pdf_obj.set_text_color(30, 80, 140)
-                                    lbl_w = pdf_obj.get_string_width(cln(b_lbl)) + 1
-                                    pdf_obj.cell(lbl_w, 4, cln(b_lbl), ln=0)
-                                    pdf_obj.set_font("Arial", '', 7)
-                                    pdf_obj.set_text_color(80, 80, 80)
-                                    pdf_obj.cell(10, 4, cln(b_val), ln=0)
-
-                            # --- SECCIÓN 1: Movilidad ---
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(200, 8, "Movilidad (Grados)", ln=True)
-                            y_mov = pdf.get_y()
-                            w_3 = 89
-                            
-                            m_re_d, m_re_i = v_latest.get('mov_rot_ext_d',0), v_latest.get('mov_rot_ext_i',0)
-                            m_ri_d, m_ri_i = v_latest.get('mov_rot_int_d',0), v_latest.get('mov_rot_int_i',0)
-                            m_do_d, m_do_i = v_latest.get('mov_dorsi_d',0), v_latest.get('mov_dorsi_i',0)
-                            
-                            a_re = calc_asimetria(m_re_d, m_re_i)
-                            a_ri = calc_asimetria(m_ri_d, m_ri_i)
-                            a_do = calc_asimetria(m_do_d, m_do_i)
-                            
-                            draw_card(pdf, 10, y_mov, w_3, 16, "Rot. Ext. Cadera", str(m_re_d), str(m_re_i), "Der:", "Izq:", "Asimetria Rot. Ext:", no_emo(badge_asi_detallado(a_re, m_re_d, m_re_i)))
-                            draw_card(pdf, 10+w_3+5, y_mov, w_3, 16, "Rot. Int. Cadera", str(m_ri_d), str(m_ri_i), "Der:", "Izq:", "Asimetria Rot. Int:", no_emo(badge_asi_detallado(a_ri, m_ri_d, m_ri_i)))
-                            draw_card(pdf, 10+(w_3*2)+10, y_mov, w_3, 16, "Dorsiflexion Tobillo", str(m_do_d), str(m_do_i), "Der:", "Izq:", "Asimetria Dorsiflexion:", no_emo(badge_asi_detallado(a_do, m_do_d, m_do_i)))
-                            
-                            # --- SECCIÓN 2: Salto y Perfil Vectorial ---
-                            pdf.set_xy(10, y_mov + 28)
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(200, 8, "Salto y Perfil Vectorial", ln=True)
-                            y_salto = pdf.get_y()
-                            
-                            s_hb = safe_float(v_latest.get('sh_bi', v_latest.get('sj_bi', 0)))
-                            s_cb = safe_float(v_latest.get('cmj_bi', 0))
-                            s_cd, s_ci = v_latest.get('cmj_uni_d',0), v_latest.get('cmj_uni_i',0)
-                            s_hd, s_hi = v_latest.get('sh_d',0), v_latest.get('sh_i',0)
-                            
-                            a_cmj = calc_asimetria(s_cd, s_ci)
-                            a_sh = calc_asimetria(s_hd, s_hi)
-                            c_sum = s_cd + s_ci
-                            dbl = round(100*(s_cb/c_sum)-100, 1) if c_sum>0 else 0
-                            rv = round(s_hb/s_cb, 2) if s_cb>0 else 0
-                            
-                            w_4 = 65.5
-                            draw_card(pdf, 10, y_salto, w_4, 16, "Salto Horiz. Bilateral", f"{s_hb} cm", None, "", "", "Asimetria Vertical:", f"{a_cmj:.1f}%")
-                            draw_card(pdf, 10+w_4+5, y_salto, w_4, 16, "CMJ Bilateral", f"{s_cb} cm", None, "", "", "Asimetria Horizontal:", f"{a_sh:.1f}%")
-                            draw_card(pdf, 10+(w_4*2)+10, y_salto, w_4, 16, "CMJ Unilateral", f"{s_cd} cm", f"{s_ci} cm", "Der:", "Izq:", "Deficit Bilateral (BLD):", f"{dbl}%")
-                            draw_card(pdf, 10+(w_4*3)+15, y_salto, w_4, 16, "Salto Horiz. Unilateral", f"{s_hd} cm", f"{s_hi} cm", "Der:", "Izq:", "Ratio Vectores (H/V):", f"{rv}")
-                            
-                            # --- SECCIÓN 3: Fuerza Iso ---
-                            pdf.set_xy(10, y_salto + 28)
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(200, 8, "Fuerza Maxima Isometrica y Fuerza Relativa", ln=True)
-                            y_iso = pdf.get_y()
-                            
-                            f_ed, f_ei = v_latest.get('iso_ext_d',0), v_latest.get('iso_ext_i',0)
-                            f_fd, f_fi = v_latest.get('iso_flx_d',0), v_latest.get('iso_flx_i',0)
-                            f_ad, f_ai = v_latest.get('iso_add_d',0), v_latest.get('iso_add_i',0)
-                            
-                            a_e = calc_asimetria(f_ed, f_ei)
-                            a_f = calc_asimetria(f_fd, f_fi)
-                            a_a = calc_asimetria(f_ad, f_ai)
-                            
-                            draw_card(pdf, 10, y_iso, w_3, 16, "Extension (Cuad)", f"{f_ed} N", f"{f_ei} N", "Der:", "Izq:", "Asim. Cuadriceps:", no_emo(badge_asi_detallado(a_e, f_ed, f_ei)))
-                            draw_card(pdf, 10+w_3+5, y_iso, w_3, 16, "Flexion (Isq)", f"{f_fd} N", f"{f_fi} N", "Der:", "Izq:", "Asim. Isquiosurales:", no_emo(badge_asi_detallado(a_f, f_fd, f_fi)))
-                            draw_card(pdf, 10+(w_3*2)+10, y_iso, w_3, 16, "Aduccion", f"{f_ad} N", f"{f_ai} N", "Der:", "Izq:", "Asim. Aduccion:", no_emo(badge_asi_detallado(a_a, f_ad, f_ai)))
-                            
-                            y_rat = y_iso + 28
-                            r_hq_d = round(f_fd/f_ed, 2) if f_ed>0 else 0
-                            r_hq_i = round(f_fi/f_ei, 2) if f_ei>0 else 0
-                            r_e_d = round(f_ed/peso_act, 2) if peso_act>0 else 0
-                            r_e_i = round(f_ei/peso_act, 2) if peso_act>0 else 0
-                            r_f_d = round(f_fd/peso_act, 2) if peso_act>0 else 0
-                            r_f_i = round(f_fi/peso_act, 2) if peso_act>0 else 0
-                            
-                            pdf.set_xy(10, y_rat-2)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(100, 100, 100)
-                            pdf.cell(200, 4, "Ratios Clinicos de Equilibrio y Fuerza Relativa (N/kg)", ln=True)
-                            
-                            draw_card(pdf, 10, y_rat+4, w_4, 16, "ISQ/CUAD (D)", f"{r_hq_d}")
-                            draw_card(pdf, 10+w_4+5, y_rat+4, w_4, 16, "ISQ/CUAD (I)", f"{r_hq_i}")
-                            draw_card(pdf, 10+(w_4*2)+10, y_rat+4, w_4, 16, "CUADRICEPS (D/I)", f"{r_e_d} | {r_e_i} N/kg")
-                            draw_card(pdf, 10+(w_4*3)+15, y_rat+4, w_4, 16, "ISQUIOSURAL (D/I)", f"{r_f_d} | {r_f_i} N/kg")
-                            
-                            # --- PÁGINA 2: Perfil F-V ---
-                            pdf.add_page()
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(200, 8, "Fuerza Maxima (Sentadilla)", ln=True)
-                            y_sq = pdf.get_y()
-                            
-                            rm_sq = safe_float(v_latest.get('rm_sq', v_latest.get('rm_sentadilla', 0)))
-                            rel_sq = rm_sq/peso_act if peso_act>0 else 0
-                            rfs = s_cb / rel_sq if rel_sq>0 else 0
-                            
-                            draw_card(pdf, 10, y_sq, w_3, 16, "1RM Sentadilla (VMP 0.3 M/S)", f"{rm_sq} kg")
-                            draw_card(pdf, 10+w_3+5, y_sq, w_3, 16, "Fuerza Relativa Sentadilla", f"{rel_sq:.2f}x Peso")
-                            draw_card(pdf, 10+(w_3*2)+10, y_sq, w_3, 16, "Ratio Fuerza-Salto", f"{rfs:.1f}")
-                            
-                            y_fv = y_sq + 20
-                            if 'fv' in img_paths:
-                                pdf.image(img_paths['fv'], x=5, y=y_fv, w=145)
-                                
-                            pdf.set_xy(150, y_fv+10)
-                            pdf.set_fill_color(240, 248, 255)
-                            pdf.set_draw_color(220, 220, 220)
-                            pdf.cell(127, 45, "", border=1, fill=True)
-                            
-                            pdf.set_xy(155, y_fv+15)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(30, 80, 140)
-                            pdf.cell(20, 6, "Diagnostico:", ln=0)
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(100, 6, cln(no_emo(cuadrante)), ln=1)
-                            
-                            pdf.set_x(155)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(30, 80, 140)
-                            pdf.cell(6, 6, "V0:", ln=0)
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(18, 6, f"{v0:.2f} m/s |", ln=0)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(30, 80, 140)
-                            pdf.cell(16, 6, "F0 (Barra):", ln=0)
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(20, 6, f"{f0_kg_barra:.1f} kg", ln=1)
-                            
-                            pdf.set_x(155)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(30, 80, 140)
-                            pdf.cell(18, 6, "F0 Relativa:", ln=0)
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(20, 6, f"{f0_rel_N:.1f} N/kg", ln=1)
-                            
-                            pdf.set_x(155)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.set_text_color(30, 80, 140)
-                            pdf.cell(25, 6, "Fiabilidad del test:", ln=0)
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(0, 0, 0)
-                            fiab_txt = "Excelente" if r2>=0.95 else ("Aceptable" if r2>=0.90 else "Pobre")
-                            pdf.cell(50, 6, f"{r2:.3f} ({fiab_txt})", ln=1)
-                            
-                            pdf.set_xy(155, pdf.get_y() + 2)
-                            pdf.set_font("Arial", 'I', 8)
-                            pdf.set_text_color(80, 80, 80)
-                            pdf.multi_cell(115, 5, cln(pauta_fv))
-                            
-                            # --- SECCIÓN 4: Estimación Cargas ---
-                            y_cargas = y_fv + 75
-                            pdf.set_xy(10, y_cargas)
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.set_text_color(0, 0, 0)
-                            pdf.cell(200, 8, "Estimacion de Cargas y Ejercicios Complementarios", ln=True)
-                            
-                            pdf.set_fill_color(245, 245, 245)
-                            pdf.set_draw_color(220, 220, 220)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.cell(50, 8, "Ejercicio Principal", border=1, fill=True)
-                            pdf.cell(25, 8, "1RM (100%)", border=1, fill=True, align='C')
-                            pdf.cell(20, 8, "80%", border=1, fill=True, align='C')
-                            pdf.cell(20, 8, "60%", border=1, fill=True, align='C')
-                            pdf.cell(20, 8, "40%", border=1, fill=True, align='C')
-                            pdf.ln()
-                            
-                            pdf.set_font("Arial", '', 8)
-                            pdf.cell(50, 8, "Sentadilla", border=1)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.cell(25, 8, f"{rm_sq} kg", border=1, align='C')
-                            pdf.set_font("Arial", '', 8)
-                            pdf.cell(20, 8, f"{round(rm_sq*0.8,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(rm_sq*0.6,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(rm_sq*0.4,1)} kg", border=1, align='C')
-                            pdf.ln()
-                            
-                            pm_rm = round(rm_sq*1.15, 1)
-                            pdf.cell(50, 8, "Peso Muerto (115% SQ)", border=1)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.cell(25, 8, f"{pm_rm} kg", border=1, align='C')
-                            pdf.set_font("Arial", '', 8)
-                            pdf.cell(20, 8, f"{round(pm_rm*0.8,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(pm_rm*0.6,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(pm_rm*0.4,1)} kg", border=1, align='C')
-                            pdf.ln()
-                            
-                            ht_rm = round(rm_sq*1.25, 1)
-                            pdf.cell(50, 8, "Empuje de Cadera (125% SQ)", border=1)
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.cell(25, 8, f"{ht_rm} kg", border=1, align='C')
-                            pdf.set_font("Arial", '', 8)
-                            pdf.cell(20, 8, f"{round(ht_rm*0.8,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(ht_rm*0.6,1)} kg", border=1, align='C')
-                            pdf.cell(20, 8, f"{round(ht_rm*0.4,1)} kg", border=1, align='C')
-                            pdf.ln(12)
-                            
-                            pdf.set_font("Arial", 'B', 8)
-                            pdf.cell(200, 6, "Estimacion 1RM en Ejercicios Complementarios:", ln=True)
-                            pdf.set_font("Arial", '', 8)
-                            kettle = "32-40 kg" if rm_sq >= 130 else ("24-32 kg" if rm_sq >= 90 else "16-24 kg")
-                            pdf.cell(200, 5, f" - Peso Muerto Rumano (RDL): {round(rm_sq*0.9,1)} kg (90% SQ)", ln=True)
-                            pdf.cell(200, 5, f" - Sentadilla Bulgara: {round(rm_sq*0.5,1)} kg (50% SQ - Por pierna)", ln=True)
-                            pdf.cell(200, 5, f" - Zancada / Lunge: {round(rm_sq*0.45,1)} kg (45% SQ - Por pierna)", ln=True)
-                            pdf.cell(200, 5, f" - Kettlebell Swing (Pesado): No aplica 1RM. Carga sugerida por nivel de fuerza: {kettle}", ln=True)
-                            
-                            # --- PÁGINA 3: Radar y Tornado ---
-                            pdf.add_page()
-                            pdf.set_font("Arial", 'B', 12)
-                            pdf.cell(200, 8, "Perfil Evolutivo y Asimetrias", ln=True)
-                            
-                            pdf.set_font("Arial", '', 8)
-                            pdf.set_text_color(100, 100, 100)
-                            pdf.cell(200, 4, "Comparar evolucion actual contra: Media del Equipo", ln=True)
-                            
-                            if 'rad' in img_paths: pdf.image(img_paths['rad'], x=10, y=25, w=130)
-                            if 'tor' in img_paths: pdf.image(img_paths['tor'], x=150, y=25, w=130)
-                            
-                            # Limpieza y escritura final en ZIP
-                            for path in img_paths.values():
-                                if os.path.exists(path): os.unlink(path)
-                                
-                            out_pdf = pdf.output(dest='S')
-                            pdf_bytes_final = out_pdf.encode('latin-1') if isinstance(out_pdf, str) else bytes(out_pdf)
                             zip_file.writestr(f"Valoracion_{jug_masivo}.pdf", pdf_bytes_final)
 
                     st.session_state["zip_val_all"] = zip_buffer.getvalue()

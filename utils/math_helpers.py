@@ -99,14 +99,15 @@ def calcular_ewma_historico(_sesiones, fecha_objetivo):
     for col_metrica, sufijo in metricas.items():
         if col_metrica not in df_hist.columns: continue
         
-        df_pivot = df_hist.pivot_table(index='fecha', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0)
+        df_hist[col_metrica] = pd.to_numeric(df_hist[col_metrica], errors='coerce').fillna(0.0).astype(float)
+        df_pivot = df_hist.pivot_table(index='fecha', columns='JUGADOR', values=col_metrica, aggfunc='sum').fillna(0.0).astype(float)
         if df_pivot.empty: continue
         
         fechas_pendientes = df_pivot.index.intersection(fechas_pendientes_carga)
             
         fecha_ini = min(df_pivot.index.min(), fecha_fin) - pd.Timedelta(days=7)
         rango_fechas = pd.date_range(start=fecha_ini, end=fecha_fin, freq='D')
-        df_pivot = df_pivot.reindex(rango_fechas, fill_value=0)
+        df_pivot = df_pivot.reindex(rango_fechas, fill_value=0.0).astype(float)
         
         # Semilla de microciclo inicial para evitar picos artificiales en Día 1 y Día 8
         for col in df_pivot.columns:
@@ -114,14 +115,14 @@ def calcular_ewma_historico(_sesiones, fecha_objetivo):
             primer_idx = s_cargas[s_cargas > 0].first_valid_index()
             if primer_idx:
                 ventana_ini = s_cargas.loc[primer_idx : primer_idx + pd.Timedelta(days=6)]
-                media_ini = ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean()
+                media_ini = float(ventana_ini.sum() / 7.0 if len(ventana_ini) >= 7 else ventana_ini.mean())
                 inicio_semilla = primer_idx - pd.Timedelta(days=7)
                 df_pivot.loc[:inicio_semilla - pd.Timedelta(days=1), col] = np.nan
                 df_pivot.loc[inicio_semilla : primer_idx - pd.Timedelta(days=1), col] = media_ini
 
         # Cálculo vectorizado C y A (Uncoupled EWMA)
-        aguda = df_pivot.ewm(span=7, adjust=False).mean()
-        cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean()
+        aguda = df_pivot.ewm(span=7, adjust=False).mean().astype(float)
+        cronica = df_pivot.shift(7).ewm(span=21, adjust=False).mean().astype(float)
         
         # Mantener el EWMA pre-sesión en sesiones donde aún no se ha registrado la carga del entrenamiento
         if len(fechas_pendientes) > 0:
@@ -586,9 +587,9 @@ def aplicar_color_sidebar():
             # 4. LOGO ICONO Y BOTONES INFERIORES
             import base64
             try:
-                with open("assets/logo_icono.jpg", "rb") as image_file:
+                with open("assets/logo_icono.png", "rb") as image_file:
                     app_logo_b64 = base64.b64encode(image_file.read()).decode()
-                st.markdown(f"<div style='text-align: center; margin-bottom: 15px;'><img src='data:image/jpeg;base64,{app_logo_b64}' style='width: 38px; object-fit: contain; opacity: 0.9; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.5);'></div>", unsafe_allow_html=True)
+                st.markdown(f"<div style='text-align: center; margin-bottom: 15px;'><img src='data:image/png;base64,{app_logo_b64}' style='width: 38px; object-fit: contain; opacity: 0.9; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.5);'></div>", unsafe_allow_html=True)
             except:
                 pass
             
@@ -604,15 +605,22 @@ def aplicar_color_sidebar():
                 st.session_state.equipo_seleccionado = False
                 st.rerun()
             if st.button(":material/logout: Cerrar Sesión", use_container_width=True, key="btn_cerrar_ses_sb"):
-                # Bloqueamos el auto-login temporalmente y ordenamos el borrado de cookies
-                st.session_state.logout_intent = True 
-                st.session_state.borrar_cookies = True
-                
-                # Borramos los permisos de la memoria de sesión
-                st.session_state.autenticado = False
-                st.session_state.equipo_seleccionado = False
-                st.session_state.usuario_id = None
-                st.rerun()
+                try:
+                    from database.db_manager import get_supabase_client
+                    get_supabase_client().auth.sign_out()
+                except Exception:
+                    pass
+
+                st.session_state.clear()
+                st.session_state["logout_intent"] = True
+                st.session_state["borrar_cookies"] = True
+                st.session_state["autenticado"] = False
+                st.session_state["equipo_seleccionado"] = False
+                st.session_state["usuario_id"] = None
+                try:
+                    st.switch_page("Inicio.py")
+                except Exception:
+                    st.rerun()
                                
 def render_estado_vacio(icono, titulo, descripcion, accion_sugerida=None):
     """Renderiza una tarjeta moderna Dark Mode para pantallas sin datos (Onboarding)"""

@@ -97,9 +97,11 @@ cookie_manager = stx.CookieManager(key="loadlab_cookies")
 
 # Si venimos de hacer clic en "Cerrar Sesión", borramos las cookies desde la raíz
 if st.session_state.get("borrar_cookies", False):
-    cookie_manager.delete("loadlab_access", key="del_1")
-    cookie_manager.delete("loadlab_refresh", key="del_2")
-    cookie_manager.delete("loadlab_uid", key="del_3")
+    for cookie_key, del_key in (("loadlab_access", "del_1"), ("loadlab_refresh", "del_2"), ("loadlab_uid", "del_3")):
+        try:
+            cookie_manager.delete(cookie_key, key=del_key)
+        except Exception:
+            pass
     st.session_state.borrar_cookies = False
 
 # --- RECUPERACIÓN DE SESIÓN (RECUÉRDAME) ---
@@ -111,19 +113,22 @@ if not st.session_state.get("autenticado", False) and not st.session_state.get("
     
     if token and refresh and uid:
         try:
-            res = supabase.auth.set_session(token, refresh)
+            client = get_supabase_client()
+            res = client.auth.set_session(token, refresh)
             new_access = res.session.access_token if res and res.session else token
             new_refresh = res.session.refresh_token if res and res.session else refresh
             st.session_state.usuario_id = res.user.id if res and res.user else uid
             st.session_state.access_token = new_access
             st.session_state.refresh_token = new_refresh
-            supabase.postgrest.auth(new_access)
+            client.postgrest.auth(new_access)
             st.session_state.autenticado = True
             st.rerun()
         except Exception:
-            cookie_manager.delete("loadlab_access", key="del_err1")
-            cookie_manager.delete("loadlab_refresh", key="del_err2")
-            cookie_manager.delete("loadlab_uid", key="del_err3")
+            for cookie_key, del_key in (("loadlab_access", "del_err1"), ("loadlab_refresh", "del_err2"), ("loadlab_uid", "del_err3")):
+                try:
+                    cookie_manager.delete(cookie_key, key=del_key)
+                except Exception:
+                    pass
 
 # ==========================================
 # 0. CARGA DE CSS GLOBAL
@@ -364,10 +369,14 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                 submit_btn = st.form_submit_button("Iniciar Sesión", use_container_width=True)
                 if submit_btn:
                     try:
-                        res = supabase.auth.sign_in_with_password({"email": email, "password": password})
+                        client = get_supabase_client()
+                        res = client.auth.sign_in_with_password({"email": email, "password": password})
                         st.session_state.usuario_id = res.user.id
                         st.session_state.access_token = res.session.access_token
                         st.session_state.refresh_token = res.session.refresh_token
+                        client.postgrest.auth(res.session.access_token)
+                        st.session_state.logout_intent = False
+                        st.session_state.borrar_cookies = False
                         
                         if recordarme:
                             exp_date = datetime.now() + timedelta(days=30)
@@ -407,9 +416,10 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                         st.warning("Debes aceptar el aviso de privacidad para registrarte.")
                     else:
                         try:
-                            res = supabase.auth.sign_up({"email": reg_email, "password": reg_password})
+                            client = get_supabase_client()
+                            res = client.auth.sign_up({"email": reg_email, "password": reg_password})
                             if res.user:
-                                supabase.table("usuarios").insert({"id": res.user.id, "email": reg_email}).execute()
+                                client.table("usuarios").insert({"id": res.user.id, "email": reg_email}).execute()
                             st.success("¡Cuenta creada con éxito! Inicia sesión para continuar.")
                         except Exception as e:
                             st.error(f"Error al registrarse: {e}")
@@ -486,7 +496,8 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
     st.markdown("<br><br><br><br><br>", unsafe_allow_html=True)
     st.markdown("<h2 style='text-align: center; color: #ffffff; font-weight: 800; margin-bottom: 40px; font-size: 2.5rem; letter-spacing: -1px; text-shadow: 0px 4px 15px rgba(0,0,0,0.8);'>SELECCIONA TU <span style='color: #C5A059;'>EQUIPO</span></h2>", unsafe_allow_html=True)    
     # Consulta a Supabase
-    res_equipos = supabase.table("equipo_usuarios").select("equipo_id, equipos(nombre, categoria, division, escudo_base64)").eq("usuario_id", st.session_state.usuario_id).execute()
+    client = asegurar_sesion_supabase()
+    res_equipos = client.table("equipo_usuarios").select("equipo_id, equipos(nombre, categoria, division, escudo_base64)").eq("usuario_id", st.session_state.usuario_id).execute()
     
     if res_equipos.data:
         equipos_lista = res_equipos.data
@@ -567,7 +578,8 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                     btn_crear = st.form_submit_button(":material/rocket_launch: CREAR Y ACCEDER", use_container_width=True)
                 
                 if btn_crear and n_nombre:
-                    res_insert = supabase.table("equipos").insert({
+                    client = asegurar_sesion_supabase()
+                    res_insert = client.table("equipos").insert({
                         "nombre": n_nombre, "categoria": n_categoria, 
                         "division": n_division, "temporada": n_temporada,
                         "created_by": st.session_state.usuario_id
@@ -575,11 +587,11 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                     
                     nuevo_id = res_insert.data[0]['id']
                     
-                    supabase.table("equipo_usuarios").insert({
+                    client.table("equipo_usuarios").insert({
                         "equipo_id": nuevo_id, "usuario_id": st.session_state.usuario_id, "rol": "owner"
                     }).execute()
                     
-                    supabase.table("configuracion_equipo").insert({"equipo_id": nuevo_id}).execute()
+                    client.table("configuracion_equipo").insert({"equipo_id": nuevo_id}).execute()
                     
                     validar_estructuras_memoria()
                     sincronizar_plantilla_sesiones()
