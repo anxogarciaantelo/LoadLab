@@ -73,8 +73,8 @@ with tab_antro_res:
         df_antro['% Graso'] = (df_antro['Suma_Pliegues'] * 0.1537) + 5.783
         df_antro['Kg Magros'] = df_antro['Peso'] - (df_antro['Peso'] * (df_antro['% Graso'] / 100))
         
-        dict_pos = {j['JUGADOR']: j['POS'] for j in st.session_state.plantilla}
-        df_antro['POS'] = df_antro['jugador'].map(lambda x: dict_pos.get(x, "N/A"))
+        dict_pos = {limpiar_nombre(j['JUGADOR']): j['POS'] for j in st.session_state.plantilla}
+        df_antro['POS'] = df_antro['jugador'].map(lambda x: dict_pos.get(limpiar_nombre(x), "N/A"))
 
         with st.expander(":material/filter_alt: Filtros Antropométricos", expanded=False):
             ca1, ca2, ca3, ca4 = st.columns(4)
@@ -773,9 +773,9 @@ with tab_antro_jug:
                         st.rerun()
 
 with tab_antro_up:
-    st.info("Prepara un archivo Excel (.xlsx) con los pesajes. El sistema leerá automáticamente las 15 primeras columnas en el orden exacto indicado abajo.")
+    st.info("Prepara un archivo Excel (.xlsx) o CSV (.csv) con los pesajes. El sistema reconoce los encabezados o, si no coinciden, usa el orden clásico de las 15 columnas.")
     st.markdown("""
-    **Orden estricto de columnas (La fila 1 debe ser para los títulos):**
+    **Orden clásico de columnas (La fila 1 debe ser para los títulos):**
     1. Nombre del jugador
     2. Peso
     3. Pliegue tricipital
@@ -797,52 +797,100 @@ with tab_antro_up:
     with c_up1:
         fecha_pesaje = st.date_input("Fecha del pesaje:", date.today())
     with c_up2:
-        archivo_antro = st.file_uploader("Sube el Excel mensual de antropometría:", type=["xlsx"])
+        archivo_antro = st.file_uploader("Sube el Excel o CSV mensual de antropometría:", type=["xlsx", "csv"])
     
     if st.button(":material/upload: Procesar Archivo Antropométrico") and archivo_antro is not None:
         try:
-            df_up = pd.read_excel(archivo_antro)
-            
-            if len(df_up.columns) < 15:
-                st.error(":material/cancel: El archivo Excel no tiene las 15 columnas necesarias. Revisa la plantilla.")
+            df_up = leer_archivo_tabular(archivo_antro)
+            if df_up.empty:
+                st.error(":material/cancel: El archivo está vacío o no contiene filas válidas.")
             else:
-                registros_nuevos = 0
-                for idx, row in df_up.iterrows():
-                    nombre_crudo = str(row.iloc[0]).strip()
-                    if pd.isna(row.iloc[0]) or nombre_crudo == "nan" or nombre_crudo == "":
-                        continue
-                        
-                    jug_nombre_limpio = limpiar_nombre(nombre_crudo)
-                    match_jugador = next((p["JUGADOR"] for p in st.session_state.plantilla if limpiar_nombre(p["JUGADOR"]) == jug_nombre_limpio), None)
-                    
-                    nombre_final = match_jugador if match_jugador else nombre_crudo
-                    
-                    nuevo_pesaje = {
-                        "fecha": str(fecha_pesaje),
-                        "jugador": nombre_final,
-                        "Peso": float(row.iloc[1]) if not pd.isna(row.iloc[1]) else 0.0,
-                        "P_Tricipital": float(row.iloc[2]) if not pd.isna(row.iloc[2]) else 0.0,
-                        "P_Subescapular": float(row.iloc[3]) if not pd.isna(row.iloc[3]) else 0.0,
-                        "P_Suprailiaco": float(row.iloc[4]) if not pd.isna(row.iloc[4]) else 0.0,
-                        "P_Abdominal": float(row.iloc[5]) if not pd.isna(row.iloc[5]) else 0.0,
-                        "Per_Pecho": float(row.iloc[6]) if not pd.isna(row.iloc[6]) else 0.0,
-                        "Per_Cintura": float(row.iloc[7]) if not pd.isna(row.iloc[7]) else 0.0,
-                        "Per_Cadera": float(row.iloc[8]) if not pd.isna(row.iloc[8]) else 0.0,
-                        "Per_Muslo_D": float(row.iloc[9]) if not pd.isna(row.iloc[9]) else 0.0,
-                        "Per_Muslo_I": float(row.iloc[10]) if not pd.isna(row.iloc[10]) else 0.0,
-                        "Per_Pierna_D": float(row.iloc[11]) if not pd.isna(row.iloc[11]) else 0.0,
-                        "Per_Pierna_I": float(row.iloc[12]) if not pd.isna(row.iloc[12]) else 0.0,
-                        "Per_Biceps_D": float(row.iloc[13]) if not pd.isna(row.iloc[13]) else 0.0,
-                        "Per_Biceps_I": float(row.iloc[14]) if not pd.isna(row.iloc[14]) else 0.0,
-                    }
-                    st.session_state.antropometria.append(nuevo_pesaje)
-                    registros_nuevos += 1
-                    
-                guardar_datos(modulo="antropometria")
-                st.success(f":material/check_circle: ¡{registros_nuevos} pesajes procesados e integrados con éxito!")
-                st.rerun()
+                cols_norm_ant = {limpiar_nombre(c): c for c in df_up.columns}
+                alias_antro = [
+                    ("jugador", ["nombre del jugador", "jugador", "nombre", "player name", "deportista"]),
+                    ("Peso", ["peso", "peso (kg)", "weight"]),
+                    ("P_Tricipital", ["pliegue tricipital", "p_tricipital", "tricipital", "p. tricipital"]),
+                    ("P_Subescapular", ["pliegue subescapular", "p_subescapular", "subescapular", "p. subescapular"]),
+                    ("P_Suprailiaco", ["pliegue suprailiaco", "p_suprailiaco", "suprailiaco", "p. suprailiaco"]),
+                    ("P_Abdominal", ["pliegue abdominal", "p_abdominal", "abdominal", "p. abdominal"]),
+                    ("Per_Pecho", ["perimetro pecho", "per_pecho", "pecho", "p. pecho"]),
+                    ("Per_Cintura", ["perimetro cintura", "per_cintura", "cintura", "p. cintura"]),
+                    ("Per_Cadera", ["perimetro cadera", "per_cadera", "cadera", "p. cadera"]),
+                    ("Per_Muslo_D", ["perimetro muslo derecho", "per_muslo_d", "muslo derecho", "muslo d", "p. muslo d"]),
+                    ("Per_Muslo_I", ["perimetro muslo izquierdo", "per_muslo_i", "muslo izquierdo", "muslo i", "p. muslo i"]),
+                    ("Per_Pierna_D", ["perimetro pierna derecha", "per_pierna_d", "pierna derecha", "pierna d", "p. pierna d"]),
+                    ("Per_Pierna_I", ["perimetro pierna izquierda", "per_pierna_i", "pierna izquierda", "pierna i", "p. pierna i"]),
+                    ("Per_Biceps_D", ["perimetro biceps derecho", "per_biceps_d", "biceps derecho", "biceps d", "p. biceps d"]),
+                    ("Per_Biceps_I", ["perimetro biceps izquierdo", "per_biceps_i", "biceps izquierdo", "biceps i", "p. biceps i"]),
+                ]
+
+                col_resuelta = {}
+                for idx_col, (campo, aliases) in enumerate(alias_antro):
+                    encontrada = next((cols_norm_ant[limpiar_nombre(al)] for al in aliases if limpiar_nombre(al) in cols_norm_ant), None)
+                    if encontrada is not None:
+                        col_resuelta[campo] = encontrada
+                    elif len(df_up.columns) >= 15:
+                        col_resuelta[campo] = df_up.columns[idx_col]
+                    else:
+                        col_resuelta[campo] = None
+
+                if not col_resuelta["jugador"] or not col_resuelta["Peso"]:
+                    st.error(":material/cancel: El archivo no contiene los encabezados necesarios (Jugador y Peso) ni las 15 columnas clásicas. Revisa la plantilla.")
+                else:
+                    nombres_plantilla = [p["JUGADOR"] for p in st.session_state.plantilla]
+                    nuevos_registros = []
+                    no_emparejados = []
+                    fecha_str = str(fecha_pesaje)
+
+                    for _, row in df_up.iterrows():
+                        raw_nom = row.get(col_resuelta["jugador"])
+                        if pd.isna(raw_nom):
+                            continue
+                        nombre_crudo = str(raw_nom).strip()
+                        if not nombre_crudo or nombre_crudo.lower() in {"nan", "none", "null", "-", "--"}:
+                            continue
+
+                        match_jugador = emparejar_nombre(nombre_crudo, nombres_plantilla)
+                        if not match_jugador:
+                            no_emparejados.append(nombre_crudo)
+                        nombre_final = match_jugador if match_jugador else nombre_crudo
+
+                        nuevo_pesaje = {"fecha": fecha_str, "jugador": nombre_final}
+                        for campo, _ in alias_antro[1:]:
+                            c_real = col_resuelta.get(campo)
+                            nuevo_pesaje[campo] = safe_float(row.get(c_real)) if c_real is not None else 0.0
+
+                        nuevos_registros.append(nuevo_pesaje)
+
+                    if not nuevos_registros:
+                        st.warning(":material/warning: No se encontraron filas válidas con nombre de jugador para importar.")
+                    else:
+                        existentes = list(st.session_state.antropometria)
+                        idx_existentes = {
+                            (str(a.get("fecha", ""))[:10], limpiar_nombre(a.get("jugador", ""))): i
+                            for i, a in enumerate(existentes)
+                        }
+                        actualizados = 0
+                        anadidos = 0
+                        for reg_ant in nuevos_registros:
+                            clave_ant = (reg_ant["fecha"], limpiar_nombre(reg_ant["jugador"]))
+                            if clave_ant in idx_existentes:
+                                existentes[idx_existentes[clave_ant]] = reg_ant
+                                actualizados += 1
+                            else:
+                                idx_existentes[clave_ant] = len(existentes)
+                                existentes.append(reg_ant)
+                                anadidos += 1
+
+                        st.session_state.antropometria = existentes
+                        guardar_datos(modulo="antropometria")
+                        resumen_ant = f":material/check_circle: ¡{len(nuevos_registros)} pesajes procesados con éxito! ({anadidos} nuevos, {actualizados} actualizados)."
+                        if no_emparejados:
+                            resumen_ant += f" Sin coincidencia exacta en plantilla: {', '.join(sorted(set(no_emparejados)))}."
+                        st.success(resumen_ant)
+                        st.rerun()
         except Exception as e:
-            st.error(f"Error al leer el archivo. Asegúrate de que el formato es correcto. Detalle técnico: {e}")
+            st.error(f"Error al leer el archivo. No se guardaron cambios parciales. Detalle técnico: {e}")
 # ==========================================
 # PESTAÑA 4: EDICIÓN MANUAL DE REGISTROS
 # ==========================================

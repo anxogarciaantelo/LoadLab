@@ -31,7 +31,9 @@ for s in sesiones_crono:
     if s["tipo"] == "Entrenamiento":
         conteo_entrenos += 1
         s["nombre_dinamico"] = f"Sesión {conteo_entrenos}"
-        s["subtitulo_dinamico"] = s.get("descripcion", "")
+        turno_s = str(s.get("competicion") or "").strip()
+        desc_s = s.get("descripcion", "")
+        s["subtitulo_dinamico"] = f"{desc_s} · {turno_s}" if turno_s else desc_s
     elif s["tipo"] == "Partido Amistoso":
         conteo_amistosos += 1
         s["nombre_dinamico"] = f"Partido Amistoso {conteo_amistosos}"
@@ -142,7 +144,8 @@ with tab_cal:
                             sub = s.get('rival', 'Rival')
                         else:
                             color_badge = "#10b981" 
-                            sub = s.get('descripcion', 'TD')
+                            turno_s = str(s.get("competicion") or "").strip()
+                            sub = f"{s.get('descripcion', 'TD')} · {turno_s}" if turno_s else s.get('descripcion', 'TD')
                             
                         contenido_extra += f"<div class='cal-badge' style='background-color: {color_badge};' title='{nom} | {sub}'><span>{nom}</span><span class='cal-badge-sub'>{sub}</span></div>"
                 
@@ -553,48 +556,115 @@ with tab_micro:
             # --- AQUÍ EMPIEZA TU LÓGICA MATEMÁTICA EXACTA ORIGINAL ---
             sesiones_semana = [s for s in st.session_state.sesiones if obtener_numero_semana(s["fecha"]) == num_sem and s.get("informe_generado", False)]
             rol_semanal = {j["JUGADOR"]: "Sin Partido" for j in st.session_state.plantilla}
-            hubo_partido = False
-            
-            for s in sesiones_semana:
-                if "Partido" in s['tipo']:
-                    hubo_partido = True
-                    disp = s.get("disponibilidad", {})
-                    disp_clean = {limpiar_nombre(k): v for k, v in disp.items()}
-                    for j in st.session_state.plantilla:
-                        if disp_clean.get(limpiar_nombre(j["JUGADOR"]), "") == "Titular":
-                            rol_semanal[j["JUGADOR"]] = "Titular"
+            hubo_partido = any("Partido" in s.get("tipo", "") for s in sesiones_semana)
+            estados_baja_rol = {"Lesionado", "Enfermo", "Readaptación", "No disponible", "Selección", "Falta"}
+
             if hubo_partido:
-                for k in rol_semanal.keys():
-                    if rol_semanal[k] == "Sin Partido": rol_semanal[k] = "Suplente"
+                partidos_sem = [s for s in sesiones_semana if "Partido" in s.get("tipo", "")]
+                entrenos_sem = [s for s in sesiones_semana if "Partido" not in s.get("tipo", "")]
+                les_act_micro = {limpiar_nombre(l.get("jugador", "")) for l in st.session_state.get("lesiones", []) if l.get("estado") == "Activa"}
+
+                for j in st.session_state.plantilla:
+                    j_nom = j["JUGADOR"]
+                    j_clean = limpiar_nombre(j_nom)
+                    pos_j = j.get("POS", "DEF")
+
+                    estados_partido_j = []
+                    for sp in partidos_sem:
+                        disp_clean = {limpiar_nombre(k): v for k, v in sp.get("disponibilidad", {}).items()}
+                        estados_partido_j.append(disp_clean.get(j_clean, "No convocado"))
+
+                    if pos_j == "POR":
+                        est_baja_p = next((e for e in estados_partido_j if e in estados_baja_rol), None)
+                        rol_semanal[j_nom] = est_baja_p if est_baja_p else "Portero"
+                    elif "Titular" in estados_partido_j:
+                        rol_semanal[j_nom] = "Titular"
+                    elif "Suplente" in estados_partido_j:
+                        rol_semanal[j_nom] = "Suplente"
+                    else:
+                        est_baja_p = next((e for e in estados_partido_j if e in estados_baja_rol), None)
+                        if est_baja_p:
+                            rol_semanal[j_nom] = est_baja_p
+                        else:
+                            est_baja_ent = None
+                            for se in reversed(entrenos_sem):
+                                disp_e_clean = {limpiar_nombre(k): v for k, v in se.get("disponibilidad", {}).items()}
+                                est_e = disp_e_clean.get(j_clean, "")
+                                if est_e in estados_baja_rol:
+                                    est_baja_ent = est_e
+                                    break
+                            if est_baja_ent:
+                                rol_semanal[j_nom] = est_baja_ent
+                            elif j_clean in les_act_micro:
+                                rol_semanal[j_nom] = "Lesionado"
+                            else:
+                                rol_semanal[j_nom] = "No convocado"
 
             datos_7_dias = []
             for offset in range(7):
                 dia_actual = row["lunes_dt"] + timedelta(days=offset)
                 fecha_str = dia_actual.strftime("%Y-%m-%d")
                 dia_semana_nombre = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"][offset]
-                sesion_dia = next((s for s in sesiones_semana if s["fecha"] == fecha_str), None)
-                
+                sesiones_dia = [s for s in sesiones_semana if s["fecha"] == fecha_str]
+
                 for j in st.session_state.plantilla:
                     jugador = j["JUGADOR"]
-                    if sesion_dia:
-                        disp_s = sesion_dia.get("disponibilidad", {})
-                        disp_s_clean = {limpiar_nombre(k): v for k, v in disp_s.items()}
-                        est_jug = disp_s_clean.get(limpiar_nombre(jugador), "Disponible")
-                        d_jug = next((d for d in sesion_dia["datos_informe"] if limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jugador)), None)
-                        
-                        if d_jug:
+                    jug_clean = limpiar_nombre(jugador)
+                    if sesiones_dia:
+                        regs_dia = []
+                        estados_dia = []
+                        for ses_d in sesiones_dia:
+                            disp_s = ses_d.get("disponibilidad", {})
+                            disp_s_clean = {limpiar_nombre(k): v for k, v in disp_s.items()}
+                            def_est_d = "No convocado" if "Partido" in ses_d.get("tipo", "") else "Disponible"
+                            estados_dia.append(disp_s_clean.get(jug_clean, def_est_d))
+                            d_jug = next((d for d in ses_d.get("datos_informe", []) if limpiar_nombre(d.get("JUGADOR", "")) == jug_clean), None)
+                            if d_jug:
+                                regs_dia.append(d_jug)
+
+                        est_jug = next(
+                            (e for e in estados_dia if e in ["Titular", "Suplente", "Disponible", "Recuperación Post-Partido"]),
+                            estados_dia[-1]
+                        )
+
+                        if regs_dia:
+                            tqr_vals = [safe_float(d.get("TQR")) for d in regs_dia if safe_float(d.get("TQR")) > 0]
+                            well_vals = [safe_float(d.get("WELLNESS")) for d in regs_dia if safe_float(d.get("WELLNESS")) > 0]
+
+                            rpe_pond_num = 0.0
+                            rpe_pond_den = 0.0
+                            rpe_raw_vals = []
+                            for d in regs_dia:
+                                rpe_v = safe_float(d.get("RPE"))
+                                if rpe_v > 0:
+                                    rpe_raw_vals.append(rpe_v)
+                                    min_eff = safe_float(d.get("MIN")) + safe_float(d.get("COMP_MIN", 0))
+                                    if min_eff > 0:
+                                        rpe_pond_num += rpe_v * min_eff
+                                        rpe_pond_den += min_eff
+
+                            if rpe_pond_den > 0:
+                                rpe_dia = rpe_pond_num / rpe_pond_den
+                            elif rpe_raw_vals:
+                                rpe_dia = float(np.mean(rpe_raw_vals))
+                            else:
+                                rpe_dia = 0.0
+
                             datos_7_dias.append({
                                 "JUGADOR": jugador, "POS": j["POS"], "ROL": rol_semanal[jugador],
                                 "FECHA": fecha_str, "DIA": dia_semana_nombre, "ESTADO": est_jug,
-                                "TQR": safe_float(d_jug.get("TQR")), "WELLNESS": safe_float(d_jug.get("WELLNESS")),
-                                "RPE": safe_float(d_jug.get("RPE")), "MIN": safe_float(d_jug.get("MIN")),
-                                "CARGA": safe_float(d_jug.get("CARGA")), 
-                                "DIS": safe_float(d_jug.get("DIS")) + safe_float(d_jug.get("COMP_DIS", 0)),
-                                "DIS AI": safe_float(d_jug.get("HID >21", d_jug.get("DIS AI", 0))) + safe_float(d_jug.get("COMP_DIS_AI", 0)),
-                                "Nº SPR": safe_float(d_jug.get("SPR >24", d_jug.get("Nº SPR", 0))) + safe_float(d_jug.get("COMP_SPR", 0)),
-                                "ACC": safe_float(d_jug.get("ACC >3", d_jug.get("ACC", 0))) + safe_float(d_jug.get("COMP_ACC", 0)),
-                                "DCC": safe_float(d_jug.get("DCC >3", d_jug.get("DCC", 0))) + safe_float(d_jug.get("COMP_DCC", 0)),
-                                "VMAX": safe_float(d_jug.get("V_Max", d_jug.get("VMAX", 0))), "ENTRENO": 1 
+                                "TQR": float(np.mean(tqr_vals)) if tqr_vals else 0.0,
+                                "WELLNESS": float(np.mean(well_vals)) if well_vals else 0.0,
+                                "RPE": rpe_dia,
+                                "MIN": sum(safe_float(d.get("MIN")) + safe_float(d.get("COMP_MIN", 0)) for d in regs_dia),
+                                "CARGA": sum(safe_float(d.get("CARGA")) for d in regs_dia),
+                                "DIS": sum(safe_float(d.get("DIS")) + safe_float(d.get("COMP_DIS", 0)) for d in regs_dia),
+                                "DIS AI": sum(safe_float(d.get("HID >21", d.get("DIS AI", 0))) + safe_float(d.get("COMP_DIS_AI", 0)) for d in regs_dia),
+                                "Nº SPR": sum(safe_float(d.get("SPR >24", d.get("Nº SPR", 0))) + safe_float(d.get("COMP_SPR", 0)) for d in regs_dia),
+                                "ACC": sum(safe_float(d.get("ACC >3", d.get("ACC", 0))) + safe_float(d.get("COMP_ACC", 0)) for d in regs_dia),
+                                "DCC": sum(safe_float(d.get("DCC >3", d.get("DCC", 0))) + safe_float(d.get("COMP_DCC", 0)) for d in regs_dia),
+                                "VMAX": max((safe_float(d.get("V_Max", d.get("VMAX", 0))) for d in regs_dia), default=0.0),
+                                "ENTRENO": 1
                             })
                         else:
                             datos_7_dias.append({"JUGADOR": jugador, "POS": j["POS"], "ROL": rol_semanal[jugador], "FECHA": fecha_str, "DIA": dia_semana_nombre, "ESTADO": est_jug, "TQR": 0, "WELLNESS": 0, "RPE": 0, "MIN": 0, "CARGA": 0, "DIS": 0, "DIS AI": 0, "Nº SPR": 0, "ACC": 0, "DCC": 0, "VMAX": 0, "ENTRENO": 0})
@@ -681,13 +751,19 @@ with tab_micro:
                     for offset in range(7):
                         dia_n = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"][offset]
                         f_str = (row["lunes_dt"] + timedelta(days=offset)).strftime("%Y-%m-%d")
-                        ses = next((s for s in sesiones_semana if s["fecha"] == f_str), None)
-                        
+                        sesiones_dia_w = [s for s in sesiones_semana if s["fecha"] == f_str]
+
                         f_val = s_val = d_val = e_val = h_val = 0.0
-                        if ses and ses.get("datos_informe"):
-                            j_validos = df_disp[df_disp['DIA'] == dia_n]['JUGADOR'].tolist()
-                            d_validos = [d for d in ses["datos_informe"] if d["JUGADOR"] in j_validos and safe_float(d.get("WELLNESS")) > 0]
-                            
+                        if sesiones_dia_w:
+                            j_validos = {limpiar_nombre(jn) for jn in df_disp[df_disp['DIA'] == dia_n]['JUGADOR'].tolist()}
+                            d_validos_map = {}
+                            for ses_w in sesiones_dia_w:
+                                for d in ses_w.get("datos_informe", []):
+                                    jc = limpiar_nombre(d.get("JUGADOR", ""))
+                                    if jc in j_validos and safe_float(d.get("WELLNESS")) > 0:
+                                        d_validos_map[jc] = d
+                            d_validos = list(d_validos_map.values())
+
                             if d_validos:
                                 f_val = np.mean([safe_float(d.get("W_Fatiga")) for d in d_validos])
                                 s_val = np.mean([safe_float(d.get("W_Sueño")) for d in d_validos])
@@ -1017,7 +1093,8 @@ with tab_ses:
                                 prefix = "J" if "Jornada" in nom_dyn else ("R" if "Ronda" in nom_dyn else ("A" if "Amistoso" in nom_dyn else "P"))
                                 tipo_str = f"{prefix}{num} - {f_str}"
                             else: 
-                                sub = sesion.get('descripcion', 'TD')
+                                turno_s = str(sesion.get("competicion") or "").strip()
+                                sub = f"{sesion.get('descripcion', 'TD')} · {turno_s}" if turno_s else sesion.get('descripcion', 'TD')
                                 tipo_str = f"S{num} - {f_str}"
                                 
                             # 6 columnas estrictas para igualar anchuras en entrenos y partidos. 
@@ -1061,7 +1138,11 @@ with tab_ses:
                     st.rerun()
             with col_title:
                 nom_h = sesion.get("nombre_dinamico", sesion["tipo"])
-                sub_h = sesion.get('rival', 'Rival') if es_partido else sesion.get('descripcion', 'TD')
+                if es_partido:
+                    sub_h = sesion.get('rival', 'Rival')
+                else:
+                    turno_h = str(sesion.get("competicion") or "").strip()
+                    sub_h = f"{sesion.get('descripcion', 'TD')} · {turno_h}" if turno_h else sesion.get('descripcion', 'TD')
                 st.markdown(f"<h4 style='margin-top: 5px; color: #f8fafc;'>Gestión: {nom_h} ({sub_h}) | {sesion['fecha']}</h4>", unsafe_allow_html=True)
 
             st.markdown("---")
@@ -1073,8 +1154,8 @@ with tab_ses:
             if active_view == "disp":
                 st.markdown(f"#### 🏥 CONTROL DE DISPONIBILIDAD | {sesion['fecha']}")
                 if es_partido:
-                    opciones_disp = ["Suplente", "No convocado", "Lesionado", "Enfermo", "Selección", "No disponible"]
-                    default_disp = "Titular"
+                    opciones_disp = ["Titular", "Suplente", "Lesionado", "Enfermo", "Selección", "No disponible"]
+                    default_disp = "No convocado"
                 else:
                     opciones_disp = ["Recuperación Post-Partido", "Lesionado", "Readaptación", "Enfermo", "Falta", "Selección", "No disponible"]
                     default_disp = "Disponible"
@@ -1149,7 +1230,7 @@ with tab_ses:
                     
                     disp_dict = sesion.get("disponibilidad", {})
                     disp_dict_clean = {limpiar_nombre(k): v for k, v in disp_dict.items()}
-                    default_disp = "Titular" if es_partido else "Disponible"
+                    default_disp = "No convocado" if es_partido else "Disponible"
                     df_informe['ESTADO'] = df_informe['JUGADOR'].map(lambda j: disp_dict_clean.get(limpiar_nombre(j), default_disp))
 
                     df_master_sesion = st.session_state.df_master_informes[st.session_state.df_master_informes['FECHA'] == sesion["fecha"]]
@@ -1169,10 +1250,16 @@ with tab_ses:
                         if filtro_pos: df_informe = df_informe[df_informe["POS"].isin(filtro_pos)]
                     with col_filt2:
                         opcs_est = ["Titular", "Suplente", "No convocado", "Lesionado", "Enfermo", "Selección", "No disponible"] if es_partido else ["Disponible", "Recuperación Post-Partido", "Readaptación", "Lesionado", "Enfermo", "Falta", "Selección", "No disponible"]
-                        def_est = ["Titular", "Suplente"] if es_partido else ["Disponible", "Recuperación Post-Partido"]
+                        if es_partido:
+                            hay_convocados_inf = df_informe['ESTADO'].isin(["Titular", "Suplente"]).any()
+                            def_est = ["Titular", "Suplente"] if hay_convocados_inf else ["No convocado"]
+                        else:
+                            def_est = ["Disponible", "Recuperación Post-Partido"]
                         def_est = [e for e in def_est if e in opcs_est]
                         filtro_est = st.multiselect("Disponibilidad:", opcs_est, default=def_est, key=f"re_{idx_real}")
                         if filtro_est: df_informe = df_informe[df_informe["ESTADO"].isin(filtro_est)]
+                    if es_partido and not disp_dict:
+                        st.info(":material/info: Aún no se han asignado Titulares/Suplentes en Disponibilidad para este partido (por defecto figuran como 'No convocado').")
 
                     # En sesiones globales (y MD+1/MD+2) contamos Disponible y Recuperación Post-Partido para medias de equipo.
                     # Readaptación NUNCA entra en las medias del equipo (solo análisis individual).
@@ -2344,10 +2431,10 @@ with tab_ses:
                     for msg in st.session_state[f'msg_sync_{idx_real}']:
                         if ":material/check_circle:" in msg: st.success(msg)
                         elif ":material/warning:" in msg: st.warning(msg)
-                        elif ":material/help:" in msg: st.info(msg)
+                        elif ":material/help:" in msg or ":material/info:" in msg: st.info(msg)
                     del st.session_state[f'msg_sync_{idx_real}']
 
-                t_man, t_exc = st.tabs([":material/edit_document: Edición Manual de Tabla", ":material/upload_file: Importar desde Excel"])
+                t_man, t_exc = st.tabs([":material/edit_document: Edición Manual de Tabla", ":material/upload_file: Importar desde Excel / CSV"])
                 
                 with t_man:
                     st.caption("Modifica la tabla a tu ritmo. Los cálculos internos y el guardado solo se ejecutarán cuando pulses el botón de abajo.")
@@ -2401,8 +2488,10 @@ with tab_ses:
                                 else:
                                     dis = dis_ai_21 = dis_ai_24 = spr_24 = spr_27 = v_med = v_max = acc_max = acc_2 = acc_3 = acc_4 = dcc_2 = dcc_3 = dcc_4 = r_0_7 = r_7_14 = r_14_21 = r_21_24 = r_24_27 = r_27_30 = r_30_45 = 0.0
 
+                                comp_min_ses = safe_float(row.get("COMP_MIN", 0.0))
+                                carga_total_man = (min_ses + comp_min_ses) * safe_float(row["RPE"])
                                 ewma_actual = calcular_ewma_historico(st.session_state.sesiones, sesion["fecha"]).get(row["JUGADOR"], {})
-                                ewma_aguda = ewma_actual.get("EWMA AGUDA", min_ses * safe_float(row["RPE"]))
+                                ewma_aguda = ewma_actual.get("EWMA AGUDA", carga_total_man)
                                 ewma_cronica = ewma_actual.get("EWMA CRÓNICA", ewma_aguda)
                                 ratio_ac = ewma_actual.get("RATIO A/C", 1.0)
                                 
@@ -2419,8 +2508,8 @@ with tab_ses:
                                     "RPE": safe_float(row["RPE"]),
                                     "MIN": min_ses,
                                     "MIN_GPS": min_gps_val,
-                                    "COMP_MIN": safe_float(row.get("COMP_MIN", 0.0)),
-                                    "CARGA": min_ses * safe_float(row["RPE"]),
+                                    "COMP_MIN": comp_min_ses,
+                                    "CARGA": carga_total_man,
                                     "EWMA AGUDA": ewma_aguda,
                                     "EWMA CRÓNICA": ewma_cronica,
                                     "RATIO A/C": ratio_ac,
@@ -2492,31 +2581,32 @@ with tab_ses:
                             st.rerun()
 
                 with t_exc:
-                    st.caption("Asegúrate de haber configurado el nombre de las columnas en la pestaña de Configuración.")
+                    st.caption("Acepta archivos Excel (.xlsx) y CSV (.csv). Asegúrate de tener configurados los nombres de columnas en Configuración.")
                     if es_partido:
                         col_up1, col_up2, col_up3, col_up4 = st.columns(4)
-                        with col_up1: archivo_well = st.file_uploader("1. Wellness:", type=["xlsx"], key=f"up_w_{idx_real}")
-                        with col_up2: archivo_rpe = st.file_uploader("2. RPE:", type=["xlsx"], key=f"up_r_{idx_real}")
-                        with col_up3: archivo_gps = st.file_uploader("3. GPS Partido:", type=["xlsx"], key=f"up_g_{idx_real}")
-                        with col_up4: archivo_gps_comp = st.file_uploader("4. GPS Compensación:", type=["xlsx"], key=f"up_gc_{idx_real}")
+                        with col_up1: archivo_well = st.file_uploader("1. Wellness:", type=["xlsx", "csv"], key=f"up_w_{idx_real}")
+                        with col_up2: archivo_rpe = st.file_uploader("2. RPE:", type=["xlsx", "csv"], key=f"up_r_{idx_real}")
+                        with col_up3: archivo_gps = st.file_uploader("3. GPS Partido:", type=["xlsx", "csv"], key=f"up_g_{idx_real}")
+                        with col_up4: archivo_gps_comp = st.file_uploader("4. GPS Compensación:", type=["xlsx", "csv"], key=f"up_gc_{idx_real}")
                     else:
                         col_up1, col_up2, col_up3 = st.columns(3)
-                        with col_up1: archivo_well = st.file_uploader("1. Wellness:", type=["xlsx"], key=f"up_w_{idx_real}")
-                        with col_up2: archivo_rpe = st.file_uploader("2. RPE:", type=["xlsx"], key=f"up_r_{idx_real}")
-                        with col_up3: archivo_gps = st.file_uploader("3. GPS:", type=["xlsx"], key=f"up_g_{idx_real}")
+                        with col_up1: archivo_well = st.file_uploader("1. Wellness:", type=["xlsx", "csv"], key=f"up_w_{idx_real}")
+                        with col_up2: archivo_rpe = st.file_uploader("2. RPE:", type=["xlsx", "csv"], key=f"up_r_{idx_real}")
+                        with col_up3: archivo_gps = st.file_uploader("3. GPS:", type=["xlsx", "csv"], key=f"up_g_{idx_real}")
                         archivo_gps_comp = None
                     
                     if st.button(":material/settings: Sincronizar Archivos", type="primary", use_container_width=True):
                         try:
-                            import difflib
-                            df_w_up = pd.read_excel(archivo_well) if archivo_well else pd.DataFrame()
-                            df_r_up = pd.read_excel(archivo_rpe) if archivo_rpe else pd.DataFrame()
-                            df_g_up = pd.read_excel(archivo_gps) if archivo_gps else pd.DataFrame()
-                            df_gc_up = pd.read_excel(archivo_gps_comp) if archivo_gps_comp else pd.DataFrame()
+                            df_w_up = leer_archivo_tabular(archivo_well) if archivo_well else pd.DataFrame()
+                            df_r_up = leer_archivo_tabular(archivo_rpe) if archivo_rpe else pd.DataFrame()
+                            df_g_up = leer_archivo_tabular(archivo_gps) if archivo_gps else pd.DataFrame()
+                            df_gc_up = leer_archivo_tabular(archivo_gps_comp) if archivo_gps_comp else pd.DataFrame()
                             
-                            cfg_w = st.session_state.get("config_mapeo", {}).get("wellness", {})
-                            cfg_r = st.session_state.get("config_mapeo", {}).get("rpe", {})
-                            cfg_g = st.session_state.get("config_mapeo", {}).get("gps", {})
+                            cfg_mapeo_default = get_default_config_mapeo()
+                            cfg_mapeo_usr = st.session_state.get("config_mapeo", {})
+                            cfg_w = {**cfg_mapeo_default["wellness"], **cfg_mapeo_usr.get("wellness", {})}
+                            cfg_r = {**cfg_mapeo_default["rpe"], **cfg_mapeo_usr.get("rpe", {})}
+                            cfg_g = {**cfg_mapeo_default["gps"], **cfg_mapeo_usr.get("gps", {})}
                             
                             errores_criticos = []
                             if not df_w_up.empty:
@@ -2528,6 +2618,9 @@ with tab_ses:
                             if not df_g_up.empty:
                                 valido, err = validar_columnas_excel(df_g_up, "GPS", [cfg_g.get("nombre", "Player Name"), cfg_g.get("fecha", "Activity Date"), cfg_g.get("dis", "Distance (km)")])
                                 if not valido: errores_criticos.append(err)
+                            if not df_gc_up.empty:
+                                valido, err = validar_columnas_excel(df_gc_up, "GPS Compensación", [cfg_g.get("nombre", "Player Name"), cfg_g.get("fecha", "Activity Date"), cfg_g.get("dis", "Distance (km)")])
+                                if not valido: errores_criticos.append(err)
                                     
                             if errores_criticos:
                                 for error_msg in errores_criticos: st.markdown(f"<div style='background-color: #fef2f2; border-left: 4px solid #dc2626; padding: 15px; margin-bottom: 10px; border-radius: 6px; color: #991b1b;'>{error_msg}</div>", unsafe_allow_html=True)
@@ -2536,7 +2629,7 @@ with tab_ses:
                                 fecha_sesion_str = pd.to_datetime(sesion['fecha']).strftime('%Y-%m-%d')
                                 def filtrar_fecha_dinamico(df, col_fecha_config):
                                     if df.empty: return df
-                                    col_f = next((c for c in df.columns if str(c).strip().lower() == col_fecha_config.strip().lower()), None)
+                                    col_f = resolver_columna(df, col_fecha_config)
                                     if not col_f: col_f = next((c for c in df.columns if 'marca temporal' in str(c).lower() or 'activity date' in str(c).lower() or 'date' in str(c).lower() or 'fecha' in str(c).lower()), None)
                                     if col_f:
                                         def _parsear_fecha(val):
@@ -2546,54 +2639,69 @@ with tab_ses:
                                             es_iso = len(s) >= 10 and s[:4].isdigit() and s[4] in ('-', '/')
                                             return pd.to_datetime(s, dayfirst=not es_iso, errors='coerce')
 
-                                        df['FECHA_TEMP'] = df[col_f].apply(_parsear_fecha).dt.strftime('%Y-%m-%d')
-                                        return df[df['FECHA_TEMP'] == fecha_sesion_str].drop(columns=['FECHA_TEMP'])
+                                        df = df.copy()
+                                        df['_FECHA_DT_TEMP'] = df[col_f].apply(_parsear_fecha)
+                                        df['FECHA_TEMP'] = df['_FECHA_DT_TEMP'].dt.strftime('%Y-%m-%d')
+                                        df_f = df[df['FECHA_TEMP'] == fecha_sesion_str].copy()
+                                        if not df_f.empty and df_f['_FECHA_DT_TEMP'].notna().any():
+                                            df_f = df_f.sort_values('_FECHA_DT_TEMP', kind='mergesort')
+                                        return df_f.drop(columns=['FECHA_TEMP', '_FECHA_DT_TEMP'], errors='ignore')
                                     return df
 
                                 df_w_up = filtrar_fecha_dinamico(df_w_up, cfg_w.get("fecha", "Marca temporal"))
                                 df_r_up = filtrar_fecha_dinamico(df_r_up, cfg_r.get("fecha", "Marca temporal"))
                                 df_g_up = filtrar_fecha_dinamico(df_g_up, cfg_g.get("fecha", "Activity Date"))
+                                df_gc_up = filtrar_fecha_dinamico(df_gc_up, cfg_g.get("fecha", "Activity Date"))
 
                                 nombres_plantilla = [p['JUGADOR'] for p in st.session_state.plantilla]
                                 no_encontrados_en_app = set()
-                                
-                                def emparejar_nombre(nombre_excel):
-                                    if pd.isna(nombre_excel): return None
-                                    n_ex = limpiar_nombre(nombre_excel)
-                                    for n_app in nombres_plantilla:
-                                        if n_ex == limpiar_nombre(n_app): return n_app
-                                    for n_app in nombres_plantilla:
-                                        n_app_cl = limpiar_nombre(n_app)
-                                        if n_ex in n_app_cl or n_app_cl in n_ex: return n_app
-                                    matches = difflib.get_close_matches(n_ex, [limpiar_nombre(n) for n in nombres_plantilla], n=1, cutoff=0.7)
-                                    if matches:
-                                        for n_app in nombres_plantilla:
-                                            if limpiar_nombre(n_app) == matches[0]: return n_app
-                                    return None
+
+                                def _matchear_df_jugadores(df_src, col_cfg_nom):
+                                    if df_src.empty:
+                                        return df_src
+                                    col_real = resolver_columna(df_src, col_cfg_nom)
+                                    if not col_real:
+                                        return df_src.iloc[0:0].copy()
+                                    df_out = df_src.copy()
+                                    df_out['JUGADOR_MATCH'] = df_out[col_real].apply(lambda v: emparejar_nombre(v, nombres_plantilla))
+                                    sin_match = df_out[df_out['JUGADOR_MATCH'].isna()][col_real].dropna()
+                                    for val_raw in sin_match.tolist():
+                                        val_txt = str(val_raw).strip()
+                                        if val_txt and val_txt.lower() not in {"nan", "none", "null", "-", "--"}:
+                                            no_encontrados_en_app.add(val_txt)
+                                    return df_out.dropna(subset=['JUGADOR_MATCH'])
 
                                 faltan_w = []
-                                col_w_nom = cfg_w.get("nombre", "Nombre")
-                                if not df_w_up.empty and col_w_nom in df_w_up.columns:
-                                    df_w_up['JUGADOR_MATCH'] = df_w_up[col_w_nom].apply(emparejar_nombre)
-                                    no_encontrados_en_app.update(df_w_up[df_w_up['JUGADOR_MATCH'].isna()][col_w_nom].dropna().tolist())
-                                    df_w_up = df_w_up.dropna(subset=['JUGADOR_MATCH'])
+                                if not df_w_up.empty:
+                                    df_w_up = _matchear_df_jugadores(df_w_up, cfg_w.get("nombre", "Nombre"))
                                     faltan_w = [n for n in nombres_plantilla if n not in df_w_up['JUGADOR_MATCH'].tolist()]
-                                elif archivo_well: faltan_w = nombres_plantilla.copy()
+                                elif archivo_well:
+                                    faltan_w = nombres_plantilla.copy()
 
                                 faltan_r = []
-                                col_r_nom = cfg_r.get("nombre", "Nombre")
-                                if not df_r_up.empty and col_r_nom in df_r_up.columns:
-                                    df_r_up['JUGADOR_MATCH'] = df_r_up[col_r_nom].apply(emparejar_nombre)
-                                    no_encontrados_en_app.update(df_r_up[df_r_up['JUGADOR_MATCH'].isna()][col_r_nom].dropna().tolist())
-                                    df_r_up = df_r_up.dropna(subset=['JUGADOR_MATCH'])
+                                if not df_r_up.empty:
+                                    df_r_up = _matchear_df_jugadores(df_r_up, cfg_r.get("nombre", "Nombre"))
                                     faltan_r = [n for n in nombres_plantilla if n not in df_r_up['JUGADOR_MATCH'].tolist()]
-                                elif archivo_rpe: faltan_r = nombres_plantilla.copy()
+                                elif archivo_rpe:
+                                    faltan_r = nombres_plantilla.copy()
 
-                                col_g_nom = cfg_g.get("nombre", "Player Name")
-                                if not df_g_up.empty and col_g_nom in df_g_up.columns:
-                                    df_g_up['JUGADOR_MATCH'] = df_g_up[col_g_nom].apply(emparejar_nombre)
-                                    no_encontrados_en_app.update(df_g_up[df_g_up['JUGADOR_MATCH'].isna()][col_g_nom].dropna().tolist())
-                                    df_g_up = df_g_up.dropna(subset=['JUGADOR_MATCH'])
+                                if not df_g_up.empty:
+                                    df_g_up = _matchear_df_jugadores(df_g_up, cfg_g.get("nombre", "Player Name"))
+
+                                if not df_gc_up.empty:
+                                    df_gc_up = _matchear_df_jugadores(df_gc_up, cfg_g.get("nombre", "Player Name"))
+
+                                col_map_w = construir_mapa_columnas(df_w_up)
+                                col_map_r = construir_mapa_columnas(df_r_up)
+                                col_map_g = construir_mapa_columnas(df_g_up)
+                                col_map_gc = construir_mapa_columnas(df_gc_up)
+
+                                fact_g = detectar_factores_gps(df_g_up, col_map_g, cfg_g) if not df_g_up.empty else {"dis": 1.0, "hid_21": 1000.0, "hid_24": 1000.0, "zonas": 1000.0, "metros_detectados": False}
+                                fact_gc = detectar_factores_gps(df_gc_up, col_map_gc, cfg_g) if not df_gc_up.empty else {"dis": 1.0, "hid_21": 1000.0, "hid_24": 1000.0, "zonas": 1000.0, "metros_detectados": False}
+
+                                stats_partido_clean = {limpiar_nombre(k): v for k, v in sesion.get("estadisticas_partido", {}).items()}
+                                jugadores_fallback_min = []
+                                fallback_comp_min = []
 
                                 datos_actuales = {d["JUGADOR"]: d for d in sesion.get("datos_informe", [])}
                                 registros_sesion = []
@@ -2601,92 +2709,134 @@ with tab_ses:
                                     match_p = next((p for p in st.session_state.plantilla if p['JUGADOR'] == nombre_final), None)
                                     pos_jug = match_p['POS'] if match_p else "DEF"
 
-                                    reg = datos_actuales.get(nombre_final, {
+                                    reg = dict(datos_actuales.get(nombre_final, {
                                         "JUGADOR": nombre_final, "POS": pos_jug, "TQR": 0.0, "WELLNESS": 0.0, "W_Humor": 0.0, "W_Sueño": 0.0, "W_Fatiga": 0.0, "W_Dolor": 0.0, "W_Estres": 0.0, "RPE": 0.0, "MIN": 0.0, "MIN_GPS": 0.0, "COMP_MIN": 0.0, "CARGA": 0.0, "EWMA AGUDA": 0.0, "EWMA CRÓNICA": 0.0, "RATIO A/C": 0.0, "DIS": 0.0, "COMP_DIS": 0.0, "DIS AI": 0.0, "COMP_DIS_AI": 0.0, "Nº SPR": 0.0, "COMP_SPR": 0.0, "ACC": 0.0, "COMP_ACC": 0.0, "DCC": 0.0, "COMP_DCC": 0.0, "VMAX": 0.0, "Z1": 0.0, "Z2": 0.0, "Z3": 0.0, "Z4": 0.0, "Z5": 0.0, "Z6": 0.0, "HID >21": 0.0, "HID >24": 0.0, "SPR >24": 0.0, "SPR >27": 0.0, "V_Med": 0.0, "V_Max": 0.0, "ACC_Max": 0.0, "ACC >2": 0.0, "ACC >3": 0.0, "ACC >4": 0.0, "DCC >2": 0.0, "DCC >3": 0.0, "DCC >4": 0.0, "R_0_7": 0.0, "R_7_14": 0.0, "R_14_21": 0.0, "R_21_24": 0.0, "R_24_27": 0.0, "R_27_30": 0.0, "R_30_45": 0.0
-                                    })
+                                    }))
 
                                     if not df_r_up.empty and cfg_r:
                                         match_r = df_r_up[df_r_up['JUGADOR_MATCH'] == nombre_final]
-                                        if not match_r.empty: 
-                                            reg["RPE"] = safe_float(match_r.iloc[0].get(cfg_r.get("rpe", "RPE"), 0))
-                                            if reg["MIN"] == 0: reg["MIN"] = 90.0
+                                        if not match_r.empty:
+                                            r_r = match_r.iloc[-1]
+                                            reg["RPE"] = safe_float(obtener_valor_col(r_r, col_map_r, cfg_r.get("rpe", "RPE"), 0))
+                                            min_rpe = extraer_minutos(obtener_valor_col(r_r, col_map_r, cfg_r.get("minutos", "MIN"), 0))
+                                            if min_rpe > 0:
+                                                reg["MIN"] = min_rpe
 
                                     if not df_w_up.empty and cfg_w:
                                         match_w = df_w_up[df_w_up['JUGADOR_MATCH'] == nombre_final]
                                         if not match_w.empty:
-                                            r_w = match_w.iloc[0]
-                                            reg["TQR"] = safe_float(r_w.get(cfg_w.get("tqr", "TQR"), 0))
-                                            reg["W_Fatiga"] = safe_float(r_w.get(cfg_w.get("fatiga", "W_Fatiga"), 0))
-                                            reg["W_Sueño"] = safe_float(r_w.get(cfg_w.get("sueno", "W_Sueño"), 0))
-                                            reg["W_Dolor"] = safe_float(r_w.get(cfg_w.get("dolor", "W_Dolor"), 0))
-                                            reg["W_Estres"] = safe_float(r_w.get(cfg_w.get("estres", "W_Estres"), 0))
-                                            reg["W_Humor"] = safe_float(r_w.get(cfg_w.get("humor", "W_Humor"), 0))
+                                            r_w = match_w.iloc[-1]
+                                            reg["TQR"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("tqr", "TQR"), 0))
+                                            reg["W_Fatiga"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("fatiga", "W_Fatiga"), 0))
+                                            reg["W_Sueño"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("sueno", "W_Sueño"), 0))
+                                            reg["W_Dolor"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("dolor", "W_Dolor"), 0))
+                                            reg["W_Estres"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("estres", "W_Estres"), 0))
+                                            reg["W_Humor"] = safe_float(obtener_valor_col(r_w, col_map_w, cfg_w.get("humor", "W_Humor"), 0))
                                             reg["WELLNESS"] = reg["W_Fatiga"] + reg["W_Sueño"] + reg["W_Dolor"] + reg["W_Estres"] + reg["W_Humor"]
 
                                     if not df_g_up.empty and cfg_g:
                                         match_g = df_g_up[df_g_up['JUGADOR_MATCH'] == nombre_final]
                                         if not match_g.empty:
-                                            row_g = match_g.iloc[0]
-                                            dis = safe_float(row_g.get(cfg_g.get("dis", "Distance (km)"), 0))
-                                            if dis > 0:
-                                                min_gps_excel = extraer_minutos(str(row_g.get(cfg_g.get("min_gps", "Time Played"), '0')))
-                                                reg["MIN_GPS"] = min_gps_excel if min_gps_excel > 0 else 90.0
-                                                reg["MIN"] = reg["MIN_GPS"]
-                                                reg["DIS"] = dis
-                                                reg["HID >21"] = safe_float(row_g.get(cfg_g.get("hid_21", ""), 0)) * 1000.0
+                                            filas_activas_g = []
+                                            for _, rg in match_g.iterrows():
+                                                dis_r = safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("dis", "Distance (km)"), 0)) * fact_g["dis"]
+                                                min_r = extraer_minutos(obtener_valor_col(rg, col_map_g, cfg_g.get("min_gps", "Time Played"), 0))
+                                                if dis_r > 0 or min_r > 0:
+                                                    filas_activas_g.append((rg, dis_r, min_r))
+
+                                            dis_sum = sum(d_r for _, d_r, _ in filas_activas_g)
+                                            if dis_sum > 0:
+                                                min_gps_sum = sum(m_r for _, _, m_r in filas_activas_g)
+                                                if min_gps_sum > 0:
+                                                    reg["MIN_GPS"] = round(min_gps_sum, 2)
+                                                    reg["MIN"] = reg["MIN_GPS"]
+                                                elif safe_float(reg.get("MIN", 0)) > 0:
+                                                    reg["MIN_GPS"] = safe_float(reg.get("MIN", 0))
+
+                                                reg["DIS"] = dis_sum
+                                                reg["HID >21"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("hid_21", ""), 0)) * fact_g["hid_21"] for rg, _, _ in filas_activas_g)
                                                 reg["DIS AI"] = reg["HID >21"]
-                                                reg["HID >24"] = safe_float(row_g.get(cfg_g.get("hid_24", ""), 0)) * 1000.0
-                                                reg["SPR >24"] = safe_float(row_g.get(cfg_g.get("spr_24", ""), 0))
+                                                reg["HID >24"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("hid_24", ""), 0)) * fact_g["hid_24"] for rg, _, _ in filas_activas_g)
+                                                reg["SPR >24"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("spr_24", ""), 0)) for rg, _, _ in filas_activas_g)
                                                 reg["Nº SPR"] = reg["SPR >24"]
-                                                reg["SPR >27"] = safe_float(row_g.get(cfg_g.get("spr_27", ""), 0))
-                                                reg["V_Med"] = safe_float(row_g.get(cfg_g.get("v_med", ""), 0))
-                                                reg["VMAX"] = safe_float(row_g.get(cfg_g.get("v_max", ""), 0))
+                                                reg["SPR >27"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("spr_27", ""), 0)) for rg, _, _ in filas_activas_g)
+
+                                                v_med_num = 0.0
+                                                v_med_den = 0.0
+                                                for rg, d_r, m_r in filas_activas_g:
+                                                    vm = safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("v_med", ""), 0))
+                                                    if vm > 0:
+                                                        peso_vm = m_r if m_r > 0 else d_r
+                                                        v_med_num += vm * peso_vm
+                                                        v_med_den += peso_vm
+                                                reg["V_Med"] = (v_med_num / v_med_den) if v_med_den > 0 else 0.0
+
+                                                reg["VMAX"] = max((safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("v_max", ""), 0)) for rg, _, _ in filas_activas_g), default=0.0)
                                                 reg["V_Max"] = reg["VMAX"]
-                                                reg["ACC >2"] = safe_float(row_g.get(cfg_g.get("acc_2", ""), 0))
-                                                reg["ACC >3"] = safe_float(row_g.get(cfg_g.get("acc_3", ""), 0))
+                                                reg["ACC_Max"] = max((safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("acc_max", ""), 0)) for rg, _, _ in filas_activas_g), default=0.0)
+                                                reg["ACC >2"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("acc_2", ""), 0)) for rg, _, _ in filas_activas_g)
+                                                reg["ACC >3"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("acc_3", ""), 0)) for rg, _, _ in filas_activas_g)
                                                 reg["ACC"] = reg["ACC >3"]
-                                                reg["ACC >4"] = safe_float(row_g.get(cfg_g.get("acc_4", ""), 0))
-                                                reg["DCC >2"] = safe_float(row_g.get(cfg_g.get("dcc_2", ""), 0))
-                                                reg["DCC >3"] = safe_float(row_g.get(cfg_g.get("dcc_3", ""), 0))
+                                                reg["ACC >4"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("acc_4", ""), 0)) for rg, _, _ in filas_activas_g)
+                                                reg["DCC >2"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("dcc_2", ""), 0)) for rg, _, _ in filas_activas_g)
+                                                reg["DCC >3"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("dcc_3", ""), 0)) for rg, _, _ in filas_activas_g)
                                                 reg["DCC"] = reg["DCC >3"]
-                                                reg["DCC >4"] = safe_float(row_g.get(cfg_g.get("dcc_4", ""), 0))
-                                                reg["R_0_7"] = safe_float(row_g.get(cfg_g.get("r_0_7", ""), 0)) * 1000.0
-                                                reg["R_7_14"] = safe_float(row_g.get(cfg_g.get("r_7_14", ""), 0)) * 1000.0
-                                                reg["R_14_21"] = safe_float(row_g.get(cfg_g.get("r_14_21", ""), 0)) * 1000.0
-                                                reg["R_21_24"] = safe_float(row_g.get(cfg_g.get("r_21_24", ""), 0)) * 1000.0
-                                                reg["R_24_27"] = safe_float(row_g.get(cfg_g.get("r_24_27", ""), 0)) * 1000.0
-                                                reg["R_27_30"] = safe_float(row_g.get(cfg_g.get("r_27_30", ""), 0)) * 1000.0
-                                                reg["R_30_45"] = safe_float(row_g.get(cfg_g.get("r_30_45", ""), 0)) * 1000.0 
+                                                reg["DCC >4"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("dcc_4", ""), 0)) for rg, _, _ in filas_activas_g)
+                                                reg["R_0_7"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_0_7", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_7_14"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_7_14", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_14_21"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_14_21", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_21_24"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_21_24", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_24_27"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_24_27", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_27_30"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_27_30", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
+                                                reg["R_30_45"] = sum(safe_float(obtener_valor_col(rg, col_map_g, cfg_g.get("r_30_45", ""), 0)) * fact_g["zonas"] for rg, _, _ in filas_activas_g)
                                                 reg["Z1"] = reg["R_0_7"] + reg["R_7_14"]
                                                 reg["Z2"] = reg["R_14_21"]
                                                 reg["Z3"] = reg["R_21_24"]
                                                 reg["Z4"] = reg["R_24_27"]
                                                 reg["Z5"] = reg["R_27_30"]
                                                 reg["Z6"] = reg["R_30_45"]
+                                                reg["GPS_VIRTUAL"] = False
 
                                     # LÓGICA DE COMPENSACIÓN POST-PARTIDO
                                     if not df_gc_up.empty and cfg_g:
-                                        # Hacemos match manual para el df_gc_up (evitando saturar el bloque general)
-                                        df_gc_up_f = df_gc_up.copy()
-                                        col_g_nom = cfg_g.get("nombre", "Player Name")
-                                        if col_g_nom in df_gc_up_f.columns:
-                                            df_gc_up_f['JUGADOR_MATCH'] = df_gc_up_f[col_g_nom].apply(emparejar_nombre)
-                                            match_gc = df_gc_up_f[df_gc_up_f['JUGADOR_MATCH'] == nombre_final]
-                                            
-                                            if not match_gc.empty:
-                                                row_gc = match_gc.iloc[0]
-                                                comp_dis = safe_float(row_gc.get(cfg_g.get("dis", "Distance (km)"), 0))
-                                                if comp_dis > 0:
-                                                    min_comp_excel = extraer_minutos(str(row_gc.get(cfg_g.get("min_gps", "Time Played"), '0')))
-                                                    reg["COMP_MIN"] = min_comp_excel if min_comp_excel > 0 else 30.0
-                                                    reg["COMP_DIS"] = comp_dis
-                                                    reg["COMP_DIS_AI"] = safe_float(row_gc.get(cfg_g.get("hid_21", ""), 0)) * 1000.0
-                                                    reg["COMP_SPR"] = safe_float(row_gc.get(cfg_g.get("spr_24", ""), 0))
-                                                    reg["COMP_ACC"] = safe_float(row_gc.get(cfg_g.get("acc_3", ""), 0))
-                                                    reg["COMP_DCC"] = safe_float(row_gc.get(cfg_g.get("dcc_3", ""), 0))
+                                        match_gc = df_gc_up[df_gc_up['JUGADOR_MATCH'] == nombre_final]
+                                        if not match_gc.empty:
+                                            filas_activas_gc = []
+                                            for _, rgc in match_gc.iterrows():
+                                                c_dis_r = safe_float(obtener_valor_col(rgc, col_map_gc, cfg_g.get("dis", "Distance (km)"), 0)) * fact_gc["dis"]
+                                                c_min_r = extraer_minutos(obtener_valor_col(rgc, col_map_gc, cfg_g.get("min_gps", "Time Played"), 0))
+                                                if c_dis_r > 0 or c_min_r > 0:
+                                                    filas_activas_gc.append((rgc, c_dis_r, c_min_r))
 
-                                    # Se respeta tu input manual de MIN totales para la carga interna
-                                    reg["CARGA"] = reg["MIN"] * reg["RPE"]
+                                            comp_dis_sum = sum(d_r for _, d_r, _ in filas_activas_gc)
+                                            if comp_dis_sum > 0:
+                                                comp_min_sum = sum(m_r for _, _, m_r in filas_activas_gc)
+                                                if comp_min_sum > 0:
+                                                    reg["COMP_MIN"] = round(comp_min_sum, 2)
+                                                else:
+                                                    reg["COMP_MIN"] = 30.0
+                                                    fallback_comp_min.append(nombre_final)
+                                                reg["COMP_DIS"] = comp_dis_sum
+                                                reg["COMP_DIS_AI"] = sum(safe_float(obtener_valor_col(rgc, col_map_gc, cfg_g.get("hid_21", ""), 0)) * fact_gc["hid_21"] for rgc, _, _ in filas_activas_gc)
+                                                reg["COMP_SPR"] = sum(safe_float(obtener_valor_col(rgc, col_map_gc, cfg_g.get("spr_24", ""), 0)) for rgc, _, _ in filas_activas_gc)
+                                                reg["COMP_ACC"] = sum(safe_float(obtener_valor_col(rgc, col_map_gc, cfg_g.get("acc_3", ""), 0)) for rgc, _, _ in filas_activas_gc)
+                                                reg["COMP_DCC"] = sum(safe_float(obtener_valor_col(rgc, col_map_gc, cfg_g.get("dcc_3", ""), 0)) for rgc, _, _ in filas_activas_gc)
+
+                                    # Fallback de minutos solo si no existe dato ni en RPE ni en GPS ni en stats de partido ni en compensación
+                                    if (safe_float(reg.get("RPE", 0)) > 0 or safe_float(reg.get("DIS", 0)) > 0) and safe_float(reg.get("MIN", 0)) == 0 and safe_float(reg.get("COMP_MIN", 0)) == 0:
+                                        min_stat_p = safe_float(stats_partido_clean.get(limpiar_nombre(nombre_final), {}).get("Minutos", 0)) if es_partido else 0.0
+                                        if min_stat_p > 0:
+                                            reg["MIN"] = min_stat_p
+                                            if safe_float(reg.get("DIS", 0)) > 0 and safe_float(reg.get("MIN_GPS", 0)) == 0:
+                                                reg["MIN_GPS"] = min_stat_p
+                                        else:
+                                            reg["MIN"] = 90.0
+                                            if safe_float(reg.get("DIS", 0)) > 0 and safe_float(reg.get("MIN_GPS", 0)) == 0:
+                                                reg["MIN_GPS"] = 90.0
+                                            jugadores_fallback_min.append(nombre_final)
+
+                                    # Suma de minutos de sesión y compensación para la carga interna real
+                                    reg["CARGA"] = (safe_float(reg.get("MIN", 0)) + safe_float(reg.get("COMP_MIN", 0))) * safe_float(reg.get("RPE", 0))
                                     registros_sesion.append(reg)
                                     
                                 # Imputar GPS automático antes de guardar
@@ -2708,9 +2858,15 @@ with tab_ses:
                                 guardar_datos(modulo="sesiones")
                                 
                                 msgs = [f":material/check_circle: Sincronización completada. Se generó la tabla con los {len(nombres_plantilla)} jugadores de tu plantilla."]
+                                if fact_g.get("metros_detectados") or fact_gc.get("metros_detectados"):
+                                    msgs.append(":material/info: **Autodetección GPS:** Se detectaron métricas de distancia ya expresadas en metros (se evitó multiplicar ×1000).")
+                                if jugadores_fallback_min:
+                                    msgs.append(f":material/warning: **Minutos no encontrados en RPE ni GPS (fallback 90 min aplicado):** {', '.join(jugadores_fallback_min)}")
+                                if fallback_comp_min:
+                                    msgs.append(f":material/warning: **Minutos de compensación no encontrados (fallback 30 min aplicado):** {', '.join(fallback_comp_min)}")
                                 if archivo_well and faltan_w: msgs.append(f":material/warning: **Faltan en Wellness:** {', '.join(faltan_w)}")
                                 if archivo_rpe and faltan_r: msgs.append(f":material/warning: **Faltan en RPE:** {', '.join(faltan_r)}")
-                                if no_encontrados_en_app: msgs.append(f":material/help: **Están en Excel pero NO en tu App:** {', '.join(no_encontrados_en_app)}")
+                                if no_encontrados_en_app: msgs.append(f":material/help: **Están en el archivo pero NO coinciden de forma segura en tu App:** {', '.join(sorted(no_encontrados_en_app))}")
                                 st.session_state[f'msg_sync_{idx_real}'] = msgs
                                 st.rerun()
                         except Exception as e:
@@ -3084,7 +3240,25 @@ with tab_add:
             ciudad_manual_nuevo = ""
             
             if tipo_nuevo == "Entrenamiento":
-                desc_nuevo = st.selectbox("Match Day:", ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"])
+                col_t1, col_t2 = st.columns(2)
+                desc_nuevo = col_t1.selectbox("Match Day:", ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"])
+                turnos_ocupados = {
+                    str(s.get("competicion") or "").strip()
+                    for s in sesiones_en_fecha
+                    if s.get("tipo") == "Entrenamiento"
+                }
+                idx_turno_def = 0
+                if sesiones_en_fecha:
+                    if "Mañana" in turnos_ocupados and "Tarde" not in turnos_ocupados:
+                        idx_turno_def = 2
+                    elif "Tarde" in turnos_ocupados and "Mañana" not in turnos_ocupados:
+                        idx_turno_def = 1
+                    elif "" in turnos_ocupados:
+                        idx_turno_def = 2 if "Tarde" not in turnos_ocupados else 1
+                turno_nuevo = col_t2.selectbox("Turno (dobles sesiones):", ["Única", "Mañana", "Tarde"], index=idx_turno_def)
+                comp_nuevo = "" if turno_nuevo == "Única" else turno_nuevo
+                if sesiones_en_fecha:
+                    st.caption("Si es una doble sesión en el mismo día, elige Mañana o Tarde para diferenciarlas.")
             else:
                 if tipo_nuevo == "Partido Oficial":
                     comp_nuevo = st.selectbox("Competición:", ["Liga", "Copa"])
@@ -3100,6 +3274,19 @@ with tab_add:
                         ciudad_manual_nuevo = st.text_input("Ciudad (Necesario para clima autom.):")
                 
             if st.button(":material/save: Guardar Sesión", use_container_width=True, type="primary"):
+                if tipo_nuevo == "Entrenamiento":
+                    claves_existentes = {
+                        (str(s.get("descripcion") or "").strip(), str(s.get("competicion") or "").strip())
+                        for s in st.session_state.sesiones
+                        if s.get("fecha") == str(dia_clicado) and s.get("tipo") == "Entrenamiento"
+                    }
+                    if (desc_nuevo, comp_nuevo) in claves_existentes:
+                        for cand_turno in ("Tarde", "Mañana", "Sesión 2", "Sesión 3"):
+                            if (desc_nuevo, cand_turno) not in claves_existentes:
+                                comp_nuevo = cand_turno
+                                st.info(f":material/info: Ya existía un entrenamiento igual en esta fecha; se asignó el turno '{comp_nuevo}' para no sobrescribirlo.")
+                                break
+
                 ciudad_objetivo = st.session_state.get("ubicacion_local", "")
                 
                 if tipo_nuevo != "Entrenamiento" and condicion_nuevo == "Fuera":
@@ -3142,7 +3329,10 @@ with tab_add:
                     reverse=True
                 )
                 opciones_ed = {
-                    idx_s: f"{s_obj['fecha']} | {s_obj.get('nombre_dinamico', s_obj['tipo'])} ({s_obj.get('rival') if 'Partido' in s_obj['tipo'] else s_obj.get('descripcion', 'TD')})"
+                    idx_s: (
+                        f"{s_obj['fecha']} | {s_obj.get('nombre_dinamico', s_obj['tipo'])} "
+                        f"({s_obj.get('rival') if 'Partido' in s_obj['tipo'] else s_obj.get('subtitulo_dinamico', s_obj.get('descripcion', 'TD'))})"
+                    )
                     for idx_s, s_obj in sesiones_ordenadas_ed
                 }
                 idx_sel_ed = st.selectbox(
@@ -3169,7 +3359,15 @@ with tab_add:
                 if nuevo_tipo_ed == "Entrenamiento":
                     mds_lista = ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"]
                     idx_md = mds_lista.index(ses_ed.get("descripcion")) if ses_ed.get("descripcion") in mds_lista else 8
-                    nueva_desc_ed = st.selectbox("Match Day:", mds_lista, index=idx_md, key=f"md_ed_{idx_sel_ed}")
+                    col_emd1, col_emd2 = st.columns(2)
+                    nueva_desc_ed = col_emd1.selectbox("Match Day:", mds_lista, index=idx_md, key=f"md_ed_{idx_sel_ed}")
+                    turno_actual_ed = str(ses_ed.get("competicion") or "").strip()
+                    turnos_ed = ["Única", "Mañana", "Tarde"]
+                    if turno_actual_ed and turno_actual_ed not in turnos_ed:
+                        turnos_ed.append(turno_actual_ed)
+                    idx_turno_ed = turnos_ed.index(turno_actual_ed) if turno_actual_ed in turnos_ed else 0
+                    turno_sel_ed = col_emd2.selectbox("Turno:", turnos_ed, index=idx_turno_ed, key=f"turno_ed_{idx_sel_ed}")
+                    nueva_comp_ed = "" if turno_sel_ed == "Única" else turno_sel_ed
                 else:
                     if nuevo_tipo_ed == "Partido Oficial":
                         comps_lista = ["Liga", "Copa"]

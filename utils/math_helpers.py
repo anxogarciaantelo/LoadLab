@@ -2,17 +2,119 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 import re
+import unicodedata
+import csv
+import difflib
+import copy
 import streamlit as st
 import base64
 import io
 from PIL import Image
 
+DEFAULT_CONFIG_MAPEO = {
+    "wellness": {
+        "nombre": "Nombre",
+        "fecha": "Marca temporal",
+        "tqr": "TQR",
+        "fatiga": "W_Fatiga",
+        "sueno": "W_Sueño",
+        "dolor": "W_Dolor",
+        "estres": "W_Estres",
+        "humor": "W_Humor",
+    },
+    "rpe": {
+        "nombre": "Nombre",
+        "fecha": "Marca temporal",
+        "minutos": "MIN",
+        "rpe": "RPE",
+    },
+    "gps": {
+        "nombre": "Player Name",
+        "fecha": "Activity Date",
+        "min_gps": "Time Played",
+        "dis": "Distance (km)",
+        "v_med": "Avg Speed (km/h)",
+        "v_max": "Max Speed (km/h)",
+        "hid_21": "HID distance (> 21.00 km/h)",
+        "hid_24": "HID distance (> 24.00 km/h)",
+        "spr_24": "# of Sprints (> 24.00 km/h)",
+        "spr_27": "# of Sprints (> 30.00 km/h)",
+        "acc_max": "ACC. MÁXIMA",
+        "acc_2": "# of Accelerations (> 2.00 m/s²)",
+        "acc_3": "# of Accelerations (> 3.00 m/s²)",
+        "acc_4": "# of Accelerations (> 4.00 m/s²)",
+        "dcc_2": "# of Decelerations (> 2.00 m/s²)",
+        "dcc_3": "# of Decelerations (> 3.00 m/s²)",
+        "dcc_4": "# of Decelerations (> 4.00 m/s²)",
+        "r_0_7": "Distance Speed Range (0 - 7 km)",
+        "r_7_14": "Distance Speed Range (7 - 14 km)",
+        "r_14_21": "Distance Speed Range (14 - 21 km)",
+        "r_21_24": "Distance Speed Range (21 - 24 km)",
+        "r_24_27": "Distance Speed Range (24 - 27 km)",
+        "r_27_30": "Distance Speed Range (27 - 30 km)",
+        "r_30_45": "Distance Speed Range (30 - 45 km)",
+    },
+}
+
+
+def get_default_config_mapeo():
+    """Devuelve una copia independiente del mapeo por defecto de columnas."""
+    return copy.deepcopy(DEFAULT_CONFIG_MAPEO)
+
+
+_SENTINEL_STRINGS = {
+    "", "-", "--", "—", "–", "n/a", "na", "null", "none", "nan",
+    "#n/a", "#value!", "#div/0!", "#ref!", "s/d",
+}
+
+
 def safe_float(val):
-    try:
-        if pd.isna(val) or val == "" or val == " ": return 0.0
-        return float(val)
-    except:
+    """Convierte valores numéricos o cadenas (coma decimal española, unidades, vacíos) a float seguro."""
+    if val is None or isinstance(val, bool):
         return 0.0
+    if isinstance(val, (int, float, np.integer, np.floating)):
+        num = float(val)
+        return num if np.isfinite(num) else 0.0
+    try:
+        if pd.isna(val):
+            return 0.0
+    except Exception:
+        pass
+
+    s = str(val).replace("\xa0", " ").strip()
+    if s.lower() in _SENTINEL_STRINGS:
+        return 0.0
+
+    try:
+        num = float(s)
+        return num if np.isfinite(num) else 0.0
+    except Exception:
+        pass
+
+    match = re.search(r"[-+]?\d+(?:[.,]\d+)*(?:[eE][-+]?\d+)?", s)
+    if not match:
+        return 0.0
+
+    token = match.group(0)
+    if "," in token and "." in token:
+        if token.rfind(",") > token.rfind("."):
+            token = token.replace(".", "").replace(",", ".")
+        else:
+            token = token.replace(",", "")
+    elif "," in token:
+        if token.count(",") > 1:
+            token = token.replace(",", "")
+        else:
+            token = token.replace(",", ".")
+    elif token.count(".") > 1:
+        token = token.replace(".", "")
+
+    try:
+        num = float(token)
+        return num if np.isfinite(num) else 0.0
+    except Exception:
+        return 0.0
+
 
 def get_col(row, possible_names):
     # Motor de búsqueda robusto: ignora mayúsculas y espacios invisibles en el Excel
@@ -22,22 +124,287 @@ def get_col(row, possible_names):
         if clean_name in row_keys:
             original_key = row_keys[clean_name]
             if not pd.isna(row[original_key]):
-                try:
-                    return float(row[original_key])
-                except:
-                    pass
+                return safe_float(row[original_key])
     return 0.0
 
+
 def limpiar_nombre(nombre):
-    if pd.isna(nombre): return ""
-    return str(nombre).strip().lower()
+    """Normaliza tildes/diacríticos y espacios para comparar nombres sin alterar el texto original."""
+    if nombre is None:
+        return ""
+    try:
+        if pd.isna(nombre):
+            return ""
+    except Exception:
+        pass
+    texto = str(nombre).replace("\xa0", " ").strip()
+    if not texto:
+        return ""
+    texto = "".join(
+        c for c in unicodedata.normalize("NFD", texto)
+        if unicodedata.category(c) != "Mn"
+    )
+    texto = re.sub(r"\s+", " ", texto).strip().lower()
+    return texto
+
 
 def extraer_minutos(tiempo_str):
-    if pd.isna(tiempo_str): return 0
-    if isinstance(tiempo_str, (int, float)): return int(tiempo_str)
-    match = re.search(r"(\d+)'", str(tiempo_str))
-    if match: return int(match.group(1))
-    return 0
+    """Interpreta minutos GPS en múltiples formatos (65' 38'', 85', 75 min, MM:SS, HH:MM:SS, numérico)."""
+    if tiempo_str is None or isinstance(tiempo_str, bool):
+        return 0.0
+    if isinstance(tiempo_str, (int, float, np.integer, np.floating)):
+        num = float(tiempo_str)
+        return max(0.0, round(num, 2)) if np.isfinite(num) else 0.0
+    try:
+        if pd.isna(tiempo_str):
+            return 0.0
+    except Exception:
+        pass
+
+    if isinstance(tiempo_str, (timedelta, pd.Timedelta)):
+        return max(0.0, round(tiempo_str.total_seconds() / 60.0, 2))
+
+    if hasattr(tiempo_str, "hour") and hasattr(tiempo_str, "minute") and hasattr(tiempo_str, "second"):
+        total_min = tiempo_str.hour * 60.0 + tiempo_str.minute + (tiempo_str.second / 60.0)
+        return max(0.0, round(total_min, 2))
+
+    s = str(tiempo_str).replace("\xa0", " ").strip()
+    if s.lower() in _SENTINEL_STRINGS:
+        return 0.0
+
+    # Normalizar comillas tipográficas y dobles apóstrofes
+    for q in ("’", "‘", "′", "´", "`"):
+        s = s.replace(q, "'")
+    for dq in ("”", "“", "″"):
+        s = s.replace(dq, '"')
+    s = s.replace("''", '"')
+
+    # 1. HH:MM:SS
+    m_hms = re.match(r"^\s*(\d+)\s*:\s*(\d{1,2})\s*:\s*(\d{1,2}(?:[.,]\d+)?)\s*$", s)
+    if m_hms:
+        h = int(m_hms.group(1))
+        mins = int(m_hms.group(2))
+        sec = safe_float(m_hms.group(3))
+        return max(0.0, round(h * 60.0 + mins + sec / 60.0, 2))
+
+    # 2. MM:SS
+    m_ms = re.match(r"^\s*(\d+)\s*:\s*(\d{1,2}(?:[.,]\d+)?)\s*$", s)
+    if m_ms:
+        mins = int(m_ms.group(1))
+        sec = safe_float(m_ms.group(2))
+        return max(0.0, round(mins + sec / 60.0, 2))
+
+    # 3. Minutos y segundos con comillas: ej. "65' 38\"", "65'38\"", "1h 05' 38\""
+    m_qms = re.search(
+        r"(?:(\d+)\s*h\s*)?(\d+)\s*'\s*(\d+(?:[.,]\d+)?)\s*(?:\"|s|sec|seg)?",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_qms:
+        h = int(m_qms.group(1)) if m_qms.group(1) else 0
+        mins = int(m_qms.group(2))
+        sec = safe_float(m_qms.group(3))
+        return max(0.0, round(h * 60.0 + mins + sec / 60.0, 2))
+
+    # 4. Solo minutos con apóstrofe: ej. "85'"
+    m_qm = re.search(r"(\d+(?:[.,]\d+)?)\s*'", s)
+    if m_qm:
+        return max(0.0, round(safe_float(m_qm.group(1)), 2))
+
+    # 5. Solo segundos con comilla doble: ej. '45"'
+    m_qs = re.match(r'^\s*(\d+(?:[.,]\d+)?)\s*"\s*$', s)
+    if m_qs:
+        return max(0.0, round(safe_float(m_qs.group(1)) / 60.0, 2))
+
+    # 6. Fallback numérico (ej. "75 min", "75,5", "75")
+    return max(0.0, round(safe_float(s), 2))
+
+
+_NON_PLAYER_STRINGS = {
+    "nan", "none", "null", "n/a", "na", "-", "--",
+    "total", "media", "promedio", "equipo", "team",
+}
+
+
+def emparejar_nombre(nombre_excel, nombres_plantilla):
+    """Empareja un nombre importado con la plantilla evitando falsos positivos y cruces ambiguos."""
+    if nombre_excel is None or not nombres_plantilla:
+        return None
+    try:
+        if pd.isna(nombre_excel):
+            return None
+    except Exception:
+        pass
+
+    n_ex = limpiar_nombre(nombre_excel)
+    if not n_ex or len(n_ex) < 2 or n_ex in _NON_PLAYER_STRINGS:
+        return None
+
+    candidatos = [(n_app, limpiar_nombre(n_app)) for n_app in nombres_plantilla if limpiar_nombre(n_app)]
+    if not candidatos:
+        return None
+
+    # Nivel 1: Coincidencia exacta tras normalizar tildes y espacios
+    for n_app, n_app_cl in candidatos:
+        if n_ex == n_app_cl:
+            return n_app
+
+    def _tokens(txt):
+        return re.sub(r"[,.;:/_-]+", " ", txt).split()
+
+    toks_ex = _tokens(n_ex)
+    set_ex = set(toks_ex)
+
+    # Nivel 2a: Mismo conjunto exacto de palabras (ej. "Pérez, Juan" == "Juan Pérez")
+    if set_ex:
+        matches_exact_set = [n_app for n_app, n_app_cl in candidatos if set(_tokens(n_app_cl)) == set_ex]
+        if len(matches_exact_set) == 1:
+            return matches_exact_set[0]
+        if len(matches_exact_set) > 1:
+            return None
+
+    # Nivel 2b: Subconjunto único de tokens completos (nunca subcadena parcial como "Juan" en "Juanma")
+    matches_subset = []
+    for n_app, n_app_cl in candidatos:
+        set_app = set(_tokens(n_app_cl))
+        if not set_app:
+            continue
+        if set_ex < set_app or set_app < set_ex:
+            inter = set_ex & set_app
+            if any(len(t) >= 3 for t in inter):
+                matches_subset.append(n_app)
+
+    if len(matches_subset) == 1:
+        return matches_subset[0]
+    if len(matches_subset) > 1:
+        return None
+
+    # Nivel 3: Fuzzy estricto solo para errores tipográficos claros (longitud >= 5 y sin ambigüedad)
+    if len(n_ex) >= 5:
+        scored = []
+        for n_app, n_app_cl in candidatos:
+            if len(n_app_cl) < 5:
+                continue
+            score = difflib.SequenceMatcher(None, n_ex, n_app_cl).ratio()
+            scored.append((score, n_app))
+        if scored:
+            scored.sort(key=lambda x: x[0], reverse=True)
+            best_score, best_name = scored[0]
+            second_score = scored[1][0] if len(scored) > 1 else 0.0
+            if best_score >= 0.85 and (len(scored) == 1 or (best_score - second_score >= 0.05 and second_score < 0.85)):
+                return best_name
+
+    return None
+
+
+def leer_archivo_tabular(uploaded_file):
+    """Lee archivos .xlsx o .csv detectando automáticamente codificación (UTF-8/Latin-1) y separador."""
+    if uploaded_file is None:
+        return pd.DataFrame()
+
+    nombre = str(getattr(uploaded_file, "name", "")).lower()
+    if nombre.endswith(".csv") or nombre.endswith(".txt"):
+        uploaded_file.seek(0)
+        raw_bytes = uploaded_file.read()
+        uploaded_file.seek(0)
+        if not raw_bytes:
+            return pd.DataFrame()
+
+        texto = None
+        for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+            try:
+                texto = raw_bytes.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if texto is None:
+            texto = raw_bytes.decode("latin-1", errors="replace")
+
+        lineas_no_vacias = [ln for ln in texto.splitlines() if ln.strip()]
+        if not lineas_no_vacias:
+            return pd.DataFrame()
+
+        muestra = "\n".join(lineas_no_vacias[:5])
+        sep = None
+        try:
+            dialect = csv.Sniffer().sniff(muestra, delimiters=";,\t")
+            sep = dialect.delimiter
+        except Exception:
+            cabecera = lineas_no_vacias[0]
+            if cabecera.count(";") >= cabecera.count(",") and cabecera.count(";") > 0:
+                sep = ";"
+            elif cabecera.count("\t") > 0 and cabecera.count(",") == 0:
+                sep = "\t"
+            else:
+                sep = ","
+
+        df = pd.read_csv(io.StringIO(texto), sep=sep)
+        if len(df.columns) == 1:
+            col0 = str(df.columns[0])
+            alt_sep = ";" if ";" in col0 else ("," if "," in col0 else None)
+            if alt_sep and alt_sep != sep:
+                df_alt = pd.read_csv(io.StringIO(texto), sep=alt_sep)
+                if len(df_alt.columns) > 1:
+                    return df_alt
+        return df
+
+    uploaded_file.seek(0)
+    return pd.read_excel(uploaded_file)
+
+
+def construir_mapa_columnas(df):
+    """Mapea nombres de columnas normalizados (sin espacios ni mayúsculas) al nombre real del DataFrame."""
+    if df is None or df.empty:
+        return {}
+    return {str(c).strip().lower(): c for c in df.columns}
+
+
+def resolver_columna(df, nombre_esperado):
+    """Devuelve el nombre real de columna en df ignorando mayúsculas y espacios alrededor."""
+    if not nombre_esperado:
+        return None
+    col_map = construir_mapa_columnas(df)
+    return col_map.get(str(nombre_esperado).strip().lower())
+
+
+def obtener_valor_col(row, col_map, nombre_esperado, default=None):
+    """Obtiene el valor de una fila usando un nombre de columna insensible a mayúsculas y espacios."""
+    if not nombre_esperado:
+        return default
+    col_real = col_map.get(str(nombre_esperado).strip().lower())
+    if col_real is not None:
+        return row.get(col_real, default)
+    return default
+
+
+def detectar_factores_gps(df, col_map, cfg_g):
+    """Detecta si las distancias GPS vienen en km o ya en metros para evitar multiplicar por 1000."""
+    def _max_pos(cfg_key):
+        col_cfg = cfg_g.get(cfg_key, "")
+        col_real = col_map.get(str(col_cfg).strip().lower()) if col_cfg else None
+        if not col_real or col_real not in df.columns:
+            return 0.0
+        vals = df[col_real].apply(safe_float)
+        vals_pos = vals[vals > 0]
+        return float(vals_pos.max()) if not vals_pos.empty else 0.0
+
+    factor_dis = 0.001 if _max_pos("dis") > 50.0 else 1.0
+    factor_hid21 = 1.0 if _max_pos("hid_21") > 15.0 else 1000.0
+    factor_hid24 = 1.0 if _max_pos("hid_24") > 15.0 else 1000.0
+
+    zonas_keys = ["r_0_7", "r_7_14", "r_14_21", "r_21_24", "r_24_27", "r_27_30", "r_30_45"]
+    max_zona = max((_max_pos(k) for k in zonas_keys), default=0.0)
+    factor_zonas = 1.0 if max_zona > 25.0 else 1000.0
+
+    return {
+        "dis": factor_dis,
+        "hid_21": factor_hid21,
+        "hid_24": factor_hid24,
+        "zonas": factor_zonas,
+        "metros_detectados": (
+            factor_dis < 1.0 or factor_hid21 == 1.0 or factor_hid24 == 1.0 or factor_zonas == 1.0
+        ),
+    }
 
 def obtener_numero_semana(fecha_str):
     fecha = datetime.strptime(fecha_str, "%Y-%m-%d")
@@ -789,27 +1156,52 @@ def calcular_zscores_eficiencia(df_master, fecha_objetivo):
             res[(jug, md_val)] = {'cardio_mean': mc, 'cardio_std': sc, 'neuro_mean': mn, 'neuro_std': sn}
             
     return res
+def _limpiar_gps_virtual(reg, min_jug):
+    """Revierte métricas virtuales previamente imputadas cuando el jugador ya no es elegible."""
+    reg["MIN_GPS"] = min_jug
+    reg["DIS"] = 0.0
+    reg["DIS AI"] = 0.0
+    reg["HID >21"] = 0.0
+    reg["Nº SPR"] = 0.0
+    reg["SPR >24"] = 0.0
+    reg["ACC"] = 0.0
+    reg["ACC >3"] = 0.0
+    reg["DCC"] = 0.0
+    reg["DCC >3"] = 0.0
+    reg["Z1"] = 0.0
+    reg["Z2"] = 0.0
+    reg["Z3"] = 0.0
+    reg["Z4"] = 0.0
+    reg["Z5"] = 0.0
+    reg["Z6"] = 0.0
+    reg["VMAX"] = 0.0
+    reg["V_Max"] = 0.0
+    reg["GPS_VIRTUAL"] = False
+
+
 def aplicar_imputacion_gps_global(registros, sesion_actual, plantilla_global):
     """
-    Motor de imputación de élite. 
+    Motor de imputación de élite.
     Traspasa TODAS las métricas GPS (incluidos MIN_GPS) aislando por Estado y Posición.
     Añade la bandera GPS_VIRTUAL = True para proteger los perfiles de rendimiento individual.
     """
     import pandas as pd
     es_partido_flag = "Partido" in sesion_actual.get("tipo", "")
     disp_dict = {limpiar_nombre(k): v for k, v in sesion_actual.get("disponibilidad", {}).items()}
-    default_estado = "Titular" if es_partido_flag else "Disponible"
+    default_estado = "No convocado" if es_partido_flag else "Disponible"
     stats_partido = {limpiar_nombre(k): v for k, v in sesion_actual.get("estadisticas_partido", {}).items()}
-    
+    plantilla_por_nombre = {limpiar_nombre(p["JUGADOR"]): p for p in (plantilla_global or [])}
+
     datos_validos = []
     for reg in registros:
         jug = reg["JUGADOR"]
+        jug_key = limpiar_nombre(jug)
         pos = reg.get("POS", "DEF")
-        estado = disp_dict.get(limpiar_nombre(jug), default_estado)
-        
+        estado = disp_dict.get(jug_key, default_estado)
+
         # Solo usamos datos como referencia si tienen GPS real (DIS > 0 y NO virtual) y no son porteros
         if safe_float(reg.get("DIS", 0)) > 0 and not reg.get("GPS_VIRTUAL", False) and pos != "POR":
-            p_match = next((p for p in plantilla_global if p["JUGADOR"] == jug), {})
+            p_match = plantilla_por_nombre.get(jug_key, {})
             pos_esp = p_match.get("pos_1", pos)
             min_gps = safe_float(reg.get("MIN_GPS", reg.get("MIN", 0)))
             if min_gps > 0:
@@ -822,7 +1214,11 @@ def aplicar_imputacion_gps_global(registros, sesion_actual, plantilla_global):
                     "Z1": safe_float(reg.get("Z1", 0)), "Z2": safe_float(reg.get("Z2", 0)), "Z3": safe_float(reg.get("Z3", 0)),
                     "Z4": safe_float(reg.get("Z4", 0)), "Z5": safe_float(reg.get("Z5", 0)), "Z6": safe_float(reg.get("Z6", 0))
                 })
-                
+
+    medias_estado_esp = {}
+    medias_estado_gen = {}
+    medias_estado = {}
+    medias_eq = {}
     if datos_validos:
         df_val = pd.DataFrame(datos_validos)
         df_val["DIS_pm"] = df_val["DIS"] / df_val["MIN_GPS"]
@@ -830,57 +1226,73 @@ def aplicar_imputacion_gps_global(registros, sesion_actual, plantilla_global):
         df_val["SPR_pm"] = df_val["Nº SPR"] / df_val["MIN_GPS"]
         df_val["ACC_pm"] = df_val["ACC"] / df_val["MIN_GPS"]
         df_val["DCC_pm"] = df_val["DCC"] / df_val["MIN_GPS"]
-        
+
         medias_estado_esp = df_val.groupby(["ESTADO", "POS_ESP"]).mean(numeric_only=True).to_dict('index')
         medias_estado_gen = df_val.groupby(["ESTADO", "POS_GEN"]).mean(numeric_only=True).to_dict('index')
         medias_estado = df_val.groupby("ESTADO").mean(numeric_only=True).to_dict('index')
         medias_eq = df_val.mean(numeric_only=True).to_dict()
-        
-        for reg in registros:
-            jug = reg["JUGADOR"]
-            pos = reg.get("POS", "DEF")
-            estado = disp_dict.get(limpiar_nombre(jug), default_estado)
-            elegible = estado in ["Disponible", "Recuperación Post-Partido", "Titular", "Suplente"]
-            
-            es_virtual_previo = reg.get("GPS_VIRTUAL", False)
-            sin_gps_real = safe_float(reg.get("DIS", 0)) == 0 or es_virtual_previo
-            min_jug = safe_float(reg.get("MIN", 0))
-            
-            if elegible and pos != "POR" and sin_gps_real:
-                p_match = next((p for p in plantilla_global if p["JUGADOR"] == jug), {})
-                pos_esp = p_match.get("pos_1", pos)
-                
-                # Respeto estricto del ESTADO de disponibilidad
-                ratios = medias_estado_esp.get((estado, pos_esp), 
-                         medias_estado_gen.get((estado, pos), 
-                         medias_estado.get(estado, medias_eq)))
-                
-                def seguro(v): return 0.0 if pd.isna(v) else float(v)
 
-                if es_partido_flag:
-                    # Los minutos de juego real (GPS) salen de las stats del partido
-                    min_partido = safe_float(stats_partido.get(limpiar_nombre(jug), {}).get("Minutos", min_jug))
-                    if min_partido == 0: continue
-                    
-                    # IMPUTACIÓN ESTRICTA DE GPS (Respetando MIN y CARGA manuales)
-                    reg["MIN_GPS"] = min_partido
-                    reg["DIS"] = seguro(ratios.get("DIS_pm", 0) * min_partido)
-                    reg["DIS AI"] = seguro(ratios.get("DIS_AI_pm", 0) * min_partido)
-                    reg["HID >21"] = reg["DIS AI"]
-                    reg["Nº SPR"] = seguro(ratios.get("SPR_pm", 0) * min_partido)
-                    reg["SPR >24"] = reg["Nº SPR"]
-                    reg["ACC"] = seguro(ratios.get("ACC_pm", 0) * min_partido)
-                    reg["ACC >3"] = reg["ACC"]
-                    reg["DCC"] = seguro(ratios.get("DCC_pm", 0) * min_partido)
-                    reg["DCC >3"] = reg["DCC"]
-                else:
-                    # En entrenamientos, prorrateamos según los minutos reales del jugador respecto al grupo
-                    min_grupo = seguro(ratios.get("MIN_GPS", 0))
-                    if min_grupo == 0: continue
-                    
+    for reg in registros:
+        jug = reg["JUGADOR"]
+        jug_key = limpiar_nombre(jug)
+        pos = reg.get("POS", "DEF")
+        estado = disp_dict.get(jug_key, default_estado)
+
+        es_virtual_previo = bool(reg.get("GPS_VIRTUAL", False))
+        sin_gps_real = safe_float(reg.get("DIS", 0)) == 0 or es_virtual_previo
+        min_jug = safe_float(reg.get("MIN", 0))
+        rpe_jug = safe_float(reg.get("RPE", 0))
+
+        if es_partido_flag:
+            min_stats = safe_float(stats_partido.get(jug_key, {}).get("Minutos", 0))
+            min_partido = min_stats if min_stats > 0 else (
+                min_jug if (jug_key in disp_dict and estado in ["Titular", "Suplente"] and min_jug > 0) else 0.0
+            )
+            debe_imputar = (estado in ["Titular", "Suplente"]) and (pos != "POR") and sin_gps_real and (min_partido > 0)
+        else:
+            evidencia_entreno = (min_jug > 0) or (rpe_jug > 0)
+            debe_imputar = (
+                (estado in ["Disponible", "Recuperación Post-Partido"])
+                and (pos != "POR")
+                and sin_gps_real
+                and evidencia_entreno
+            )
+
+        if datos_validos and debe_imputar:
+            p_match = plantilla_por_nombre.get(jug_key, {})
+            pos_esp = p_match.get("pos_1", pos)
+
+            # Respeto estricto del ESTADO de disponibilidad
+            ratios = medias_estado_esp.get(
+                (estado, pos_esp),
+                medias_estado_gen.get((estado, pos), medias_estado.get(estado, medias_eq))
+            )
+
+            def seguro(v):
+                return 0.0 if pd.isna(v) else float(v)
+
+            if es_partido_flag:
+                # IMPUTACIÓN ESTRICTA DE GPS (Respetando MIN y CARGA manuales)
+                reg["MIN_GPS"] = min_partido
+                reg["DIS"] = seguro(ratios.get("DIS_pm", 0) * min_partido)
+                reg["DIS AI"] = seguro(ratios.get("DIS_AI_pm", 0) * min_partido)
+                reg["HID >21"] = reg["DIS AI"]
+                reg["Nº SPR"] = seguro(ratios.get("SPR_pm", 0) * min_partido)
+                reg["SPR >24"] = reg["Nº SPR"]
+                reg["ACC"] = seguro(ratios.get("ACC_pm", 0) * min_partido)
+                reg["ACC >3"] = reg["ACC"]
+                reg["DCC"] = seguro(ratios.get("DCC_pm", 0) * min_partido)
+                reg["DCC >3"] = reg["DCC"]
+                reg["VMAX"] = seguro(ratios.get("VMAX", 0))
+                reg["V_Max"] = reg["VMAX"]
+                reg["GPS_VIRTUAL"] = True
+            else:
+                # En entrenamientos, prorrateamos según los minutos reales del jugador respecto al grupo
+                min_grupo = seguro(ratios.get("MIN_GPS", 0))
+                if min_grupo > 0:
                     min_efectivo_imp = min_jug if min_jug > 0 else min_grupo
                     factor_t = min_efectivo_imp / min_grupo
-                    
+
                     # IMPUTACIÓN ESTRICTA DE GPS (Escalada por tiempo real en campo)
                     reg["MIN_GPS"] = min_efectivo_imp
                     reg["DIS"] = seguro(ratios.get("DIS", 0) * factor_t)
@@ -898,32 +1310,15 @@ def aplicar_imputacion_gps_global(registros, sesion_actual, plantilla_global):
                     reg["Z4"] = seguro(ratios.get("Z4", 0) * factor_t)
                     reg["Z5"] = seguro(ratios.get("Z5", 0) * factor_t)
                     reg["Z6"] = seguro(ratios.get("Z6", 0) * factor_t)
+                    reg["VMAX"] = seguro(ratios.get("VMAX", 0))
+                    reg["V_Max"] = reg["VMAX"]
+                    reg["GPS_VIRTUAL"] = True
+                elif es_virtual_previo:
+                    _limpiar_gps_virtual(reg, min_jug)
+        elif es_virtual_previo and not debe_imputar:
+            # --- REVERSIÓN DE SEGURIDAD (BUGFIX DATOS FANTASMA) ---
+            # Si el jugador ya no es elegible (ej. lo cambias a Lesionado o está ausente sin MIN/RPE)
+            # pero antes se le había imputado data, DEBEMOS BORRARLA.
+            _limpiar_gps_virtual(reg, min_jug)
 
-                reg["VMAX"] = seguro(ratios.get("VMAX", 0))
-                reg["V_Max"] = reg["VMAX"]
-                reg["GPS_VIRTUAL"] = True
-            elif es_virtual_previo:
-                # --- REVERSIÓN DE SEGURIDAD (BUGFIX DATOS FANTASMA) ---
-                # Si el jugador ya no es elegible (ej. lo cambias a Lesionado)
-                # pero antes se le había imputado data, DEBEMOS BORRARLA.
-                reg["MIN_GPS"] = min_jug
-                reg["DIS"] = 0.0
-                reg["DIS AI"] = 0.0
-                reg["HID >21"] = 0.0
-                reg["Nº SPR"] = 0.0
-                reg["SPR >24"] = 0.0
-                reg["ACC"] = 0.0
-                reg["ACC >3"] = 0.0
-                reg["DCC"] = 0.0
-                reg["DCC >3"] = 0.0
-                reg["Z1"] = 0.0
-                reg["Z2"] = 0.0
-                reg["Z3"] = 0.0
-                reg["Z4"] = 0.0
-                reg["Z5"] = 0.0
-                reg["Z6"] = 0.0
-                reg["VMAX"] = 0.0
-                reg["V_Max"] = 0.0
-                reg["GPS_VIRTUAL"] = False
-                
     return registros

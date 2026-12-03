@@ -13,7 +13,7 @@ import zipfile
 from fpdf import FPDF
 
 # Importaciones del ecosistema LoadLab
-from utils.math_helpers import safe_float, limpiar_nombre, aplicar_color_sidebar, mostrar_tabla_moderna
+from utils.math_helpers import safe_float, limpiar_nombre, emparejar_nombre, leer_archivo_tabular, aplicar_color_sidebar, mostrar_tabla_moderna
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -703,7 +703,7 @@ with tab_nuevo:
     if not jugadores:
         st.warning(":material/warning: Primero debes registrar deportistas en la sección de Jugadores.")
     else:
-        modo_ingreso = st.radio("Método de registro:", [":material/edit_document: Formulario Manual", ":material/upload_file: Importar desde Excel"], horizontal=True)
+        modo_ingreso = st.radio("Método de registro:", [":material/edit_document: Formulario Manual", ":material/upload_file: Importar desde Excel / CSV"], horizontal=True)
         
         if modo_ingreso == ":material/edit_document: Formulario Manual":
             st.markdown("#### :material/settings: Datos Generales")
@@ -784,63 +784,160 @@ with tab_nuevo:
                     st.rerun()
 
         else:
-            st.markdown("#### :material/folder_zip: Importación Masiva (Excel)")
-            st.info("⚠️ El Excel debe tener la Fila 1 de encabezados y a partir de la Fila 2 los datos en **este orden exacto** (33 columnas):\n\nJugador | Fecha | Lesión (Sí/No) | Peso | Rot. Ext D | Rot. Ext I | Rot. Int D | Rot. Int I | Dorsiflexión D | Dorsiflexión I | Salto Horiz. Bi | CMJ Bi | CMJ Uni D | CMJ Uni I | Salto Horiz. D | Salto Horiz. I | Iso Ext D | Iso Ext I | Iso Flx D | Iso Flx I | Iso Add D | Iso Add I | S1(kg) | S1(m/s) | S2(kg) | S2(m/s) | S3(kg) | S3(m/s) | S4(kg) | S4(m/s) | S5(kg) | S5(m/s) | Comentarios")
+            st.markdown("#### :material/folder_zip: Importación Masiva (Excel / CSV)")
+            st.info("⚠️ El archivo (.xlsx o .csv) debe tener la Fila 1 de encabezados. El sistema lee por encabezado o, como respaldo, en **este orden clásico** (33 columnas):\n\nJugador | Fecha | Lesión (Sí/No) | Peso | Rot. Ext D | Rot. Ext I | Rot. Int D | Rot. Int I | Dorsiflexión D | Dorsiflexión I | Salto Horiz. Bi | CMJ Bi | CMJ Uni D | CMJ Uni I | Salto Horiz. D | Salto Horiz. I | Iso Ext D | Iso Ext I | Iso Flx D | Iso Flx I | Iso Add D | Iso Add I | S1(kg) | S1(m/s) | S2(kg) | S2(m/s) | S3(kg) | S3(m/s) | S4(kg) | S4(m/s) | S5(kg) | S5(m/s) | Comentarios")
 
-            archivo = st.file_uploader("Sube tu plantilla Excel (.xlsx)", type=["xlsx"])
+            archivo = st.file_uploader("Sube tu plantilla Excel o CSV (.xlsx / .csv)", type=["xlsx", "csv"])
             
             if archivo and st.button(":material/upload: Procesar e Importar", type="primary"):
                 try:
-                    df_import = pd.read_excel(archivo)
-                    registros_exitosos = 0
-                    
-                    for idx, row in df_import.iterrows():
-                        nombre_crudo = str(row.iloc[0]).strip()
-                        if pd.isna(row.iloc[0]) or not nombre_crudo: continue
-                            
-                        jug_bd = next((j for j in jugadores if j.lower() == nombre_crudo.lower()), nombre_crudo)
-                        
-                        fecha_val = str(row.iloc[1])[:10] if not pd.isna(row.iloc[1]) else str(date.today())
-                        lesion_val = "Sí" if str(row.iloc[2]).strip().lower() in ["sí", "si", "s", "1", "yes", "y"] else "No"
-                        
-                        def s(val): return 0.0 if pd.isna(val) else float(val)
+                    df_import = leer_archivo_tabular(archivo)
+                    if df_import.empty:
+                        st.error(":material/cancel: El archivo está vacío o no contiene filas.")
+                    else:
+                        cols_norm_val = {limpiar_nombre(c): c for c in df_import.columns}
+                        alias_val = [
+                            ("jugador", ["jugador", "deportista", "nombre", "player name"]),
+                            ("fecha", ["fecha", "date"]),
+                            ("lesion", ["lesion (si/no)", "lesion", "lesion activa"]),
+                            ("peso_corporal", ["peso", "peso (kg)", "peso corporal", "peso_corporal"]),
+                            ("mov_rot_ext_d", ["rot. ext d", "rot ext d", "mov_rot_ext_d"]),
+                            ("mov_rot_ext_i", ["rot. ext i", "rot ext i", "mov_rot_ext_i"]),
+                            ("mov_rot_int_d", ["rot. int d", "rot int d", "mov_rot_int_d"]),
+                            ("mov_rot_int_i", ["rot. int i", "rot int i", "mov_rot_int_i"]),
+                            ("mov_dorsi_d", ["dorsiflexion d", "dorsi. d", "dorsi d", "mov_dorsi_d"]),
+                            ("mov_dorsi_i", ["dorsiflexion i", "dorsi. i", "dorsi i", "mov_dorsi_i"]),
+                            ("sh_bi", ["salto horiz. bi", "salto horiz bi", "sh_bi"]),
+                            ("cmj_bi", ["cmj bi", "cmj bilateral", "cmj_bi"]),
+                            ("cmj_uni_d", ["cmj uni d", "cmj_uni_d"]),
+                            ("cmj_uni_i", ["cmj uni i", "cmj_uni_i"]),
+                            ("sh_d", ["salto horiz. d", "salto horiz d", "horiz. d", "sh_d"]),
+                            ("sh_i", ["salto horiz. i", "salto horiz i", "horiz. i", "sh_i"]),
+                            ("iso_ext_d", ["iso ext d", "iso ext d (n)", "iso_ext_d"]),
+                            ("iso_ext_i", ["iso ext i", "iso ext i (n)", "iso_ext_i"]),
+                            ("iso_flx_d", ["iso flx d", "iso flex d (n)", "iso flex d", "iso_flx_d"]),
+                            ("iso_flx_i", ["iso flx i", "iso flex i (n)", "iso flex i", "iso_flx_i"]),
+                            ("iso_add_d", ["iso add d", "iso add d (n)", "iso_add_d"]),
+                            ("iso_add_i", ["iso add i", "iso add i (n)", "iso_add_i"]),
+                            ("s1_kg", ["s1(kg)", "s1 kg", "s1 (kg)"]),
+                            ("s1_vel", ["s1(m/s)", "s1 m/s", "s1 (m/s)"]),
+                            ("s2_kg", ["s2(kg)", "s2 kg", "s2 (kg)"]),
+                            ("s2_vel", ["s2(m/s)", "s2 m/s", "s2 (m/s)"]),
+                            ("s3_kg", ["s3(kg)", "s3 kg", "s3 (kg)"]),
+                            ("s3_vel", ["s3(m/s)", "s3 m/s", "s3 (m/s)"]),
+                            ("s4_kg", ["s4(kg)", "s4 kg", "s4 (kg)"]),
+                            ("s4_vel", ["s4(m/s)", "s4 m/s", "s4 (m/s)"]),
+                            ("s5_kg", ["s5(kg)", "s5 kg", "s5 (kg)"]),
+                            ("s5_vel", ["s5(m/s)", "s5 m/s", "s5 (m/s)"]),
+                            ("comentarios", ["comentarios", "observaciones"]),
+                        ]
 
-                        peso_val = s(row.iloc[3])
-                        if peso_val <= 0:
-                            peso_val = obtener_ultimo_peso_antropometria(jug_bd, fecha_val)
-                        
-                        p_sq = [s(row.iloc[i]) for i in range(22, 32, 2)]
-                        v_sq = [s(row.iloc[i]) for i in range(23, 33, 2)]
+                        col_res_val = {}
+                        for idx_col, (campo, aliases) in enumerate(alias_val):
+                            encontrada = next((cols_norm_val[limpiar_nombre(al)] for al in aliases if limpiar_nombre(al) in cols_norm_val), None)
+                            if encontrada is not None:
+                                col_res_val[campo] = encontrada
+                            elif len(df_import.columns) >= 32 and idx_col < len(df_import.columns):
+                                col_res_val[campo] = df_import.columns[idx_col]
+                            else:
+                                col_res_val[campo] = None
 
-                        rm_sq = calcular_rm_cientifico(p_sq, v_sq, peso_val)
+                        if not col_res_val["jugador"] or (len(df_import.columns) < 32 and not col_res_val["fecha"]):
+                            st.error(":material/cancel: El archivo no contiene los encabezados mínimos (Jugador y Fecha) ni las 32-33 columnas clásicas. No se guardaron datos.")
+                        else:
+                            def _parse_fecha_val(v):
+                                if pd.isna(v):
+                                    return str(date.today())
+                                if isinstance(v, (pd.Timestamp, datetime, date)):
+                                    return pd.to_datetime(v).strftime("%Y-%m-%d")
+                                txt = str(v).strip()
+                                if not txt or txt.lower() in {"nan", "none", "null", "-"}:
+                                    return str(date.today())
+                                es_iso = len(txt) >= 10 and txt[:4].isdigit() and txt[4] in ("-", "/")
+                                dt = pd.to_datetime(txt, dayfirst=not es_iso, errors="coerce")
+                                return dt.strftime("%Y-%m-%d") if not pd.isna(dt) else txt[:10]
 
-                        nuevo_test = {
-                            "id": str(uuid.uuid4()),
-                            "jugador": jug_bd,
-                            "fecha": fecha_val,
-                            "lesion": lesion_val,
-                            "peso_corporal": peso_val,
-                            "mov_rot_ext_d": s(row.iloc[4]), "mov_rot_ext_i": s(row.iloc[5]),
-                            "mov_rot_int_d": s(row.iloc[6]), "mov_rot_int_i": s(row.iloc[7]),
-                            "mov_dorsi_d": s(row.iloc[8]), "mov_dorsi_i": s(row.iloc[9]),
-                            "sh_bi": s(row.iloc[10]), "cmj_bi": s(row.iloc[11]), "cmj_uni_d": s(row.iloc[12]), "cmj_uni_i": s(row.iloc[13]),
-                            "sh_d": s(row.iloc[14]), "sh_i": s(row.iloc[15]),
-                            "iso_ext_d": s(row.iloc[16]), "iso_ext_i": s(row.iloc[17]),
-                            "iso_flx_d": s(row.iloc[18]), "iso_flx_i": s(row.iloc[19]),
-                            "iso_add_d": s(row.iloc[20]), "iso_add_i": s(row.iloc[21]),
-                            "rm_sq": float(rm_sq),
-                            "perfil_sq": {"kg": p_sq, "vel": v_sq},
-                            "comentarios": str(row.iloc[32]) if len(row.index) > 32 and not pd.isna(row.iloc[32]) else "Importado desde Excel."
-                        }
-                        st.session_state.val_rom.append(nuevo_test)
-                        registros_exitosos += 1
-                        
-                    if registros_exitosos > 0:
-                        guardar_datos(modulo="configuracion")
-                        st.success(f":material/check_circle: ¡Se han importado {registros_exitosos} valoraciones correctamente!")
-                        st.rerun()
+                            def _val_num(row_obj, campo):
+                                c_real = col_res_val.get(campo)
+                                return safe_float(row_obj.get(c_real)) if c_real is not None else 0.0
+
+                            registros_validados = []
+                            for _, row in df_import.iterrows():
+                                c_jug = col_res_val["jugador"]
+                                raw_jug = row.get(c_jug)
+                                if pd.isna(raw_jug):
+                                    continue
+                                nombre_crudo = str(raw_jug).strip()
+                                if not nombre_crudo or nombre_crudo.lower() in {"nan", "none", "null", "-", "--"}:
+                                    continue
+
+                                jug_bd = emparejar_nombre(nombre_crudo, jugadores) or nombre_crudo
+                                raw_fecha = row.get(col_res_val["fecha"]) if col_res_val.get("fecha") else None
+                                fecha_val = _parse_fecha_val(raw_fecha)
+
+                                raw_les = row.get(col_res_val["lesion"]) if col_res_val.get("lesion") else ""
+                                lesion_val = "Sí" if limpiar_nombre(raw_les) in {"si", "s", "1", "yes", "y", "true"} else "No"
+
+                                peso_val = _val_num(row, "peso_corporal")
+                                if peso_val <= 0:
+                                    peso_val = obtener_ultimo_peso_antropometria(jug_bd, fecha_val)
+
+                                p_sq = [_val_num(row, f"s{i}_kg") for i in range(1, 6)]
+                                v_sq = [_val_num(row, f"s{i}_vel") for i in range(1, 6)]
+                                rm_sq = calcular_rm_cientifico(p_sq, v_sq, peso_val)
+
+                                c_com = col_res_val.get("comentarios")
+                                raw_com = row.get(c_com) if c_com is not None else None
+                                com_val = str(raw_com).strip() if (raw_com is not None and not pd.isna(raw_com) and str(raw_com).strip()) else "Importado desde archivo."
+
+                                registros_validados.append({
+                                    "id": str(uuid.uuid4()),
+                                    "jugador": jug_bd,
+                                    "fecha": fecha_val,
+                                    "lesion": lesion_val,
+                                    "peso_corporal": peso_val,
+                                    "mov_rot_ext_d": _val_num(row, "mov_rot_ext_d"), "mov_rot_ext_i": _val_num(row, "mov_rot_ext_i"),
+                                    "mov_rot_int_d": _val_num(row, "mov_rot_int_d"), "mov_rot_int_i": _val_num(row, "mov_rot_int_i"),
+                                    "mov_dorsi_d": _val_num(row, "mov_dorsi_d"), "mov_dorsi_i": _val_num(row, "mov_dorsi_i"),
+                                    "sh_bi": _val_num(row, "sh_bi"), "cmj_bi": _val_num(row, "cmj_bi"),
+                                    "cmj_uni_d": _val_num(row, "cmj_uni_d"), "cmj_uni_i": _val_num(row, "cmj_uni_i"),
+                                    "sh_d": _val_num(row, "sh_d"), "sh_i": _val_num(row, "sh_i"),
+                                    "iso_ext_d": _val_num(row, "iso_ext_d"), "iso_ext_i": _val_num(row, "iso_ext_i"),
+                                    "iso_flx_d": _val_num(row, "iso_flx_d"), "iso_flx_i": _val_num(row, "iso_flx_i"),
+                                    "iso_add_d": _val_num(row, "iso_add_d"), "iso_add_i": _val_num(row, "iso_add_i"),
+                                    "rm_sq": float(rm_sq),
+                                    "perfil_sq": {"kg": p_sq, "vel": v_sq},
+                                    "comentarios": com_val,
+                                })
+
+                            if not registros_validados:
+                                st.warning(":material/warning: No se encontraron filas válidas para importar.")
+                            else:
+                                lista_actual = list(st.session_state.val_rom)
+                                idx_val_exist = {
+                                    (limpiar_nombre(v.get("jugador", "")), str(v.get("fecha", ""))[:10]): i
+                                    for i, v in enumerate(lista_actual)
+                                }
+                                anadidos = 0
+                                actualizados = 0
+                                for nuevo_test in registros_validados:
+                                    clave_v = (limpiar_nombre(nuevo_test["jugador"]), nuevo_test["fecha"])
+                                    if clave_v in idx_val_exist:
+                                        pos_ex = idx_val_exist[clave_v]
+                                        nuevo_test["id"] = lista_actual[pos_ex].get("id", nuevo_test["id"])
+                                        lista_actual[pos_ex] = nuevo_test
+                                        actualizados += 1
+                                    else:
+                                        idx_val_exist[clave_v] = len(lista_actual)
+                                        lista_actual.append(nuevo_test)
+                                        anadidos += 1
+
+                                st.session_state.val_rom = lista_actual
+                                guardar_datos(modulo="configuracion")
+                                st.success(f":material/check_circle: ¡Se han procesado {len(registros_validados)} valoraciones ({anadidos} nuevas, {actualizados} actualizadas sin duplicados)!")
+                                st.rerun()
                 except Exception as e:
-                    st.error(f":material/cancel: Error general al procesar el Excel. Asegúrate de tener las 33 columnas. Detalle técnico: {e}")
+                    st.error(f":material/cancel: Error al procesar el archivo. No se guardaron cambios parciales. Detalle técnico: {e}")
 
 # ==========================================
 # PESTAÑA 3: TABLA DE REGISTROS Y GESTIÓN
