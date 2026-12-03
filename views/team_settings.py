@@ -1,6 +1,6 @@
 import streamlit as st
 from database.db_manager import guardar_datos
-from utils.math_helpers import get_base64_of_bin_file
+from utils.math_helpers import get_base64_of_bin_file, get_default_config_mapeo
 
 def render_panel_principal():
     # Envolver en 3 columnas principales
@@ -48,21 +48,17 @@ def render_panel_principal():
                     st.info("No hay sesiones con datos para sincronizar.")
     # --- COLUMNA 2: MAPEADOR DE EXCEL ---
     with col_mapeo:
-        st.markdown("#### 🔄 Mapeador (Excel)")
-        if "config_mapeo" not in st.session_state:
-            st.session_state.config_mapeo = {
-                "wellness": {"tqr": "TQR", "fatiga": "W_Fatiga", "sueno": "W_Sueño", "dolor": "W_Dolor", "estres": "W_Estres", "humor": "W_Humor"},
-                "rpe": {"minutos": "MIN", "rpe": "RPE"},
-                "gps": {
-                    "min_gps": "Time Played", "dis": "Distance (km)", "v_med": "Avg Speed (km/h)", "v_max": "Max Speed (km/h)",
-                    "hid_21": "HID distance (> 21.00 km/h)", "hid_24": "HID distance (> 24.00 km/h)", 
-                    "spr_24": "# of Sprints (> 24.00 km/h)", "spr_27": "# of Sprints (> 30.00 km/h)",
-                    "acc_max": "ACC. MÁXIMA", "acc_2": "# of Accelerations (> 2.00 m/s²)", "acc_3": "# of Accelerations (> 3.00 m/s²)", "acc_4": "# of Accelerations (> 4.00 m/s²)",
-                    "dcc_2": "# of Decelerations (> 2.00 m/s²)", "dcc_3": "# of Decelerations (> 3.00 m/s²)", "dcc_4": "# of Decelerations (> 4.00 m/s²)",
-                    "r_0_7": "Distance Speed Range (0 - 7 km)", "r_7_14": "Distance Speed Range (7 - 14 km)", "r_14_21": "Distance Speed Range (14 - 21 km)",
-                    "r_21_24": "Distance Speed Range (21 - 24 km)", "r_24_27": "Distance Speed Range (24 - 27 km)", "r_27_30": "Distance Speed Range (27 - 30 km)", "r_30_45": "Distance Speed Range (30 - 45 km)"
-                }
-            }
+        st.markdown("#### 🔄 Mapeador (Excel / CSV)")
+        default_cfg = get_default_config_mapeo()
+        if "config_mapeo" not in st.session_state or not st.session_state.config_mapeo:
+            st.session_state.config_mapeo = default_cfg
+        else:
+            for sec, vals in default_cfg.items():
+                if sec not in st.session_state.config_mapeo or not isinstance(st.session_state.config_mapeo[sec], dict):
+                    st.session_state.config_mapeo[sec] = vals
+                else:
+                    for k_def, v_def in vals.items():
+                        st.session_state.config_mapeo[sec].setdefault(k_def, v_def)
 
         with st.expander(":material/build: Configurar Nombres de Columnas", expanded=True):
             with st.form("form_mapeo_columnas"):
@@ -125,16 +121,23 @@ def render_panel_principal():
                 
                 if btn_mapeo:
                     st.session_state.config_mapeo = {
-                        "wellness": {"nombre": n_w_nombre, "fecha": n_w_fecha, "tqr": n_tqr, "fatiga": n_fatiga, "sueno": n_sueno, "dolor": n_dolor, "estres": n_estres, "humor": n_humor},
-                        "rpe": {"nombre": n_r_nombre, "fecha": n_r_fecha, "minutos": n_min, "rpe": n_rpe},
+                        "wellness": {
+                            "nombre": n_w_nombre.strip(), "fecha": n_w_fecha.strip(),
+                            "tqr": n_tqr.strip(), "fatiga": n_fatiga.strip(), "sueno": n_sueno.strip(),
+                            "dolor": n_dolor.strip(), "estres": n_estres.strip(), "humor": n_humor.strip()
+                        },
+                        "rpe": {
+                            "nombre": n_r_nombre.strip(), "fecha": n_r_fecha.strip(),
+                            "minutos": n_min.strip(), "rpe": n_rpe.strip()
+                        },
                         "gps": {
-                            "nombre": n_g_nombre, "fecha": n_g_fecha,
-                            "min_gps": n_min_gps, "dis": n_dis, "v_med": n_vmed, "v_max": n_vmax,
-                            "hid_21": n_hid21, "hid_24": n_hid24, "spr_24": n_spr24, "spr_27": n_spr27,
-                            "acc_max": n_acc_max, "acc_2": n_acc2, "acc_3": n_acc3, "acc_4": n_acc4,
-                            "dcc_2": n_dcc2, "dcc_3": n_dcc3, "dcc_4": n_dcc4,
-                            "r_0_7": n_r0_7, "r_7_14": n_r7_14, "r_14_21": n_r14_21,
-                            "r_21_24": n_r21_24, "r_24_27": n_r24_27, "r_27_30": n_r27_30, "r_30_45": n_r30_45
+                            "nombre": n_g_nombre.strip(), "fecha": n_g_fecha.strip(),
+                            "min_gps": n_min_gps.strip(), "dis": n_dis.strip(), "v_med": n_vmed.strip(), "v_max": n_vmax.strip(),
+                            "hid_21": n_hid21.strip(), "hid_24": n_hid24.strip(), "spr_24": n_spr24.strip(), "spr_27": n_spr27.strip(),
+                            "acc_max": n_acc_max.strip(), "acc_2": n_acc2.strip(), "acc_3": n_acc3.strip(), "acc_4": n_acc4.strip(),
+                            "dcc_2": n_dcc2.strip(), "dcc_3": n_dcc3.strip(), "dcc_4": n_dcc4.strip(),
+                            "r_0_7": n_r0_7.strip(), "r_7_14": n_r7_14.strip(), "r_14_21": n_r14_21.strip(),
+                            "r_21_24": n_r21_24.strip(), "r_24_27": n_r24_27.strip(), "r_27_30": n_r27_30.strip(), "r_30_45": n_r30_45.strip()
                         }
                     }
                     guardar_datos(modulo="configuracion")

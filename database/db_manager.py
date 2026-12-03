@@ -4,6 +4,7 @@ import base64
 import unicodedata
 import numpy as np
 import pandas as pd
+from utils.math_helpers import get_default_config_mapeo, limpiar_nombre
 
 
 def get_supabase_client():
@@ -101,6 +102,16 @@ def fetch_datos_equipo_supabase(equipo_id):
     res_cfg = client.table("configuracion_equipo").select("*").eq("equipo_id", equipo_id).execute()
     return res_eq.data, plan_data, ses_data, les_data, ant_data, res_cfg.data
 
+def _uid_sesion(s):
+    """Clave única compatible con sesiones históricas y dobles sesiones en un mismo día."""
+    fecha = str(s.get("fecha") or "").strip()
+    tipo = str(s.get("tipo") or "").strip()
+    desc = str(s.get("descripcion") or "").strip()
+    rival = str(s.get("rival") or "").strip()
+    comp = str(s.get("competicion") or "").strip()
+    return f"{fecha}_{tipo}_{desc}_{rival}_{comp}"
+
+
 def _score_completitud_sesion(s):
     """Calcula la riqueza de datos de una sesión para no perder nunca informes, stats ni disponibilidad."""
     score = 0
@@ -158,7 +169,7 @@ def cargar_datos_equipo(equipo_id):
             # --- DEDUPLICACIÓN INTELIGENTE CON FUSIÓN DE CAMPOS ---
             mapa_ses = {}
             for s in st.session_state.sesiones:
-                uid = f"{s['fecha']}_{s['tipo']}_{s.get('descripcion','')}_{s.get('rival','')}"
+                uid = _uid_sesion(s)
                 if uid not in mapa_ses:
                     mapa_ses[uid] = s
                 else:
@@ -217,20 +228,7 @@ def cargar_datos_equipo(equipo_id):
             
             st.session_state.config_mapeo = cfg.get("config_mapeo", {})
             if not st.session_state.config_mapeo:
-                st.session_state.config_mapeo = {
-                    "wellness": {"nombre": "Nombre", "fecha": "Marca temporal", "tqr": "TQR", "fatiga": "W_Fatiga", "sueno": "W_Sueño", "dolor": "W_Dolor", "estres": "W_Estres", "humor": "W_Humor"},
-                    "rpe": {"nombre": "Nombre", "fecha": "Marca temporal", "minutos": "MIN", "rpe": "RPE"},
-                    "gps": {
-                        "nombre": "Player Name", "fecha": "Activity Date",
-                        "min_gps": "Time Played", "dis": "Distance (km)", "v_med": "Avg Speed (km/h)", "v_max": "Max Speed (km/h)",
-                        "hid_21": "HID distance (> 21.00 km/h)", "hid_24": "HID distance (> 24.00 km/h)", 
-                        "spr_24": "# of Sprints (> 24.00 km/h)", "spr_27": "# of Sprints (> 30.00 km/h)",
-                        "acc_max": "ACC. MÁXIMA", "acc_2": "# of Accelerations (> 2.00 m/s²)", "acc_3": "# of Accelerations (> 3.00 m/s²)", "acc_4": "# of Accelerations (> 4.00 m/s²)",
-                        "dcc_2": "# of Decelerations (> 2.00 m/s²)", "dcc_3": "# of Decelerations (> 3.00 m/s²)", "dcc_4": "# of Decelerations (> 4.00 m/s²) ",
-                        "r_0_7": "Distance Speed Range (0 - 7 km)", "r_7_14": "Distance Speed Range (7 - 14 km)", "r_14_21": "Distance Speed Range (14 - 21 km)",
-                        "r_21_24": "Distance Speed Range (21 - 24 km)", "r_24_27": "Distance Speed Range (24 - 27 km)", "r_27_30": "Distance Speed Range (27 - 30 km)", "r_30_45": "Distance Speed Range (30 - 45 km)"
-                    }
-                }
+                st.session_state.config_mapeo = get_default_config_mapeo()
             st.session_state.datos_cargados = True
             reconstruir_dataframes_globales()
             return True
@@ -260,9 +258,9 @@ def guardar_datos(modulo="todo"):
             for idx_item, item in enumerate(datos_nuevos or []):
                 item_clean = sanitizar_para_supabase(item)
                 if tabla == "sesiones":
-                    uid = f"{item_clean.get('fecha')}_{item_clean.get('tipo')}_{item_clean.get('descripcion','')}_{item_clean.get('rival','')}"
+                    uid = _uid_sesion(item_clean)
                 elif tabla == "plantilla":
-                    uid = str(item_clean.get("jugador", "")).strip().lower()
+                    uid = limpiar_nombre(item_clean.get("jugador", ""))
                 elif tabla == "lesiones_historial":
                     uid = f"{item_clean.get('id_sesion','')}_{item_clean.get('jugador','')}_{item_clean.get('tipo','')}"
                 elif tabla == "antropometria_historial":
@@ -450,8 +448,8 @@ def reconstruir_dataframes_globales():
         for s in st.session_state.sesiones:
             if s.get("informe_generado") and s.get("datos_informe"):
                 disp_s = s.get("disponibilidad", {})
-                disp_clean = {str(k).strip().lower(): v for k, v in disp_s.items()}
-                
+                disp_clean = {limpiar_nombre(k): v for k, v in disp_s.items()}
+
                 for d in s["datos_informe"]:
                     row = d.copy() 
                     row["FECHA"] = s.get("fecha")
@@ -459,9 +457,9 @@ def reconstruir_dataframes_globales():
                     row["MD"] = "MD" if "Partido" in str(s.get("tipo", "")) else s.get("descripcion", "")
                     row["COMPETICION"] = s.get("competicion", "")
                     row["RIVAL"] = s.get("rival", "")
-                    
-                    jug_key = str(d["JUGADOR"]).strip().lower()
-                    estado_default = "Titular" if "Partido" in s.get("tipo", "") else "Disponible"
+
+                    jug_key = limpiar_nombre(d["JUGADOR"])
+                    estado_default = "No convocado" if "Partido" in str(s.get("tipo", "")) else "Disponible"
                     row["ESTADO"] = disp_clean.get(jug_key, estado_default)
                     
                     datos_completos.append(row)
