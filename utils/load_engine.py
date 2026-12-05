@@ -170,7 +170,7 @@ def _es_vacio(obj):
         return False
 
 
-def _safe_bool(val, default=False):
+def safe_bool(val, default=False):
     """Convierte a bool de forma segura evitando que NaN/None/strings falsos se evalúen como True."""
     if val is None:
         return default
@@ -188,6 +188,9 @@ def _safe_bool(val, default=False):
         if s in ("false", "0", "no", ""):
             return False
     return bool(val)
+
+
+_safe_bool = safe_bool
 
 
 def _num_series(df, col_name):
@@ -548,7 +551,7 @@ def proyectar_sesion_ewma(estado_metrica, carga_proy, c_min=10.0):
     ag_pre = safe_float(estado_metrica.get("aguda_pre", 0.0))
     cr_pre = safe_float(estado_metrica.get("cronica_pre", 0.0))
     load_t7 = safe_float(estado_metrica.get("load_t_minus_7", 0.0))
-    ready = _safe_bool(estado_metrica.get("ready", False), False)
+    ready = safe_bool(estado_metrica.get("ready", False), False)
 
     ag_post = (ag_pre * (1.0 - ALPHA_AGUDA)) + ((carga_proy * float(SPAN_AGUDA)) * ALPHA_AGUDA)
     cr_post = (cr_pre * (1.0 - ALPHA_CRONICA)) + ((load_t7 * float(SPAN_AGUDA)) * ALPHA_CRONICA)
@@ -713,7 +716,7 @@ def calcular_eficiencia_fila(row):
     - efi_cardio = RPE / (DIS * 1000 / MIN_EF)
     - efi_neuro  = RPE / ((ACC + DCC + Nº SPR) / MIN_EF)  [dimensionalmente coherente]
     """
-    if _es_vacio(row) or _safe_bool(row.get("GPS_VIRTUAL", False), False):
+    if _es_vacio(row) or safe_bool(row.get("GPS_VIRTUAL", False), False):
         return None, None
 
     min_gps = safe_float(row.get("MIN_GPS", 0.0))
@@ -938,7 +941,7 @@ def evaluar_alertas_readiness(row, stats_zscore):
     Evalúa alertas de Readiness/Wellness con baseline verificado (n >= 6),
     suelo std >= 0.7 y corte absoluto W_Dolor >= 4 para daño muscular rojo.
     """
-    if _es_vacio(row) or _es_vacio(stats_zscore) or not _safe_bool(stats_zscore.get("baseline_ok", False), False):
+    if _es_vacio(row) or _es_vacio(stats_zscore) or not safe_bool(stats_zscore.get("baseline_ok", False), False):
         return []
 
     alertas = []
@@ -947,9 +950,9 @@ def evaluar_alertas_readiness(row, stats_zscore):
     w_dolor = safe_float(row.get("W_Dolor", 0.0))
     w_fatiga = safe_float(row.get("W_Fatiga", 0.0))
 
-    b_well_ok = _safe_bool(stats_zscore.get("baseline_well_ok", False), False)
-    b_dolor_ok = _safe_bool(stats_zscore.get("baseline_dolor_ok", False), False)
-    b_fatiga_ok = _safe_bool(stats_zscore.get("baseline_fatiga_ok", False), False)
+    b_well_ok = safe_bool(stats_zscore.get("baseline_well_ok", False), False)
+    b_dolor_ok = safe_bool(stats_zscore.get("baseline_dolor_ok", False), False)
+    b_fatiga_ok = safe_bool(stats_zscore.get("baseline_fatiga_ok", False), False)
 
     z_well = (well - stats_zscore["media"]) / stats_zscore["std"] if b_well_ok else 0.0
     z_dolor = (w_dolor - stats_zscore["dolor_media"]) / stats_zscore["dolor_std"] if b_dolor_ok else 0.0
@@ -992,13 +995,166 @@ def evaluar_alertas_readiness(row, stats_zscore):
     return alertas
 
 
-def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=False):
+ESTADOS_EXCLUIDOS_ALERTAS_CARGA = {"lesionado", "readaptacion", "enfermo", "no disponible"}
+
+
+def es_jugador_excluido_alertas_carga(estado_disponibilidad=None, tiene_lesion_activa=False):
+    """Indica si un jugador debe quedar excluido de alertas estándar de carga de grupo."""
+    if tiene_lesion_activa:
+        return True
+    if estado_disponibilidad is None:
+        return False
+    return limpiar_nombre(estado_disponibilidad) in ESTADOS_EXCLUIDOS_ALERTAS_CARGA
+
+
+def calcular_dias_baja_lesion(lesion, hoy=None):
+    """Calcula días de baja respetando la regla actual de alta médica (Readaptación ya cierra alta)."""
+    if _es_vacio(lesion):
+        return 0
+    hoy_dt = hoy if isinstance(hoy, date) else (date.today() if hoy is None else pd.to_datetime(hoy).date())
+    if lesion.get("estado") == "Activa":
+        try:
+            fecha_les = datetime.strptime(str(lesion.get("id_sesion", ""))[:10], "%Y-%m-%d").date()
+            return max((hoy_dt - fecha_les).days, 0)
+        except Exception:
+            return 0
+    return max(int(round(safe_float(lesion.get("dias_baja", 0.0)))), 0)
+
+
+def evaluar_regresion_carga_rtp(
+    ratio_ac,
+    carga_aguda,
+    carga_cronica,
+    ewma_ready=False,
+    cronica_pre_lesion=0.0,
+    carga_7d_actual=0.0,
+    carga_7d_prev=0.0,
+):
+    """
+    Evalúa si una sesión RTP debe penalizarse por sobrecarga evitando la trampa de crónica baja.
+    Con crónica insuficiente, no penaliza por ACWR > 1.5 y evalúa únicamente saltos semanales extremos.
+    """
+    c_pre = safe_float(cronica_pre_lesion)
+    umbral_cronica_rtp = max(800.0, c_pre * 0.40) if c_pre > 0 else 800.0
+    c_aguda = safe_float(carga_aguda)
+    c_cron = safe_float(carga_cronica)
+    r_ac = safe_float(ratio_ac)
+    c7_act = safe_float(carga_7d_actual)
+    c7_prev = safe_float(carga_7d_prev)
+
+    acwr_fiable = safe_bool(ewma_ready, False) and c_cron >= umbral_cronica_rtp and c_aguda >= MIN_AGUDA_CARGA
+    if acwr_fiable:
+        if r_ac > ACWR_DANGER:
+            return {
+                "penalizado": True,
+                "acwr_fiable": True,
+                "motivo": f"Ratio A/C Alto ({r_ac:.2f} | Crónica {c_cron:.0f} UA)",
+                "umbral_cronica": umbral_cronica_rtp,
+            }
+        return {
+            "penalizado": False,
+            "acwr_fiable": True,
+            "motivo": None,
+            "umbral_cronica": umbral_cronica_rtp,
+        }
+
+    techo_abs = max(c_pre * 0.90, 1800.0) if c_pre > 0 else 1800.0
+    salto_semanal = c7_act - c7_prev
+    if (
+        c7_prev > 0
+        and c7_act >= MIN_AGUDA_CARGA
+        and c7_act > techo_abs
+        and salto_semanal > max(800.0, 0.50 * c7_prev)
+    ):
+        return {
+            "penalizado": True,
+            "acwr_fiable": False,
+            "motivo": f"Salto semanal absoluto elevado ({c7_prev:.0f} → {c7_act:.0f} UA)",
+            "umbral_cronica": umbral_cronica_rtp,
+        }
+
+    motivo_info = None
+    if r_ac > ACWR_DANGER:
+        motivo_info = (
+            f"ACWR {r_ac:.2f} no penalizado (crónica baja: {c_cron:.0f} UA; vol. 7d: {c7_act:.0f} UA)"
+        )
+    return {
+        "penalizado": False,
+        "acwr_fiable": False,
+        "motivo": motivo_info,
+        "umbral_cronica": umbral_cronica_rtp,
+    }
+
+
+def clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=None):
+    """Clasifica el estado actual de cada jugador (Lesionado, Readaptación, No disponible o Disponible)."""
+    hoy_dt = (
+        fecha_ref
+        if isinstance(fecha_ref, date)
+        else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
+    )
+    hoy_str = hoy_dt.strftime("%Y-%m-%d")
+
+    ses_pasadas = sorted(
+        [s for s in (sesiones or []) if str(s.get("fecha", ""))[:10] <= hoy_str],
+        key=lambda x: str(x.get("fecha", "")),
+    )
+    ses_con_disp = [s for s in ses_pasadas if s.get("disponibilidad")]
+    ent_pasados = [s for s in ses_pasadas if s.get("tipo") == "Entrenamiento"]
+    ent_con_disp = [s for s in ent_pasados if s.get("disponibilidad")]
+
+    ult_ses = ses_con_disp[-1] if ses_con_disp else (ses_pasadas[-1] if ses_pasadas else None)
+    ult_ent = ent_con_disp[-1] if ent_con_disp else (ent_pasados[-1] if ent_pasados else None)
+
+    disp_gen = {limpiar_nombre(k): v for k, v in (ult_ses or {}).get("disponibilidad", {}).items()}
+    disp_ent = {limpiar_nombre(k): v for k, v in (ult_ent or {}).get("disponibilidad", {}).items()}
+    les_act_clean = {
+        limpiar_nombre(l.get("jugador"))
+        for l in (lesiones or [])
+        if l.get("estado") == "Activa" and limpiar_nombre(l.get("jugador"))
+    }
+
+    res = {}
+    for p in (plantilla or []):
+        nom = p.get("JUGADOR", "")
+        j_clean = limpiar_nombre(nom)
+        if not j_clean:
+            continue
+
+        est_gen = disp_gen.get(j_clean, "Disponible")
+        est_ent = disp_ent.get(j_clean, "Disponible")
+        eg_c = limpiar_nombre(est_gen)
+        ee_c = limpiar_nombre(est_ent)
+
+        if eg_c == "lesionado" or ee_c == "lesionado":
+            categoria = "Lesionado"
+        elif ee_c == "readaptacion" or eg_c == "readaptacion":
+            categoria = "Readaptación"
+        elif j_clean in les_act_clean:
+            categoria = "Lesionado"
+        elif eg_c in ("enfermo", "no disponible") or ee_c in ("enfermo", "no disponible"):
+            categoria = "No disponible"
+        else:
+            categoria = "Disponible"
+
+        res[j_clean] = {
+            "jugador": nom,
+            "categoria": categoria,
+            "estado_general": est_gen,
+            "estado_entreno": est_ent,
+        }
+    return res
+
+
+def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=False, estado_jugador=None):
     """
     Evalúa alertas unificadas de EWMA/ACWR (Carga, HSR, ACC, DCC, Sprint) con suelos mínimos absolutos
     y riesgo de Burnout de Foster (monotonía/strain sobre CARGA).
     Acepta tanto dict como pandas.Series.
     """
     if _es_vacio(ewma_vals):
+        return []
+    if estado_jugador is not None and es_jugador_excluido_alertas_carga(estado_jugador):
         return []
 
     alertas = []
@@ -1007,7 +1163,7 @@ def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=Fal
     ag_int = safe_float(ewma_vals.get("EWMA AGUDA", 0.0))
     cr_int = safe_float(ewma_vals.get("EWMA CRÓNICA", 0.0))
     rt_int = safe_float(ewma_vals.get("RATIO A/C", 1.0))
-    rd_int = _safe_bool(ewma_vals.get("EWMA_READY", cr_int > 0), cr_int > 0)
+    rd_int = safe_bool(ewma_vals.get("EWMA_READY", cr_int > 0), cr_int > 0)
 
     if rd_int:
         if ag_int >= MIN_AGUDA_CARGA:
@@ -1031,7 +1187,7 @@ def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=Fal
         ag_m = safe_float(ewma_vals.get(f"EWMA AGUDA{suf}", 0.0))
         cr_m = safe_float(ewma_vals.get(f"EWMA CRÓNICA{suf}", 0.0))
         rt_m = safe_float(ewma_vals.get(f"RATIO A/C{suf}", 1.0))
-        rd_m = _safe_bool(ewma_vals.get(cfg["ready_col"], cr_m > 0), cr_m > 0)
+        rd_m = safe_bool(ewma_vals.get(cfg["ready_col"], cr_m > 0), cr_m > 0)
         if rd_m and ag_m >= cfg["min_aguda_alerta"] and rt_m >= ACWR_DANGER:
             alertas.append({"lvl": "rojo", "txt": f"{etiqueta}: {rt_m:.2f}"})
 
@@ -1060,13 +1216,13 @@ def evaluar_alertas_eficiencia(row, md_contexto, dict_zscore_efi):
 
     z_c = None
     if efi_c is not None:
-        st_c = st_md if _safe_bool(st_md.get("cardio_ok"), False) else (st_gen if _safe_bool(st_gen.get("cardio_ok"), False) else None)
+        st_c = st_md if safe_bool(st_md.get("cardio_ok"), False) else (st_gen if safe_bool(st_gen.get("cardio_ok"), False) else None)
         if not _es_vacio(st_c) and safe_float(st_c.get("cardio_std", 0.0)) > 0:
             z_c = (efi_c - st_c["cardio_mean"]) / st_c["cardio_std"]
 
     z_n = None
     if efi_n is not None:
-        st_n = st_md if _safe_bool(st_md.get("neuro_ok"), False) else (st_gen if _safe_bool(st_gen.get("neuro_ok"), False) else None)
+        st_n = st_md if safe_bool(st_md.get("neuro_ok"), False) else (st_gen if safe_bool(st_gen.get("neuro_ok"), False) else None)
         if not _es_vacio(st_n) and safe_float(st_n.get("neuro_std", 0.0)) > 0:
             z_n = (efi_n - st_n["neuro_mean"]) / st_n["neuro_std"]
 
@@ -1080,3 +1236,438 @@ def evaluar_alertas_eficiencia(row, md_contexto, dict_zscore_efi):
     if n_mal:
         return [{"lvl": "amarillo", "txt": f"Coste Neuro Z:+{z_n:.1f}"}]
     return []
+
+
+def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fecha_ref=None, ewma_cache=None):
+    """
+    Motor de Banderas Explicables de Riesgo Relativo (6 Red/Amber Flags).
+    Reutiliza el motor EWMA, Readiness, Z-Scores y Monotonía/Strain de Fase 3,
+    corrige la agregación diaria de dobles sesiones y separa a lesionados/RTP.
+    """
+    fecha_ref_dt = (
+        pd.to_datetime(fecha_ref).normalize()
+        if fecha_ref is not None
+        else pd.to_datetime(date.today()).normalize()
+    )
+    fecha_ref_date = fecha_ref_dt.date()
+    fecha_ref_str = fecha_ref_date.strftime("%Y-%m-%d")
+
+    disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=fecha_ref_date)
+
+    excluidos = []
+    for j_clean, info_d in disp_map.items():
+        if info_d["categoria"] in ("Lesionado", "Readaptación"):
+            excluidos.append({
+                "JUGADOR": info_d["jugador"],
+                "Estado": info_d["categoria"],
+                "Detalle": "Enfermería (Baja Médica)" if info_d["categoria"] == "Lesionado" else "Protocolo RTP (Readaptación)",
+            })
+
+    if df_master is None or df_master.empty:
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+
+    df = df_master.copy()
+    df["FECHA_DT"] = pd.to_datetime(df["FECHA"], errors="coerce").dt.normalize()
+    df = df[(df["FECHA_DT"].notna()) & (df["FECHA_DT"] <= fecha_ref_dt)].copy()
+    if df.empty:
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+
+    df["JUGADOR_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df = df[df["JUGADOR_CLEAN"] != ""].copy()
+    if df.empty:
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+
+    df = _preparar_columnas_ewma_df(df)
+
+    # Columna VMAX real excluyendo GPS_VIRTUAL == True (nunca sumar VMAX en dobles sesiones)
+    vmax_num = _num_series(df, "VMAX")
+    if "V_Max" in df.columns:
+        vmax_alt = _num_series(df, "V_Max")
+        vmax_num = vmax_num.where(vmax_num > 0, vmax_alt)
+    if "GPS_VIRTUAL" in df.columns:
+        mask_virtual = df["GPS_VIRTUAL"].apply(lambda x: safe_bool(x, False))
+    else:
+        mask_virtual = pd.Series(False, index=df.index, dtype=bool)
+    df["GPS_VIRTUAL_BOOL"] = mask_virtual
+    df["VMAX_REAL"] = np.where((~mask_virtual) & (vmax_num > 0), vmax_num, np.nan)
+
+    # Agregación diaria de cargas (sum)
+    cols_carga = ["CARGA", "EWMA_DIS_AI", "EWMA_ACC", "EWMA_DCC", "EWMA_SPRINT"]
+    daily_load = df.groupby(["JUGADOR_CLEAN", "FECHA_DT"], as_index=False)[cols_carga].sum()
+
+    # Agregación diaria de VMAX real (max)
+    df_vmax_real = df[df["VMAX_REAL"].notna()]
+    if not df_vmax_real.empty:
+        daily_vmax = df_vmax_real.groupby(["JUGADOR_CLEAN", "FECHA_DT"], as_index=False)["VMAX_REAL"].max()
+    else:
+        daily_vmax = pd.DataFrame(columns=["JUGADOR_CLEAN", "FECHA_DT", "VMAX_REAL"])
+
+    # Agregación diaria de Wellness / TQR (mean, ignorando ceros antes de promediar)
+    cols_well = ["TQR", "WELLNESS", "W_Fatiga", "W_Sueño", "W_Dolor", "W_Estres", "W_Humor"]
+    df_w_prep = df[["JUGADOR_CLEAN", "JUGADOR", "FECHA_DT"]].copy()
+    for cw in cols_well:
+        if cw in df.columns:
+            df_w_prep[cw] = pd.to_numeric(df[cw], errors="coerce").replace(0.0, np.nan)
+        else:
+            df_w_prep[cw] = np.nan
+    daily_well = df_w_prep.groupby(["JUGADOR_CLEAN", "FECHA_DT"], as_index=False)[cols_well].mean()
+
+    # Mapa de sesiones para obtener MD contextual en eficiencia
+    md_por_fecha = {}
+    for s in (sesiones or []):
+        f_s = str(s.get("fecha", ""))[:10]
+        if f_s and f_s <= fecha_ref_str:
+            md_por_fecha[f_s] = "MD" if "Partido" in str(s.get("tipo", "")) else s.get("descripcion", "TD")
+
+    # EWMA unificado hasta fecha_ref
+    ewma_hoy = obtener_ewma_fecha(fecha_ref_str, df_master=df, sesiones=sesiones, ewma_cache=ewma_cache)
+    ewma_clean = {limpiar_nombre(k): v for k, v in (ewma_hoy or {}).items()}
+
+    # Altas médicas cerradas (para reiniciar conteo de VMax tras alta)
+    altas_medicas_clean = {}
+    for l in (lesiones or []):
+        if l.get("estado") == "Recuperado" and safe_float(l.get("dias_baja", 0)) > 0:
+            try:
+                f_les = datetime.strptime(str(l.get("id_sesion", ""))[:10], "%Y-%m-%d").date()
+                f_alta = f_les + timedelta(days=int(round(safe_float(l.get("dias_baja", 0)))))
+                j_c = limpiar_nombre(l.get("jugador"))
+                if f_alta <= fecha_ref_date and (j_c not in altas_medicas_clean or f_alta > altas_medicas_clean[j_c]):
+                    altas_medicas_clean[j_c] = f_alta
+            except Exception:
+                continue
+
+    # Catálogo de jugadores (prioriza nombre de plantilla)
+    nombres_oficiales = {}
+    for p in (plantilla or []):
+        nom = p.get("JUGADOR", "")
+        jc = limpiar_nombre(nom)
+        if jc:
+            nombres_oficiales[jc] = nom
+    for jug in df["JUGADOR"].dropna().unique():
+        jc = limpiar_nombre(jug)
+        if jc and jc not in nombres_oficiales:
+            nombres_oficiales[jc] = str(jug)
+
+    # Añadir excluidos que no estuvieran en plantilla pero sí en lesiones activas
+    for l in (lesiones or []):
+        if l.get("estado") == "Activa":
+            jc = limpiar_nombre(l.get("jugador"))
+            if jc and jc not in disp_map:
+                excluidos.append({
+                    "JUGADOR": l.get("jugador", jc),
+                    "Estado": "Lesionado",
+                    "Detalle": "Lesión Activa registrada",
+                })
+
+    zscore_well_cache = {}
+    zscore_efi_cache = {}
+    inicio_7d_dt = fecha_ref_dt - pd.Timedelta(days=6)
+    fechas_7d_grid = pd.date_range(start=inicio_7d_dt, end=fecha_ref_dt, freq="D")
+
+    filas_disp = []
+    for j_clean, jug_nom in sorted(nombres_oficiales.items(), key=lambda x: x[1]):
+        info_disp = disp_map.get(j_clean)
+        if info_disp and info_disp["categoria"] in ("Lesionado", "Readaptación", "No disponible"):
+            continue
+        if any(limpiar_nombre(ex["JUGADOR"]) == j_clean for ex in excluidos):
+            continue
+
+        ewma_j = ewma_clean.get(j_clean, {})
+        ag_int = safe_float(ewma_j.get("EWMA AGUDA", 0.0))
+        cr_int = safe_float(ewma_j.get("EWMA CRÓNICA", 0.0))
+        rt_int = safe_float(ewma_j.get("RATIO A/C", 1.0))
+        rd_int = safe_bool(ewma_j.get("EWMA_READY", False), False)
+
+        ag_hsr = safe_float(ewma_j.get("EWMA AGUDA HSR", 0.0))
+        rt_hsr = safe_float(ewma_j.get("RATIO A/C HSR", 1.0))
+
+        # --- Datos diarios de carga y sparkline 7d ---
+        dl_j = daily_load[daily_load["JUGADOR_CLEAN"] == j_clean]
+        if dl_j.empty and not ewma_j:
+            # Jugador sin ningún dato registrado todavía
+            dl_j = pd.DataFrame(columns=["FECHA_DT", "CARGA"])
+
+        serie_7d = dl_j.set_index("FECHA_DT")["CARGA"].reindex(fechas_7d_grid, fill_value=0.0) if not dl_j.empty else pd.Series(0.0, index=fechas_7d_grid)
+        hist_carga_7d = [round(float(v), 1) for v in serie_7d.tolist()]
+
+        cargas_pos = dl_j[dl_j["CARGA"] > 0] if not dl_j.empty else pd.DataFrame()
+        primera_carga_dt = cargas_pos["FECHA_DT"].min() if not cargas_pos.empty else None
+        dias_historial = (fecha_ref_date - primera_carga_dt.date()).days + 1 if primera_carga_dt is not None else 0
+        dias_activos_7d = int((cargas_pos["FECHA_DT"] >= inicio_7d_dt).sum()) if not cargas_pos.empty else 0
+
+        # --- Bandera 1: Carga Interna (EWMA) ---
+        b1_lvl, b1_pts, b1_motivo = "verde", 0, "En zona segura"
+        if rd_int:
+            if ag_int >= MIN_AGUDA_CARGA and rt_int >= ACWR_DANGER:
+                b1_lvl, b1_pts = "rojo", 24
+                b1_motivo = f"Spike Carga Interna: A/C {rt_int:.2f} ({ag_int:.0f} UA)"
+            elif ag_int >= MIN_AGUDA_CARGA and rt_int >= ACWR_WARN_MIN:
+                b1_lvl, b1_pts = "amarillo", 12
+                b1_motivo = f"Carga Interna elevada: A/C {rt_int:.2f} ({ag_int:.0f} UA)"
+            elif cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
+                b1_lvl, b1_pts = "amarillo", 8
+                b1_motivo = f"Descenso agudo de carga: A/C {rt_int:.2f}"
+
+        # --- Bandera 2: Carga Externa / Mecánica (HSR, ACC, DCC, Sprint) ---
+        ext_rojas, ext_ambar = [], []
+        for m_key, etiqueta in (
+            ("EWMA_DIS_AI", "HSR"),
+            ("EWMA_ACC", "ACC"),
+            ("EWMA_DCC", "DCC"),
+            ("EWMA_SPRINT", "Sprint >24"),
+        ):
+            cfg = EWMA_METRICAS[m_key]
+            suf = cfg["sufijo"]
+            ag_m = safe_float(ewma_j.get(f"EWMA AGUDA{suf}", 0.0))
+            rt_m = safe_float(ewma_j.get(f"RATIO A/C{suf}", 1.0))
+            rd_m = safe_bool(ewma_j.get(cfg["ready_col"], False), False)
+            if rd_m and ag_m >= cfg["min_aguda_alerta"]:
+                if rt_m >= ACWR_DANGER:
+                    ext_rojas.append(f"{etiqueta} {rt_m:.2f}")
+                elif rt_m >= ACWR_WARN_MIN:
+                    ext_ambar.append(f"{etiqueta} {rt_m:.2f}")
+
+        b2_lvl, b2_pts, b2_motivo = "verde", 0, "Carga mecánica equilibrada"
+        if ext_rojas:
+            b2_lvl = "rojo"
+            b2_pts = 30 if len(ext_rojas) >= 2 else 26
+            b2_motivo = f"Spike externo ({', '.join(ext_rojas)})"
+        elif ext_ambar:
+            b2_lvl = "amarillo"
+            b2_pts = 12
+            b2_motivo = f"Carga externa moderada-alta ({', '.join(ext_ambar)})"
+
+        # --- Bandera 3: Dolor Muscular, Wellness Z-Score y Readiness ---
+        dw_j = daily_well[
+            (daily_well["JUGADOR_CLEAN"] == j_clean)
+            & (daily_well["WELLNESS"].notna() | daily_well["TQR"].notna() | daily_well["W_Dolor"].notna())
+        ].sort_values("FECHA_DT")
+
+        z_wellness_val = None
+        readiness_val = None
+        w_dolor_ult = 0.0
+        b3_lvl, b3_pts, b3_motivo = "verde", 0, "Sin alertas de bienestar/dolor"
+
+        if not dw_j.empty:
+            ult_w_row = dw_j.iloc[-1]
+            fecha_ult_w_dt = ult_w_row["FECHA_DT"]
+            fecha_ult_w_str = fecha_ult_w_dt.strftime("%Y-%m-%d")
+            dias_antig_w = (fecha_ref_date - fecha_ult_w_dt.date()).days
+
+            row_w_dict = {cw: (0.0 if pd.isna(ult_w_row[cw]) else float(ult_w_row[cw])) for cw in cols_well}
+            rd_det = calcular_readiness(row_w_dict, devolver_detalle=True)
+            readiness_val = rd_det["readiness"]
+            w_dolor_ult = safe_float(row_w_dict.get("W_Dolor", 0.0))
+
+            if fecha_ult_w_str not in zscore_well_cache:
+                zscore_well_cache[fecha_ult_w_str] = calcular_zscore_wellness(df, fecha_ult_w_str)
+            zw_map = zscore_well_cache[fecha_ult_w_str]
+            st_zw = zw_map.get(jug_nom)
+            if st_zw is None:
+                st_zw = next((v for k, v in zw_map.items() if limpiar_nombre(k) == j_clean), None)
+
+            if st_zw and safe_bool(st_zw.get("baseline_well_ok"), False) and row_w_dict["WELLNESS"] > 0:
+                z_wellness_val = round((row_w_dict["WELLNESS"] - st_zw["media"]) / st_zw["std"], 2)
+
+            if dias_antig_w <= VENTANA_EXPIRACION_WELLNESS_DIAS:
+                alertas_r = evaluar_alertas_readiness(row_w_dict, st_zw) if st_zw else []
+                rojas_r = [a["txt"] for a in alertas_r if a["lvl"] == "rojo"]
+                ambar_r = [a["txt"] for a in alertas_r if a["lvl"] == "amarillo"]
+
+                if w_dolor_ult >= VETO_DOLOR_ROJO or rojas_r:
+                    b3_lvl, b3_pts = "rojo", 26
+                    partes_r = ([f"Dolor {w_dolor_ult:.0f}/7 (Veto)"] if w_dolor_ult >= VETO_DOLOR_ROJO else []) + rojas_r
+                    b3_motivo = " | ".join(dict.fromkeys(partes_r))
+                elif w_dolor_ult >= VETO_DOLOR_AMARILLO or ambar_r or (readiness_val is not None and readiness_val < 65.0):
+                    b3_lvl, b3_pts = "amarillo", 12
+                    partes_a = []
+                    if w_dolor_ult >= VETO_DOLOR_AMARILLO:
+                        partes_a.append(f"Dolor {w_dolor_ult:.0f}/7 (Veto)")
+                    partes_a.extend(ambar_r)
+                    if readiness_val is not None and readiness_val < 65.0:
+                        partes_a.append(f"Readiness {readiness_val:.0f}%")
+                    b3_motivo = " | ".join(dict.fromkeys(partes_a))
+        else:
+            b3_motivo = "Sin registros recientes de Wellness"
+
+        # --- Bandera 4: Exposición Real a Alta Velocidad (>85% VMax, sin GPS_VIRTUAL) ---
+        dv_j = daily_vmax[daily_vmax["JUGADOR_CLEAN"] == j_clean]
+        vmax_hist = float(dv_j["VMAX_REAL"].max()) if not dv_j.empty else 0.0
+        dias_sin_vmax = None
+        b4_lvl, b4_pts, b4_motivo = "verde", 0, "Sin historial GPS"
+
+        if vmax_hist > 25.0:
+            picos_85 = dv_j[dv_j["VMAX_REAL"] >= (vmax_hist * 0.85)]
+            ult_pico_dt = picos_85["FECHA_DT"].max().date() if not picos_85.empty else None
+            alta_dt = altas_medicas_clean.get(j_clean)
+            fechas_base = [d for d in (ult_pico_dt, alta_dt) if d is not None]
+            if fechas_base:
+                base_vmax = max(fechas_base)
+                dias_sin_vmax = max((fecha_ref_date - base_vmax).days, 0)
+                if dias_sin_vmax >= 14:
+                    b4_lvl, b4_pts = "rojo", 16
+                    b4_motivo = f"{dias_sin_vmax}d sin >85% VMax ({vmax_hist * 0.85:.1f} km/h)"
+                elif dias_sin_vmax >= 10:
+                    b4_lvl, b4_pts = "amarillo", 9
+                    b4_motivo = f"{dias_sin_vmax}d sin >85% VMax ({vmax_hist * 0.85:.1f} km/h)"
+                else:
+                    b4_motivo = f"Estímulo reciente ({dias_sin_vmax}d desde >85% VMax)"
+
+        # --- Bandera 5: Monotonía/Strain (Foster) y Eficiencia Metabólica/Neuro ---
+        monot, strain = calcular_monotonia_7d(sesiones, jug_nom, fecha_ref_str, devolver_strain=True, df_master=df)
+        monot_strain_valido = (dias_historial >= 7 and dias_activos_7d >= 3)
+        if not monot_strain_valido:
+            strain_mostrable = 0.0 if dias_historial < 2 else round(float(strain), 0)
+        else:
+            strain_mostrable = round(float(strain), 0)
+
+        alertas_efi = []
+        df_efi_j = df[
+            (df["JUGADOR_CLEAN"] == j_clean)
+            & (~df["GPS_VIRTUAL_BOOL"])
+            & (df["DIS"] > 0)
+            & (df["RPE"] > 0)
+        ].sort_values("FECHA_DT")
+        if not df_efi_j.empty:
+            ult_efi_row = df_efi_j.iloc[-1]
+            ult_efi_date = ult_efi_row["FECHA_DT"].date()
+            if (fecha_ref_date - ult_efi_date).days <= VENTANA_EXPIRACION_EFICIENCIA_DIAS:
+                f_efi_str = ult_efi_date.strftime("%Y-%m-%d")
+                if f_efi_str not in zscore_efi_cache:
+                    zscore_efi_cache[f_efi_str] = calcular_zscores_eficiencia(df, f_efi_str)
+                md_ctx = ult_efi_row.get("MD", md_por_fecha.get(f_efi_str, "TD"))
+                alertas_efi = evaluar_alertas_eficiencia(ult_efi_row, md_ctx, zscore_efi_cache[f_efi_str])
+
+        efi_rojas = [a["txt"] for a in alertas_efi if a["lvl"] == "rojo"]
+        efi_ambar = [a["txt"] for a in alertas_efi if a["lvl"] == "amarillo"]
+        burnout_rojo = monot_strain_valido and monot > 2.0 and strain > 4000.0
+        burnout_ambar = monot_strain_valido and not burnout_rojo and monot >= 1.8 and strain >= 3000.0
+
+        b5_lvl, b5_pts, b5_motivo = "verde", 0, "Monotonía y eficiencia estables"
+        if burnout_rojo or efi_rojas:
+            b5_lvl, b5_pts = "rojo", 15
+            mots_5 = ([f"Burnout (Monot {monot:.2f}, Strain {strain:.0f})"] if burnout_rojo else []) + efi_rojas
+            b5_motivo = " | ".join(mots_5)
+        elif burnout_ambar or efi_ambar:
+            b5_lvl, b5_pts = "amarillo", 8
+            mots_5 = ([f"Strain elevado (Monot {monot:.2f}, Strain {strain:.0f})"] if burnout_ambar else []) + efi_ambar
+            b5_motivo = " | ".join(mots_5)
+        elif not monot_strain_valido:
+            b5_motivo = "Ventana <7d o <3 sesiones (Strain protegido)"
+
+        # --- Bandera 6: Historial Reciente de Lesión (Modulador) ---
+        les_jug = [l for l in (lesiones or []) if limpiar_nombre(l.get("jugador")) == j_clean]
+        lesion_reciente_txt = None
+        zonas_180d = {}
+        hay_recidiva_180d = False
+
+        for l_item in les_jug:
+            try:
+                f_l = datetime.strptime(str(l_item.get("id_sesion", ""))[:10], "%Y-%m-%d").date()
+            except Exception:
+                continue
+            if f_l > fecha_ref_date:
+                continue
+            d_baja_l = calcular_dias_baja_lesion(l_item, hoy=fecha_ref_date)
+            f_alta_l = f_l + timedelta(days=d_baja_l)
+            dias_desde_alta = (fecha_ref_date - f_alta_l).days
+            dias_desde_les = (fecha_ref_date - f_l).days
+
+            if dias_desde_les <= 180:
+                z_l = str(l_item.get("zona", "N/A"))
+                zonas_180d[z_l] = zonas_180d.get(z_l, 0) + 1
+                if str(l_item.get("recidiva", "")).strip().lower() in ("sí", "si") and dias_desde_alta <= 180:
+                    hay_recidiva_180d = True
+
+            es_musc_o_no_contacto = (
+                l_item.get("contacto") != "Sí"
+                or l_item.get("tipo") in ("Muscular", "Tendinosa", "Artículo-ligamentosa")
+            )
+            if es_musc_o_no_contacto and 0 <= dias_desde_alta <= 60:
+                lesion_reciente_txt = f"Alta reciente hace {dias_desde_alta}d ({l_item.get('tipo', 'Lesión')} - {l_item.get('zona', '')})"
+
+        zonas_rep = [z for z, c in zonas_180d.items() if c >= 2]
+        tiene_mod_lesion = bool(lesion_reciente_txt or hay_recidiva_180d or zonas_rep)
+
+        otras_banderas = [(b1_lvl, b1_pts), (b2_lvl, b2_pts), (b3_lvl, b3_pts), (b4_lvl, b4_pts), (b5_lvl, b5_pts)]
+        n_otras_activas = sum(1 for lvl, _ in otras_banderas if lvl in ("rojo", "amarillo"))
+        n_otras_rojas = sum(1 for lvl, _ in otras_banderas if lvl == "rojo")
+
+        b6_lvl, b6_pts, b6_motivo = "verde", 0, "Sin historial lesional reciente (<60d)"
+        if tiene_mod_lesion:
+            mot_hist = lesion_reciente_txt or (f"Recidiva / repetición en {', '.join(zonas_rep)}" if zonas_rep else "Recidiva reciente (<180d)")
+            if n_otras_rojas >= 1 or n_otras_activas >= 2:
+                b6_lvl, b6_pts = "rojo", 15
+                b6_motivo = f"{mot_hist} (modula carga/fatiga)"
+            elif n_otras_activas == 1:
+                b6_lvl, b6_pts = "amarillo", 10
+                b6_motivo = f"{mot_hist} (vigilancia combinada)"
+            else:
+                b6_lvl, b6_pts = "amarillo", 6
+                b6_motivo = f"{mot_hist} (seguimiento preventivo)"
+
+        detalle_banderas = [
+            {"nombre": "Carga Interna (EWMA)", "lvl": b1_lvl, "pts": b1_pts, "motivo": b1_motivo},
+            {"nombre": "Carga Externa (HSR/ACC/DCC/Sprint)", "lvl": b2_lvl, "pts": b2_pts, "motivo": b2_motivo},
+            {"nombre": "Dolor y Readiness", "lvl": b3_lvl, "pts": b3_pts, "motivo": b3_motivo},
+            {"nombre": "Exposición >85% VMax", "lvl": b4_lvl, "pts": b4_pts, "motivo": b4_motivo},
+            {"nombre": "Monotonía, Strain y Eficiencia", "lvl": b5_lvl, "pts": b5_pts, "motivo": b5_motivo},
+            {"nombre": "Historial Reciente (Modulador)", "lvl": b6_lvl, "pts": b6_pts, "motivo": b6_motivo},
+        ]
+
+        total_pts = sum(b["pts"] for b in detalle_banderas)
+        indice_riesgo = min(100, max(0, int(round(total_pts))))
+        n_rojas = sum(1 for b in detalle_banderas if b["lvl"] == "rojo")
+        n_ambar = sum(1 for b in detalle_banderas if b["lvl"] == "amarillo")
+        n_activas = n_rojas + n_ambar
+
+        if indice_riesgo >= 50 or n_rojas >= 2:
+            semaforo = "Alto"
+        elif indice_riesgo >= 25 or (n_rojas == 1 and n_activas >= 2):
+            semaforo = "Moderado"
+        else:
+            semaforo = "Bajo"
+
+        motivos_activos = [b["motivo"] for b in detalle_banderas if b["lvl"] in ("rojo", "amarillo")]
+
+        filas_disp.append({
+            "JUGADOR": jug_nom,
+            "Semaforo": semaforo,
+            "Indice_Riesgo": indice_riesgo,
+            "Banderas_Activas": n_activas,
+            "Banderas_Rojas": n_rojas,
+            "Banderas_Ambar": n_ambar,
+            "Banderas_Txt": f"{n_activas}/6 banderas",
+            "Motivos": " • ".join(motivos_activos) if motivos_activos else "Sin banderas activas",
+            "Motivos_Lista": motivos_activos,
+            "Detalle_Banderas": detalle_banderas,
+            "Carga_Aguda": round(ag_int, 1),
+            "Carga_Cronica": round(cr_int, 1),
+            "Ratio_AC": round(rt_int, 2),
+            "Ratio_AC_HSR": round(rt_hsr, 2),
+            "Carga_Aguda_HSR": round(ag_hsr, 1),
+            "Monotonia_7d": round(float(monot), 2),
+            "Strain_7d": strain_mostrable,
+            "Z_Wellness": z_wellness_val,
+            "Readiness": readiness_val,
+            "W_Dolor": round(w_dolor_ult, 1) if w_dolor_ult > 0 else 0.0,
+            "Dias_Sin_VMax": dias_sin_vmax,
+            "VMax_Hist": round(vmax_hist, 1) if vmax_hist > 0 else 0.0,
+            "Tiene_Historial_GPS": vmax_hist > 25.0,
+            "Hist_Carga_7d": hist_carga_7d,
+        })
+
+    df_disp = pd.DataFrame(filas_disp)
+    if not df_disp.empty:
+        orden_sem = {"Alto": 0, "Moderado": 1, "Bajo": 2}
+        df_disp["_ord_sem"] = df_disp["Semaforo"].map(orden_sem).fillna(3)
+        df_disp = (
+            df_disp.sort_values(
+                by=["_ord_sem", "Indice_Riesgo", "Banderas_Rojas", "Banderas_Activas", "JUGADOR"],
+                ascending=[True, False, False, False, True],
+            )
+            .drop(columns=["_ord_sem"])
+            .reset_index(drop=True)
+        )
+
+    return {"disponibles": df_disp, "excluidos": excluidos, "fecha_ref": fecha_ref_str}
