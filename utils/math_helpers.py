@@ -11,7 +11,7 @@ import base64
 import io
 from PIL import Image
 from utils.load_engine import *
-from utils.load_engine import SENTINEL_STRINGS, safe_float, limpiar_nombre
+from utils.load_engine import SENTINEL_STRINGS, safe_float, safe_bool, limpiar_nombre
 
 DEFAULT_CONFIG_MAPEO = {
     "wellness": {

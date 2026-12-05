@@ -164,7 +164,7 @@ if not st.session_state.autenticado:
         with c_nav2:
             st.markdown("""
             <div style="display: flex; justify-content: center; gap: 28px; padding-top: 14px; font-size: 0.85rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px;">
-                <span>Carga EWMA</span><span>•</span><span>Predicción de lesiones</span><span>•</span><span>Valoraciones</span><span>•</span><span>Análisis de rendimiento</span>
+                <span>Carga EWMA</span><span>•</span><span>Banderas de Riesgo</span><span>•</span><span>Valoraciones</span><span>•</span><span>Análisis de rendimiento</span>
             </div>
             """, unsafe_allow_html=True)
         with c_nav3:
@@ -233,16 +233,16 @@ if not st.session_state.autenticado:
                 </div>
                 <div style="background: #0b0e14; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
                     <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #cbd5e1; font-weight: 800; margin-bottom: 8px;">
-                        <span>🧠 ORÁCULO IA (XGBOOST) — PREDICCIÓN A 7 DÍAS</span>
-                        <span class="font-mono-hud" style="color: #C5A059;">PRECISIÓN Z-SCORE + EWMA</span>
+                        <span>🚩 PANEL DE BANDERAS EXPLICABLES — RIESGO RELATIVO</span>
+                        <span class="font-mono-hud" style="color: #C5A059;">Z-SCORE + EWMA + VMAX</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(239,68,68,0.1); border-left: 3px solid #ef4444; border-radius: 4px; margin-bottom: 6px;">
                         <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#10 M. Oyarzabal <span style="color:#94a3b8; font-weight:600;">(EXT)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 ➔ 68% RIESGO</span>
+                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 ➔ 3/6 BANDERAS (ALTO)</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(16,185,129,0.08); border-left: 3px solid #10b981; border-radius: 4px;">
                         <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#8 M. Merino <span style="color:#94a3b8; font-weight:600;">(MED)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax >91% ➔ 6% ÓPTIMO</span>
+                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax >91% ➔ 0/6 BANDERAS (BAJO)</span>
                     </div>
                 </div>
             </div>
@@ -264,7 +264,7 @@ if not st.session_state.autenticado:
         b_col1, b_col2, b_col3 = st.columns(3)
         bento_items = [
             (b_col1, "monitoring", "1. Control de Carga", "Algoritmo Uncoupled EWMA para Carga Interna, HSR y Tensión Mecánica. Incluye cálculo en vivo de carga compensatoria post-partido y bandas objetivo por Match Day."),
-            (b_col2, "psychology", "2. Sistema predictivo de lesiones (XGBoost)", "Motor híbrido que entrena con el historial de tu plantilla. Combina spikes de ACWR, daño excéntrico, Z-Score de dolor, fatiga y vacuna de velocidad para anticipar lesiones."),
+            (b_col2, "flag", "2. Panel de Banderas Explicables (Red/Amber Flags)", "Sistema transparente de control de riesgo relativo. Evalúa 6 banderas fisiológicas (EWMA interno/mecánico, dolor y readiness, exposición >85% VMax, monotonía/strain e historial reciente) con motivos claros."),
             (b_col3, "healing", "3. Motor Automatizado de Return to Play", "Progresión inteligente en 4 fases. Evalúa automáticamente si el jugador tolera la carga sin regresión clínica y verifica el alta competitiva frente a su perfil pre-lesión."),
             (b_col1, "fitness_center", "4. Perfil de rendimiento y riesgo lesivo", "Cálculo de 1RM y perfil Fuerza-Velocidad, ratios clínicos de fuerza, déficit bilateral y asimetrías clínicas."),
             (b_col2, "developer_board", "5. Recomendaciones Tácticas y Sinergias de Partido", "Recomendador algorítmico del Once Ideal según sistema táctico, Readiness, ACWR e impacto competitivo."),
@@ -322,8 +322,8 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 <div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
 <div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">psychology</span></div>
 <div>
-<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Oráculo Predictivo AI</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Algoritmos avanzados (XGBoost) para detectar y anticipar riesgo de lesión inminente en la plantilla.</p>
+<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Panel de Banderas de Riesgo</h4>
+<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Banderas rojas y ámbar explicables (EWMA, Z-Score de dolor, VMax y strain) para prevenir sobrecargas en la plantilla.</p>
 </div>
 </div>
 
@@ -766,28 +766,18 @@ if st.session_state.get("equipo_seleccionado", False):
         key=lambda x: x["fecha"]
     )
     
-    # --- NUEVA LÓGICA DE ENFERMERÍA ---
-    # Lesionados según la última sesión con datos; Readaptación según el último ENTRENAMIENTO
-    if sesiones_con_datos:
-        ult_sesion = sesiones_con_datos[-1]
-        disp_ult = {limpiar_nombre(k): v for k, v in ult_sesion.get("disponibilidad", {}).items()}
-        
-        entrenamientos_pasados = sorted(
-            [s for s in st.session_state.sesiones if s.get("tipo") == "Entrenamiento" and s["fecha"] <= hoy_str],
-            key=lambda x: x["fecha"]
-        )
-        disp_ult_entreno = {limpiar_nombre(k): v for k, v in entrenamientos_pasados[-1].get("disponibilidad", {}).items()} if entrenamientos_pasados else {}
-
-        for p in st.session_state.plantilla:
-            jug_nom = p["JUGADOR"]
-            jug_clean = limpiar_nombre(jug_nom)
-            estado_general = disp_ult.get(jug_clean, "Disponible")
-            estado_entreno = disp_ult_entreno.get(jug_clean, "Disponible")
-            
-            if estado_general == "Lesionado" or estado_entreno == "Lesionado":
-                bajas_medicas.append({"jug": jug_nom, "txt": "Lesionado"})
-            elif estado_entreno == "Readaptación":
-                readaptacion.append({"jug": jug_nom, "txt": "Readaptación (RTP)"})
+    # --- NUEVA LÓGICA DE ENFERMERÍA (Fuente única en load_engine) ---
+    estado_actual_map = clasificar_disponibilidad_actual(
+        st.session_state.plantilla,
+        st.session_state.sesiones,
+        st.session_state.lesiones,
+        fecha_ref=hoy_dt,
+    )
+    for info_est in estado_actual_map.values():
+        if info_est["categoria"] == "Lesionado":
+            bajas_medicas.append({"jug": info_est["jugador"], "txt": "Lesionado"})
+        elif info_est["categoria"] == "Readaptación":
+            readaptacion.append({"jug": info_est["jugador"], "txt": "Readaptación (RTP)"})
 
     for s in sesiones_con_datos:
         md_s = "MD" if "Partido" in str(s.get("tipo", "")) else s.get("descripcion", "TD")
@@ -795,10 +785,15 @@ if st.session_state.get("equipo_seleccionado", False):
             if safe_float(d.get("TQR", 0)) > 0 or safe_float(d.get("WELLNESS", 0)) > 0 or safe_float(d.get("MIN", 0)) > 0:
                 ultimas_sesiones[limpiar_nombre(d["JUGADOR"])] = {"fecha": s["fecha"], "md": md_s, "datos": d}
 
-    bajas_set = {b["jug"] for b in bajas_medicas}
+    bajas_clean = {limpiar_nombre(b["jug"]) for b in bajas_medicas}
+    excluidos_carga_clean = (
+        bajas_clean
+        | {limpiar_nombre(r["jug"]) for r in readaptacion}
+        | {k for k, v in estado_actual_map.items() if v["categoria"] == "No disponible"}
+    )
     for jug_limpio, info_ult in ultimas_sesiones.items():
         jug = info_ult["datos"]["JUGADOR"]
-        if jug in bajas_set:
+        if jug_limpio in bajas_clean:
             continue
 
         fecha_ult_str = info_ult["fecha"]
@@ -823,30 +818,36 @@ if st.session_state.get("equipo_seleccionado", False):
         if 'VMAX' in df_master.columns:
             df_real_gps = df_master[df_master.get('GPS_VIRTUAL', False) != True].copy()
             if not df_real_gps.empty:
-                vmax_hist_dict = df_real_gps.groupby('JUGADOR')['VMAX'].max().to_dict()
-                df_real_gps['es_pico'] = df_real_gps.apply(lambda r: r['VMAX'] >= (vmax_hist_dict.get(r['JUGADOR'], 0) * 0.85) if vmax_hist_dict.get(r['JUGADOR'], 0) > 25.0 else False, axis=1)
+                df_real_gps['JUG_CLEAN'] = df_real_gps['JUGADOR'].map(limpiar_nombre)
+                vmax_hist_dict = df_real_gps.groupby('JUG_CLEAN')['VMAX'].max().to_dict()
+                df_real_gps['es_pico'] = df_real_gps.apply(
+                    lambda r: r['VMAX'] >= (vmax_hist_dict.get(r['JUG_CLEAN'], 0) * 0.85)
+                    if vmax_hist_dict.get(r['JUG_CLEAN'], 0) > 25.0 else False,
+                    axis=1,
+                )
                 df_picos = df_real_gps[df_real_gps['es_pico'] & (df_real_gps['FECHA'] <= hoy_str)]
-                ult_sprint_dict = df_picos.groupby('JUGADOR')['FECHA'].max().to_dict()
+                ult_sprint_dict = df_picos.groupby('JUG_CLEAN')['FECHA'].max().to_dict()
 
     altas_medicas_dict = {}
     for l in st.session_state.lesiones:
         if l.get("estado") == "Recuperado" and l.get("dias_baja"):
             fecha_alta = datetime.strptime(l["id_sesion"], "%Y-%m-%d").date() + timedelta(days=int(l["dias_baja"]))
-            jug_alta = l["jugador"]
-            if jug_alta not in altas_medicas_dict or fecha_alta > altas_medicas_dict[jug_alta]:
-                altas_medicas_dict[jug_alta] = fecha_alta
+            jug_alta_clean = limpiar_nombre(l["jugador"])
+            if jug_alta_clean not in altas_medicas_dict or fecha_alta > altas_medicas_dict[jug_alta_clean]:
+                altas_medicas_dict[jug_alta_clean] = fecha_alta
 
     for jug, vals in ewma_hoy.items():
-        if jug in bajas_set:
+        jug_l = limpiar_nombre(jug)
+        if jug_l in excluidos_carga_clean:
             continue
 
         # 1. Picos de Carga (Interna, HSR, ACC, DCC, Sprint) y Burnout (Foster ddof=0)
         monot, strain = calcular_monotonia_7d(st.session_state.sesiones, jug, hoy_str, devolver_strain=True, df_master=df_master)
-        for al_c in evaluar_alertas_carga(vals, monot=monot, strain=strain):
+        est_jug_cat = estado_actual_map.get(jug_l, {}).get("categoria")
+        for al_c in evaluar_alertas_carga(vals, monot=monot, strain=strain, estado_jugador=est_jug_cat):
             alertas_carga.append({"jug": jug, "txt": al_c["txt"], "lvl": al_c["lvl"]})
 
         # 2. Eficiencia Metabólica y Neuromuscular (con ventana de expiración y n >= 5, excluyendo GPS virtual)
-        jug_l = limpiar_nombre(jug)
         if jug_l in ultimas_sesiones:
             info_ult = ultimas_sesiones[jug_l]
             fecha_ult_str = info_ult["fecha"]
@@ -857,12 +858,12 @@ if st.session_state.get("equipo_seleccionado", False):
                 for al_e in evaluar_alertas_eficiencia(info_ult["datos"], info_ult.get("md", "TD"), zscore_efi_cache[fecha_ult_str]):
                     alertas_carga.append({"jug": jug, "txt": al_e["txt"], "lvl": al_e["lvl"]})
 
-        # 3. Vacuna de Velocidad
-        if vmax_hist_dict.get(jug, 0) > 25.0:
-            ult_fecha_str = ult_sprint_dict.get(jug)
+        # 3. Vacuna de Velocidad (solo jugadores disponibles; lesionados y RTP excluidos arriba)
+        if vmax_hist_dict.get(jug_l, 0) > 25.0:
+            ult_fecha_str = ult_sprint_dict.get(jug_l)
             fecha_base_conteo = datetime.strptime(ult_fecha_str, "%Y-%m-%d").date() if ult_fecha_str else None
             
-            alta_dt = altas_medicas_dict.get(jug)
+            alta_dt = altas_medicas_dict.get(jug_l)
             if alta_dt:
                 if not fecha_base_conteo or alta_dt > fecha_base_conteo:
                     fecha_base_conteo = alta_dt
@@ -874,7 +875,7 @@ if st.session_state.get("equipo_seleccionado", False):
                 elif dias_sin_sprint >= 8:
                     alertas_carga.append({"jug": jug, "txt": f"Sin >85% VMax: {dias_sin_sprint}d", "lvl": "amarillo"})
             else:
-                alertas_carga.append({"jug": jug, "txt": f"Falta estímulo VMax", "lvl": "amarillo"})
+                alertas_carga.append({"jug": jug, "txt": "Falta estímulo VMax", "lvl": "amarillo"})
 
     def dedup_alertas(lista):
         vistos = {}

@@ -8,6 +8,7 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.load_engine import safe_bool
 from utils.pdf_generator import *
 from database.db_manager import *
 
@@ -64,11 +65,7 @@ else:
                 
         # 3. LÓGICA DE CÁLCULO (Con reparto mensual exacto de Días de Baja y Burden)
         def calcular_dias_reales(row):
-            if row.get('estado') == 'Activa':
-                fecha_les = datetime.strptime(row['id_sesion'], "%Y-%m-%d").date()
-                return max((date.today() - fecha_les).days, 0)
-            else:
-                return safe_float(row.get('dias_baja', 0))
+            return calcular_dias_baja_lesion(row)
 
         def dias_baja_en_mes(row, mes_objetivo):
             dias_tot = int(calcular_dias_reales(row))
@@ -234,46 +231,130 @@ else:
                     st.plotly_chart(fig_gantt, use_container_width=True)
 
                 st.markdown("---")
-                st.markdown("#### :material/insights: Desglose Estadístico")
-                cg1, cg2, cg3 = st.columns(3)
-                with cg1:
-                    conteo_dur = df_filtrado['Gravedad'].value_counts().reset_index()
-                    fig_dur = px.pie(conteo_dur, names='Gravedad', values='count', title="1. Duración", hole=0.5)
-                    fig_dur.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_dur.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_dur, use_container_width=True, key="les_pie_dur")
-                with cg2:
-                    conteo_tipo = df_filtrado['tipo'].value_counts().reset_index()
-                    fig_tipo = px.pie(conteo_tipo, names='tipo', values='count', title="2. Tipo", hole=0.5)
-                    fig_tipo.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_tipo.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_tipo, use_container_width=True, key="les_pie_tipo")
-                with cg3:
-                    conteo_zona = df_filtrado['zona'].value_counts().reset_index()
-                    fig_zona = px.pie(conteo_zona, names='zona', values='count', title="3. Zona", hole=0.5)
-                    fig_zona.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_zona.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_zona, use_container_width=True, key="les_pie_zona")
-                    
-                cg4, cg5, cg6 = st.columns(3)
-                with cg4:
-                    conteo_lat = df_filtrado['lateralidad'].value_counts().reset_index()
-                    fig_lat = px.pie(conteo_lat, names='lateralidad', values='count', title="4. Lateralidad", hole=0.5)
-                    fig_lat.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_lat.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_lat, use_container_width=True, key="les_pie_lat")
-                with cg5:
-                    conteo_recidiva = df_filtrado['recidiva'].value_counts().reset_index()
-                    fig_rec = px.pie(conteo_recidiva, names='recidiva', values='count', title="5. Recidiva", hole=0.5)
-                    fig_rec.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_rec.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_rec, use_container_width=True, key="les_pie_rec")
-                with cg6:
-                    conteo_sup = df_filtrado['cesped'].value_counts().reset_index()
-                    fig_sup = px.pie(conteo_sup, names='cesped', values='count', title="6. Superficie", hole=0.5)
-                    fig_sup.update_layout(showlegend=True, height=280, margin=dict(t=40, b=10, l=10, r=10), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_sup.update_traces(textposition='inside', textinfo='percent')
-                    st.plotly_chart(fig_sup, use_container_width=True, key="les_pie_sup")
+                st.markdown("#### :material/insights: Incidencia y Burden por Zona y Mecanismo")
+
+                df_graf = df_filtrado.copy()
+                df_graf["dias_perdidos"] = df_graf.apply(lambda r: dias_baja_en_mes(r, filtro_mes), axis=1)
+                df_graf["zona_clean"] = df_graf["zona"].fillna("Sin especificar").astype(str)
+                df_graf["Tipo_Contacto"] = df_graf["contacto"].apply(
+                    lambda c: "Contacto" if str(c).strip().lower() in ("sí", "si") else "Sin contacto"
+                )
+                df_graf["Mecanismo"] = df_graf["tipo"].fillna("Otra").astype(str) + " (" + df_graf["Tipo_Contacto"] + ")"
+
+                df_zona_agg = (
+                    df_graf.groupby("zona_clean", as_index=False)
+                    .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
+                )
+                df_mec_agg = (
+                    df_graf.groupby(["Mecanismo", "Tipo_Contacto"], as_index=False)
+                    .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
+                )
+
+                cg_z1, cg_z2 = st.columns(2)
+                with cg_z1:
+                    df_z_inc = df_zona_agg.sort_values("Incidencia", ascending=True)
+                    fig_z_inc = px.bar(
+                        df_z_inc, x="Incidencia", y="zona_clean", orientation="h",
+                        text="Incidencia", title="Incidencia por Zona Anatómica (Nº Lesiones)",
+                        color_discrete_sequence=["#C5A059"],
+                    )
+                    fig_z_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                    fig_z_inc.update_layout(
+                        height=300, margin=dict(t=42, b=15, l=10, r=25),
+                        xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
+                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(fig_z_inc, use_container_width=True, key="les_bar_zona_inc")
+
+                with cg_z2:
+                    df_z_bur = df_zona_agg.sort_values("Burden", ascending=True)
+                    fig_z_bur = px.bar(
+                        df_z_bur, x="Burden", y="zona_clean", orientation="h",
+                        text="Burden", title="Burden por Zona Anatómica (Días Perdidos)",
+                        color_discrete_sequence=["#ef4444"],
+                    )
+                    fig_z_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
+                    fig_z_bur.update_layout(
+                        height=300, margin=dict(t=42, b=15, l=10, r=35),
+                        xaxis_title="Días Perdidos", yaxis_title="", showlegend=False,
+                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(fig_z_bur, use_container_width=True, key="les_bar_zona_bur")
+
+                cg_m1, cg_m2 = st.columns(2)
+                colores_contacto = {"Sin contacto": "#ef4444", "Contacto": "#f59e0b"}
+                with cg_m1:
+                    df_m_inc = df_mec_agg.sort_values("Incidencia", ascending=True)
+                    fig_m_inc = px.bar(
+                        df_m_inc, x="Incidencia", y="Mecanismo", orientation="h",
+                        color="Tipo_Contacto", color_discrete_map=colores_contacto,
+                        text="Incidencia", title="Incidencia por Mecanismo (Tipo × Contacto)",
+                    )
+                    fig_m_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                    fig_m_inc.update_layout(
+                        height=310, margin=dict(t=42, b=15, l=10, r=25),
+                        xaxis_title="Nº de Lesiones", yaxis_title="", legend_title="",
+                        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(fig_m_inc, use_container_width=True, key="les_bar_mec_inc")
+
+                with cg_m2:
+                    df_m_bur = df_mec_agg.sort_values("Burden", ascending=True)
+                    fig_m_bur = px.bar(
+                        df_m_bur, x="Burden", y="Mecanismo", orientation="h",
+                        color="Tipo_Contacto", color_discrete_map=colores_contacto,
+                        text="Burden", title="Burden por Mecanismo (Días Perdidos)",
+                    )
+                    fig_m_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
+                    fig_m_bur.update_layout(
+                        height=310, margin=dict(t=42, b=15, l=10, r=35),
+                        xaxis_title="Días Perdidos", yaxis_title="", legend_title="",
+                        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(fig_m_bur, use_container_width=True, key="les_bar_mec_bur")
+
+                cg_g1, cg_g2 = st.columns([1.4, 1])
+                with cg_g1:
+                    conteo_dur = df_graf["Gravedad"].value_counts().reset_index()
+                    conteo_dur.columns = ["Gravedad", "Lesiones"]
+                    conteo_dur = conteo_dur.sort_values("Lesiones", ascending=True)
+                    fig_dur = px.bar(
+                        conteo_dur, x="Lesiones", y="Gravedad", orientation="h",
+                        text="Lesiones", title="Distribución por Gravedad (Duración)",
+                        color_discrete_sequence=["#8b5cf6"],
+                    )
+                    fig_dur.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                    fig_dur.update_layout(
+                        height=250, margin=dict(t=42, b=15, l=10, r=25),
+                        xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
+                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(fig_dur, use_container_width=True, key="les_bar_dur")
+
+                with cg_g2:
+                    n_tot_g = max(len(df_graf), 1)
+                    n_sin_cont = int((df_graf["Tipo_Contacto"] == "Sin contacto").sum())
+                    n_recid = int(df_graf["recidiva"].apply(lambda x: str(x).strip().lower() in ("sí", "si")).sum())
+                    n_artif = int(df_graf["cesped"].apply(lambda x: "artificial" in str(x).strip().lower()).sum())
+                    n_nat = int(df_graf["cesped"].apply(lambda x: "natural" in str(x).strip().lower()).sum())
+                    n_dom = int(df_graf["lateralidad"].apply(lambda x: str(x).strip().lower() == "dominante").sum())
+                    st.markdown("##### :material/fact_check: Contexto Epidemiológico")
+                    ctx_items = [
+                        ("Sin contacto", f"{n_sin_cont} ({n_sin_cont / n_tot_g * 100:.0f}%)", "#ef4444"),
+                        ("Recidivas", f"{n_recid} ({n_recid / n_tot_g * 100:.0f}%)", "#f59e0b"),
+                        ("Superficie (Nat / Art)", f"{n_nat} / {n_artif}", "#0ea5e9"),
+                        ("Lado Dominante", f"{n_dom} ({n_dom / n_tot_g * 100:.0f}%)", "#C5A059"),
+                    ]
+                    ctx_html = "".join(
+                        f'<div style="display:flex; justify-content:space-between; align-items:center; background:#111318; border:1px solid #1c1f26; border-left:3px solid {col_c}; border-radius:8px; padding:9px 12px; margin-bottom:8px;">'
+                        f'<span style="color:#cbd5e1; font-size:0.82rem; font-weight:700;">{lbl_c}</span>'
+                        f'<span class="font-mono-hud" style="color:#f8fafc; font-size:0.9rem; font-weight:800;">{val_c}</span>'
+                        f'</div>'
+                        for lbl_c, val_c, col_c in ctx_items
+                    )
+                    st.markdown(ctx_html, unsafe_allow_html=True)
 
     with tab_gest_med:
         st.markdown("#### :material/medical_services: Gestor de Altas Médicas")
@@ -438,7 +519,8 @@ else:
             c_sel_rtp, _ = st.columns([1, 2])
             jug_rtp = c_sel_rtp.selectbox("Selecciona al deportista en proceso RTP:", sorted(jugadores_readaptacion))
             
-            lesiones_jugador = [l for l in df_les.to_dict('records') if l['jugador'] == jug_rtp]
+            jug_rtp_clean = limpiar_nombre(jug_rtp)
+            lesiones_jugador = [l for l in df_les.to_dict('records') if limpiar_nombre(l.get('jugador')) == jug_rtp_clean]
             
             if not lesiones_jugador:
                 st.warning(f":material/warning: {jug_rtp} está marcado como 'Readaptación', pero no tiene registros de lesiones previas en la base de datos.")
@@ -447,10 +529,7 @@ else:
                 fecha_lesion_dt = datetime.strptime(l_rtp['id_sesion'], "%Y-%m-%d").date()
                 
                 # Calcular días de baja
-                if l_rtp['estado'] == 'Activa':
-                    dias_rtp = max((date.today() - fecha_lesion_dt).days, 0)
-                else:
-                    dias_rtp = int(safe_float(l_rtp.get('dias_baja', 0)))
+                dias_rtp = calcular_dias_baja_lesion(l_rtp)
                 
                 # 2. DETERMINAR GRAVEDAD Y FASES BASE
                 if dias_rtp <= 4: grav_rtp = "Mínima"
@@ -481,23 +560,27 @@ else:
                 vmax_hist = 0
                 
                 # Variables para el fallback posicional
-                jugador_datos_rtp = next((j for j in st.session_state.plantilla if limpiar_nombre(j["JUGADOR"]) == limpiar_nombre(jug_rtp)), None)
+                jugador_datos_rtp = next((j for j in st.session_state.plantilla if limpiar_nombre(j["JUGADOR"]) == jug_rtp_clean), None)
                 pos_esp_rtp = jugador_datos_rtp.get("pos_1", jugador_datos_rtp.get("POS", "DEF")) if jugador_datos_rtp else "DEF"
                 partidos_posicion = []
                 vmax_posicion = 0
+                cargas_diarias_jug = {}
                 
                 for s in sesiones_ordenadas:
                     if s.get("informe_generado"):
                         es_partido = "Partido" in s.get("tipo", "")
+                        f_s_str = str(s.get("fecha", ""))[:10]
                         for d in s.get("datos_informe", []):
                             j_n = limpiar_nombre(d["JUGADOR"])
                             v_actual = safe_float(d.get("VMAX", d.get("V_Max", 0)))
                             m_actual = safe_float(d.get("MIN", 0))
                             dis_actual = safe_float(d.get("DIS", 0))
-                            es_virtual = d.get("GPS_VIRTUAL", False)
+                            es_virtual = safe_bool(d.get("GPS_VIRTUAL", False), False)
                             
                             # Datos propios del jugador lesionado
-                            if j_n == limpiar_nombre(jug_rtp):
+                            if j_n == jug_rtp_clean:
+                                if f_s_str:
+                                    cargas_diarias_jug[f_s_str] = cargas_diarias_jug.get(f_s_str, 0.0) + safe_float(d.get("CARGA", 0.0))
                                 # EXCLUSIÓN: La VMAX histórica debe ser puramente real (no virtual)
                                 if not es_virtual and v_actual > vmax_hist: 
                                     vmax_hist = v_actual
@@ -531,29 +614,39 @@ else:
                                         })
                 
                 # Crónica Pre-Lesión
+                df_master_rtp = st.session_state.get("df_master_informes")
                 fecha_pre_lesion = (fecha_lesion_dt - timedelta(days=1)).strftime("%Y-%m-%d")
-                ewma_pre = obtener_ewma_fecha(fecha_pre_lesion, sesiones=st.session_state.sesiones)
-                cronica_pre_lesion = ewma_pre.get(jug_rtp, {}).get("EWMA CRÓNICA", 0)
+                ewma_pre = obtener_ewma_fecha(fecha_pre_lesion, df_master=df_master_rtp, sesiones=st.session_state.sesiones)
+                ewma_pre_jug = next((v for k, v in ewma_pre.items() if limpiar_nombre(k) == jug_rtp_clean), {})
+                cronica_pre_lesion = safe_float(ewma_pre_jug.get("EWMA CRÓNICA", 0.0))
 
                 # 4. MOTOR DE PROGRESIÓN (EVALUACIÓN DE SESIONES DE ENTRENAMIENTO COMPLETADAS)
                 sesiones_rehab = []
+                primera_fecha_rtp = None
+                fecha_recaida_medica = None
                 for s in sesiones_ordenadas:
-                    if s.get("tipo") != "Entrenamiento": continue # Ignoramos partidos
-                    
                     s_dt = datetime.strptime(s["fecha"], "%Y-%m-%d").date()
-                    if s_dt >= fecha_lesion_dt:
-                        d_disp = {limpiar_nombre(k): v for k, v in s.get("disponibilidad", {}).items()}
-                        if d_disp.get(limpiar_nombre(jug_rtp)) == "Readaptación":
-                            datos_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jug_rtp)), None)
-                            if datos_jug and safe_float(datos_jug.get("MIN", 0)) > 0:
-                                sesiones_rehab.append({"fecha": s["fecha"], "datos": datos_jug})
+                    if s_dt < fecha_lesion_dt or s["fecha"] > hoy_str_rtp:
+                        continue
+                    d_disp = {limpiar_nombre(k): v for k, v in s.get("disponibilidad", {}).items()}
+                    est_s = d_disp.get(jug_rtp_clean)
+                    if est_s == "Readaptación" and primera_fecha_rtp is None:
+                        primera_fecha_rtp = s_dt
+                    elif est_s == "Lesionado" and primera_fecha_rtp is not None and s_dt > primera_fecha_rtp:
+                        fecha_recaida_medica = s_dt
+
+                    if s.get("tipo") == "Entrenamiento" and est_s == "Readaptación":
+                        datos_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == jug_rtp_clean), None)
+                        if datos_jug and safe_float(datos_jug.get("MIN", 0)) > 0:
+                            sesiones_rehab.append({"fecha": s["fecha"], "datos": datos_jug})
 
                 comp_fases = [0, 0, 0, 0]
                 fase_actual = 0
                 while fase_actual < 3 and comp_fases[fase_actual] >= req_fases[fase_actual]:
                     fase_actual += 1
                 historial_progresion = []
-                exposiciones_vmax = 0
+                sesiones_vmax_fase34 = []
+                fecha_ultima_recaida = fecha_recaida_medica
 
                 def get_dolor_siguiente_dia(fecha_actual, nombre_jug):
                     f_dt = datetime.strptime(fecha_actual, "%Y-%m-%d")
@@ -568,46 +661,67 @@ else:
                                         return dol
                     return 0.0
 
+                def _sum_carga_ventana(fecha_fin_dt, dias_atras_ini, dias_atras_fin):
+                    ini_w = (fecha_fin_dt - timedelta(days=dias_atras_ini)).strftime("%Y-%m-%d")
+                    fin_w = (fecha_fin_dt - timedelta(days=dias_atras_fin)).strftime("%Y-%m-%d")
+                    return sum(val for f_c, val in cargas_diarias_jug.items() if ini_w <= f_c <= fin_w)
+
                 for i, ses in enumerate(sesiones_rehab):
-                    ewma_dia = obtener_ewma_fecha(ses["fecha"], sesiones=st.session_state.sesiones)
-                    ratio_ac = ewma_dia.get(jug_rtp, {}).get("RATIO A/C", 1.0)
-                    carga_aguda_sesion = ewma_dia.get(jug_rtp, {}).get("EWMA AGUDA", 0)
+                    ses_dt = datetime.strptime(ses["fecha"], "%Y-%m-%d").date()
+                    ewma_dia = obtener_ewma_fecha(ses["fecha"], df_master=df_master_rtp, sesiones=st.session_state.sesiones)
+                    ewma_j_dia = next((v for k, v in ewma_dia.items() if limpiar_nombre(k) == jug_rtp_clean), {})
+                    ratio_ac = safe_float(ewma_j_dia.get("RATIO A/C", 1.0))
+                    carga_aguda_sesion = safe_float(ewma_j_dia.get("EWMA AGUDA", 0.0))
+                    carga_cronica_sesion = safe_float(ewma_j_dia.get("EWMA CRÓNICA", 0.0))
+                    ewma_ready_sesion = safe_bool(ewma_j_dia.get("EWMA_READY", False), False)
+
+                    carga_7d_act = _sum_carga_ventana(ses_dt, 6, 0)
+                    carga_7d_prev = _sum_carga_ventana(ses_dt, 13, 7)
                     dolor_post = get_dolor_siguiente_dia(ses["fecha"], jug_rtp)
-                    
-                    penalizado = False
-                    motivos = []
-                    
-                    # Regla de Regresión por ACWR protegiendo cargas absolutas bajas
-                    if ratio_ac > 1.5 and carga_aguda_sesion > 400:
-                        penalizado = True
-                        motivos.append(f"Ratio A/C Alto ({ratio_ac:.2f} con Carga > 400)")
-                    elif ratio_ac > 1.5:
-                        motivos.append(f"Ratio A/C {ratio_ac:.2f} (Ignorado por Carga Baja < 400)")
+
+                    eval_carga_rtp = evaluar_regresion_carga_rtp(
+                        ratio_ac=ratio_ac,
+                        carga_aguda=carga_aguda_sesion,
+                        carga_cronica=carga_cronica_sesion,
+                        ewma_ready=ewma_ready_sesion,
+                        cronica_pre_lesion=cronica_pre_lesion,
+                        carga_7d_actual=carga_7d_act,
+                        carga_7d_prev=carga_7d_prev,
+                    )
+
+                    penalizado = eval_carga_rtp["penalizado"]
+                    motivos = [eval_carga_rtp["motivo"]] if eval_carga_rtp["motivo"] else []
 
                     if dolor_post >= 4:
                         penalizado = True
                         motivos.append(f"Dolor Post-Sesión ({dolor_post:.0f}/7)")
-                        
-                    # Contador de Exposiciones a Alta Velocidad (Fase 3 y 4)
+
+                    if penalizado and (fecha_ultima_recaida is None or ses_dt > fecha_ultima_recaida):
+                        fecha_ultima_recaida = ses_dt
+
+                    # Registro de posibles exposiciones a Alta Velocidad en Fase 3 y 4 (solo GPS real)
                     v_sesion = safe_float(ses["datos"].get("VMAX", ses["datos"].get("V_Max", 0)))
-                    if fase_actual >= 2 and v_sesion >= (vmax_hist * 0.90):
-                        exposiciones_vmax += 1
+                    es_virt_ses = safe_bool(ses["datos"].get("GPS_VIRTUAL", False), False)
+                    if fase_actual >= 2:
+                        sesiones_vmax_fase34.append((ses_dt, penalizado, es_virt_ses, v_sesion))
 
                     if penalizado:
                         req_fases[fase_actual] += 1
-                        
+
                     comp_fases[fase_actual] += 1
-                    
+
                     historial_progresion.append({
                         "Fecha": ses["fecha"],
                         "Fase Cursada": f"Fase {fase_actual + 1}",
+                        "Vol. 7d": f"{carga_7d_act:.0f} UA",
+                        "Crónica": f"{carga_cronica_sesion:.0f} UA",
                         "Ratio A/C": f"{ratio_ac:.2f}",
                         "Dolor D+1": f"{dolor_post:.0f}",
                         "V. Máx": f"{v_sesion:.1f} km/h",
                         "Estado": "🔴 Regresión (+1 Sesión req.)" if penalizado else "🟢 Superada",
                         "Motivo / Notas": " | ".join(motivos) if motivos else "-"
                     })
-                    
+
                     # Avanzar fase(s) si cumple requisitos (saltando fases exentas con 0 sesiones)
                     while fase_actual < 3 and comp_fases[fase_actual] >= req_fases[fase_actual]:
                         fase_actual += 1
@@ -653,11 +767,11 @@ else:
 
                 st.markdown("---")
                 
-                # 6. EVALUACIÓN AUTOMÁTICA DE CRITERIOS DE ALTA COMPETITIVA (CON CONSOLIDACIÓN DE HITOS)
+                # 6. EVALUACIÓN AUTOMÁTICA REVERSIBLE DE CRITERIOS DE ALTA COMPETITIVA (RTP)
                 st.markdown("#### :material/verified: Criterios de Alta Competitiva (RTP)")
                 
-                hoy_str = str(date.today())
-                sem_actual_id = obtener_numero_semana(hoy_str)
+                hoy_dt_rtp = date.today()
+                hoy_str = hoy_dt_rtp.strftime("%Y-%m-%d")
                 
                 # --- Demandas en 90min de Partido del Jugador (Con Fallback Posicional) ---
                 gps_90 = {"DIS_pm": 0, "HSR_pm": 0, "SPR_pm": 0, "ACC_pm": 0, "DCC_pm": 0}
@@ -675,120 +789,118 @@ else:
                     gps_90 = {"DIS_pm": 9, "HSR_pm": 400, "SPR_pm": 10, "ACC_pm": 20, "DCC_pm": 20}
                     usa_fallback = True
 
-                # --- Evaluar todos los microciclos desde la lesión para consolidar hitos alcanzados ---
+                # --- Ventanas recientes actuales (reversibles ante recaída o bajada de carga/síntomas) ---
                 sesiones_post_lesion = [
                     s for s in sesiones_ordenadas 
                     if str(fecha_lesion_dt) <= s["fecha"] <= hoy_str 
                     and s.get("tipo") == "Entrenamiento" and s.get("informe_generado")
                 ]
-                
-                semanas_rehab_ids = sorted(list(set([obtener_numero_semana(s["fecha"]) for s in sesiones_post_lesion])))
-                if sem_actual_id not in semanas_rehab_ids:
-                    semanas_rehab_ids.append(sem_actual_id)
-                
-                crit_1_logrado, crit_1_origen, crit_1_detalle = False, "", ""
-                crit_2_logrado, crit_2_origen, crit_2_fallos = False, "", ["DIS", "HSR", "SPR", "ACC", "DCC"]
-                crit_3_logrado, crit_3_origen = False, ""
-                vmax_max_rehab = 0.0
-                
-                min_jug_actual, avg_min_eq_actual = 0.0, 1.0
-                falla_demanda_actual = ["DIS", "HSR", "SPR", "ACC", "DCC"]
-                
-                for sem_id in semanas_rehab_ids:
-                    ses_sem_eval = [s for s in sesiones_post_lesion if obtener_numero_semana(s["fecha"]) == sem_id]
-                    es_sem_actual = (sem_id == sem_actual_id)
-                    
-                    df_eq_sem = []
-                    for s in ses_sem_eval:
-                        disp = {limpiar_nombre(k): v for k, v in s.get("disponibilidad", {}).items()}
-                        for d in s.get("datos_informe", []):
-                            j_n = limpiar_nombre(d["JUGADOR"])
-                            if disp.get(j_n) in ["Disponible", "Titular", "Suplente", "Recuperación Post-Partido"]:
-                                df_eq_sem.append({"FECHA": s["fecha"], "MIN": safe_float(d.get("MIN", 0))})
-                    avg_eq_sem = pd.DataFrame(df_eq_sem).groupby("FECHA")["MIN"].mean().sum() if df_eq_sem else 0.0
-                    
-                    min_j_sem = 0.0
-                    gps_j_sem = {"DIS": 0.0, "HSR": 0.0, "SPR": 0.0, "ACC": 0.0, "DCC": 0.0}
-                    vmax_j_sem = 0.0
-                    
-                    for s in ses_sem_eval:
-                        d_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jug_rtp)), None)
-                        if d_jug:
-                            min_j_sem += safe_float(d_jug.get("MIN", 0))
-                            gps_j_sem["DIS"] += safe_float(d_jug.get("DIS", 0))
-                            gps_j_sem["HSR"] += safe_float(d_jug.get("DIS AI", d_jug.get("HID >21", 0)))
-                            gps_j_sem["SPR"] += safe_float(d_jug.get("Nº SPR", d_jug.get("SPR >24", 0)))
-                            gps_j_sem["ACC"] += safe_float(d_jug.get("ACC", d_jug.get("ACC >3", 0)))
-                            gps_j_sem["DCC"] += safe_float(d_jug.get("DCC", d_jug.get("DCC >3", 0)))
-                            v = safe_float(d_jug.get("VMAX", d_jug.get("V_Max", 0)))
-                            if v > vmax_j_sem: vmax_j_sem = v
-                            if v > vmax_max_rehab: vmax_max_rehab = v
-                            
-                    if es_sem_actual or not ses_sem_eval:
-                        min_jug_actual = min_j_sem
-                        avg_min_eq_actual = avg_eq_sem if avg_eq_sem > 0 else 1.0
-                        
-                    # Evaluar Criterio 1 en esta semana
-                    if avg_eq_sem > 0 and min_j_sem >= (avg_eq_sem * 0.85):
-                        crit_1_logrado = True
-                        crit_1_origen = "Esta semana" if es_sem_actual else "Consolidado en semana previa"
-                        crit_1_detalle = f"{min_j_sem:.0f}' completados vs {avg_eq_sem*0.85:.0f}' req. ({crit_1_origen})"
-                        
-                    # Evaluar Criterio 2 en esta semana
-                    fallos_sem = [m_k for m_k in ["DIS", "HSR", "SPR", "ACC", "DCC"] if gps_j_sem[m_k] < gps_90.get(f"{m_k}_pm", 0)]
-                    if es_sem_actual:
-                        falla_demanda_actual = fallos_sem
-                    if min_j_sem > 0 and len(fallos_sem) == 0:
-                        crit_2_logrado = True
-                        crit_2_origen = "Esta semana" if es_sem_actual else "Consolidado en semana previa"
-                        crit_2_fallos = []
-                        
-                    # Evaluar Criterio 3 en esta semana
-                    if vmax_hist > 0 and vmax_j_sem >= (vmax_hist * 0.90):
-                        crit_3_logrado = True
-                        crit_3_origen = "Esta semana" if es_sem_actual else "Consolidado en semana previa"
 
-                crit_1 = crit_1_logrado
-                if not crit_1:
-                    crit_1_detalle = f"Semana actual: {min_jug_actual:.0f}' vs {avg_min_eq_actual*0.85:.0f}' requeridos (Media Equipo {avg_min_eq_actual:.0f}')"
-                    
-                crit_2 = crit_2_logrado
-                falla_demanda = [] if crit_2 else falla_demanda_actual
-                
-                crit_3 = crit_3_logrado
+                inicio_7d = max(fecha_lesion_dt, hoy_dt_rtp - timedelta(days=6))
+                inicio_14d = max(fecha_lesion_dt, hoy_dt_rtp - timedelta(days=13))
+                sin_regresion_7d = (fecha_ultima_recaida is None) or (fecha_ultima_recaida < inicio_7d)
 
-                # --- Criterio 4: Dolor y Fatiga en los últimos 7 días con registro activo del jugador ---
+                if fecha_ultima_recaida is not None and fecha_ultima_recaida >= inicio_7d:
+                    st.warning(f":material/restart_alt: Regresión o recaída detectada el **{fecha_ultima_recaida.strftime('%Y-%m-%d')}**. Los criterios recientes se han reiniciado hasta consolidar una nueva ventana limpia.")
+
+                ses_7d = [s for s in sesiones_post_lesion if str(inicio_7d) <= s["fecha"] <= hoy_str]
+                ses_14d = [s for s in sesiones_post_lesion if str(inicio_14d) <= s["fecha"] <= hoy_str]
+
+                # Criterios 1 y 2 en la ventana actual de los últimos 7 días
+                df_eq_7d = []
+                min_j_7d = 0.0
+                gps_j_7d = {"DIS": 0.0, "HSR": 0.0, "SPR": 0.0, "ACC": 0.0, "DCC": 0.0}
+
+                for s in ses_7d:
+                    disp = {limpiar_nombre(k): v for k, v in s.get("disponibilidad", {}).items()}
+                    for d in s.get("datos_informe", []):
+                        j_n = limpiar_nombre(d["JUGADOR"])
+                        if j_n != jug_rtp_clean and disp.get(j_n) in ["Disponible", "Titular", "Suplente", "Recuperación Post-Partido"]:
+                            df_eq_7d.append({"FECHA": s["fecha"], "MIN": safe_float(d.get("MIN", 0))})
+
+                    d_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == jug_rtp_clean), None)
+                    if d_jug:
+                        min_j_7d += safe_float(d_jug.get("MIN", 0))
+                        gps_j_7d["DIS"] += safe_float(d_jug.get("DIS", 0))
+                        gps_j_7d["HSR"] += safe_float(d_jug.get("DIS AI", d_jug.get("HID >21", 0)))
+                        gps_j_7d["SPR"] += safe_float(d_jug.get("Nº SPR", d_jug.get("SPR >24", 0)))
+                        gps_j_7d["ACC"] += safe_float(d_jug.get("ACC", d_jug.get("ACC >3", 0)))
+                        gps_j_7d["DCC"] += safe_float(d_jug.get("DCC", d_jug.get("DCC >3", 0)))
+
+                avg_eq_7d = pd.DataFrame(df_eq_7d).groupby("FECHA")["MIN"].mean().sum() if df_eq_7d else 0.0
+                crit_1 = sin_regresion_7d and (avg_eq_7d > 0) and (min_j_7d >= avg_eq_7d * 0.85)
+                if crit_1:
+                    crit_1_detalle = f"Últimos 7d: {min_j_7d:.0f}' completados vs {avg_eq_7d * 0.85:.0f}' req. (Media Equipo {avg_eq_7d:.0f}')"
+                elif not sin_regresion_7d:
+                    crit_1_detalle = f"Reiniciado por regresión ({fecha_ultima_recaida}). Acumulado 7d: {min_j_7d:.0f}'"
+                else:
+                    crit_1_detalle = f"Últimos 7d: {min_j_7d:.0f}' vs {avg_eq_7d * 0.85:.0f}' requeridos (Media Equipo {avg_eq_7d:.0f}')"
+
+                fallos_7d = [m_k for m_k in ["DIS", "HSR", "SPR", "ACC", "DCC"] if gps_j_7d[m_k] < gps_90.get(f"{m_k}_pm", 0)]
+                crit_2 = sin_regresion_7d and (min_j_7d > 0) and (len(fallos_7d) == 0)
+                falla_demanda = [] if crit_2 else fallos_7d
+
+                # Criterio 3: VMax >= 90% en ventana reciente de 14 días (solo GPS real y post-recaída)
+                vmax_reciente_14d = 0.0
+                for s in ses_14d:
+                    s_dt_14 = datetime.strptime(s["fecha"], "%Y-%m-%d").date()
+                    if fecha_ultima_recaida is not None and s_dt_14 <= fecha_ultima_recaida:
+                        continue
+                    d_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == jug_rtp_clean), None)
+                    if d_jug and not safe_bool(d_jug.get("GPS_VIRTUAL", False), False):
+                        v = safe_float(d_jug.get("VMAX", d_jug.get("V_Max", 0)))
+                        if v > vmax_reciente_14d:
+                            vmax_reciente_14d = v
+
+                crit_3 = (vmax_hist > 0) and (vmax_reciente_14d >= vmax_hist * 0.90)
+
+                # --- Criterio 4: Dolor y Fatiga en la ventana actual de los últimos 7 días ---
                 dolores, fatigas = [], []
-                fechas_con_datos_jug = [
-                    s["fecha"] for s in sesiones_post_lesion 
-                    if any(limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jug_rtp) and (safe_float(d.get("W_Dolor", 0)) > 0 or safe_float(d.get("W_Fatiga", 0)) > 0 or safe_float(d.get("MIN", 0)) > 0) for d in s.get("datos_informe", []))
+                for s in ses_7d:
+                    d_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == jug_rtp_clean), None)
+                    if d_jug:
+                        dol = safe_float(d_jug.get("W_Dolor", 0))
+                        fat = safe_float(d_jug.get("W_Fatiga", 0))
+                        if dol > 0: dolores.append(dol)
+                        if fat > 0: fatigas.append(fat)
+
+                avg_dolor = float(np.mean(dolores)) if dolores else 0.0
+                avg_fatiga = float(np.mean(fatigas)) if fatigas else 0.0
+                ult_dolor = dolores[-1] if dolores else 0.0
+                ult_fatiga = fatigas[-1] if fatigas else 0.0
+                crit_4 = (
+                    sin_regresion_7d
+                    and bool(dolores)
+                    and bool(fatigas)
+                    and (avg_dolor < 4 and avg_fatiga < 4)
+                    and (ult_dolor < 4 and ult_fatiga < 4)
+                )
+
+                # --- EWMA del equipo y Tolerancia Crónica (Criterio 5, normalizado con limpiar_nombre) ---
+                ewma_hoy_eq = obtener_ewma_fecha(hoy_str, df_master=df_master_rtp, sesiones=st.session_state.sesiones)
+                ewma_c_vals = [
+                    safe_float(v.get("EWMA CRÓNICA", 0.0))
+                    for k, v in ewma_hoy_eq.items()
+                    if limpiar_nombre(k) != jug_rtp_clean and safe_float(v.get("EWMA CRÓNICA", 0.0)) > 0
                 ]
-                fecha_ref_well = max(fechas_con_datos_jug) if fechas_con_datos_jug else hoy_str
-                fecha_ini_well = str(datetime.strptime(fecha_ref_well, "%Y-%m-%d").date() - timedelta(days=6))
-                
-                for s in sesiones_post_lesion:
-                    if fecha_ini_well <= s["fecha"] <= fecha_ref_well:
-                        d_jug = next((d for d in s.get("datos_informe", []) if limpiar_nombre(d["JUGADOR"]) == limpiar_nombre(jug_rtp)), None)
-                        if d_jug:
-                            dol = safe_float(d_jug.get("W_Dolor", 0))
-                            fat = safe_float(d_jug.get("W_Fatiga", 0))
-                            if dol > 0: dolores.append(dol)
-                            if fat > 0: fatigas.append(fat)
+                avg_ewma_c_eq = float(np.mean(ewma_c_vals)) if ewma_c_vals else 1.0
+                ewma_jug = next((v for k, v in ewma_hoy_eq.items() if limpiar_nombre(k) == jug_rtp_clean), {"EWMA AGUDA": 0.0, "EWMA CRÓNICA": 0.0})
 
-                avg_dolor = np.mean(dolores) if dolores else 0
-                avg_fatiga = np.mean(fatigas) if fatigas else 0
-                crit_4 = (avg_dolor < 4 and avg_fatiga < 4) if (dolores and fatigas) else False
-
-                # --- EWMA del equipo y Tolerancia Crónica (Criterio 5) ---
-                ewma_hoy_eq = obtener_ewma_fecha(hoy_str, sesiones=st.session_state.sesiones)
-                ewma_c_vals = [v["EWMA CRÓNICA"] for k, v in ewma_hoy_eq.items() if k != limpiar_nombre(jug_rtp) and v["EWMA CRÓNICA"] > 0]
-                avg_ewma_c_eq = np.mean(ewma_c_vals) if ewma_c_vals else 1
-                ewma_jug = ewma_hoy_eq.get(jug_rtp, {"EWMA AGUDA": 0, "EWMA CRÓNICA": 0})
-                
                 if cronica_pre_lesion == 0:
-                    cronica_pre_lesion = avg_ewma_c_eq if avg_ewma_c_eq > 1 else 0
-                crit_5 = (cronica_pre_lesion > 0) and (ewma_jug["EWMA CRÓNICA"] >= cronica_pre_lesion * 0.9)
+                    cronica_pre_lesion = avg_ewma_c_eq if avg_ewma_c_eq > 1 else 0.0
+                crit_5 = (cronica_pre_lesion > 0) and (safe_float(ewma_jug.get("EWMA CRÓNICA", 0.0)) >= cronica_pre_lesion * 0.9)
 
+                # --- Criterio 6: Exposiciones VMax (>90%) en Fase 3/4 (últimos 21d, post-recaída, GPS real) ---
+                exposiciones_vmax = sum(
+                    1
+                    for dt_s, pen_s, virt_s, v_s in sesiones_vmax_fase34
+                    if (not virt_s)
+                    and (not pen_s)
+                    and vmax_hist > 0
+                    and v_s >= (vmax_hist * 0.90)
+                    and (hoy_dt_rtp - dt_s).days <= 20
+                    and (fecha_ultima_recaida is None or dt_s > fecha_ultima_recaida)
+                )
                 req_exposiciones = 2 if dias_rtp > 7 else 1
                 crit_6 = exposiciones_vmax >= req_exposiciones
 
@@ -810,20 +922,31 @@ else:
                 c_auto1, c_auto2 = st.columns(2)
                 with c_auto1:
                     render_criterio(crit_1, "Microciclo Completo (>85% Minutos)", crit_1_detalle)
-                    det_vmax = f"Alcanzados {vmax_max_rehab:.1f} km/h vs {vmax_hist*0.90:.1f} km/h req. ({crit_3_origen if crit_3 else f'VMax Hist: {vmax_hist:.1f}'})"
+                    det_vmax = f"Últimos 14d (post-recaída): {vmax_reciente_14d:.1f} km/h vs {vmax_hist * 0.90:.1f} km/h req. (Hist: {vmax_hist:.1f} km/h)"
                     render_criterio(crit_3, "Velocidad Máxima Recuperada (>90%)", det_vmax)
-                    render_criterio(crit_5, "Tolerancia Crónica Individual (>90% Pre-Lesión)", f"Crónica Actual: {ewma_jug['EWMA CRÓNICA']:.0f} UA | Crónica Pre-lesión: {cronica_pre_lesion:.0f} UA")
+                    render_criterio(crit_5, "Tolerancia Crónica Individual (>90% Pre-Lesión)", f"Crónica Actual: {safe_float(ewma_jug.get('EWMA CRÓNICA', 0.0)):.0f} UA | Crónica Pre-lesión: {cronica_pre_lesion:.0f} UA")
                 
                 with c_auto2:
                     if usa_fallback:
-                        fallos_txt = f"Pendiente en semana actual: {', '.join(falla_demanda)}" if not crit_2 else f"Métricas superan estándar ({crit_2_origen})."
-                        render_criterio(crit_2, "Demandas de Partido Alcanzadas", f"Volumen semanal >= 90' (Ref. Posición: {pos_esp_rtp}). {fallos_txt}")
+                        fallos_txt = (
+                            f"Reiniciado por regresión ({fecha_ultima_recaida})." if not sin_regresion_7d
+                            else (f"Pendiente en últimos 7d: {', '.join(falla_demanda)}" if not crit_2 else "Métricas superadas en últimos 7d.")
+                        )
+                        render_criterio(crit_2, "Demandas de Partido Alcanzadas", f"Volumen 7d >= 90' (Ref. Posición: {pos_esp_rtp}). {fallos_txt}")
                     else:
-                        fallos_txt = f"Pendiente en semana actual: {', '.join(falla_demanda)}" if not crit_2 else f"Todas las métricas superadas ({crit_2_origen})."
-                        render_criterio(crit_2, "Demandas de Partido Alcanzadas", f"Volumen semanal >= a 90' de partido propio. {fallos_txt}")
+                        fallos_txt = (
+                            f"Reiniciado por regresión ({fecha_ultima_recaida})." if not sin_regresion_7d
+                            else (f"Pendiente en últimos 7d: {', '.join(falla_demanda)}" if not crit_2 else "Todas las métricas superadas en últimos 7d.")
+                        )
+                        render_criterio(crit_2, "Demandas de Partido Alcanzadas", f"Volumen 7d >= a 90' de partido propio. {fallos_txt}")
                         
-                    render_criterio(crit_4, "Dolor y Fatiga bajo control (< 4/7)", f"Últimos 7d activos -> Dolor: {avg_dolor:.1f} | Fatiga: {avg_fatiga:.1f}")
-                    render_criterio(crit_6, f"Exposiciones Vmax (>90%) en Fase 3/4", f"Conseguidas {exposiciones_vmax} exposiciones de {req_exposiciones} requeridas.")
+                    det_c4 = (
+                        f"Últimos 7d -> Media Dolor: {avg_dolor:.1f} (últ: {ult_dolor:.0f}) | Media Fatiga: {avg_fatiga:.1f} (últ: {ult_fatiga:.0f})"
+                        if (dolores and fatigas)
+                        else "Sin registros recientes de Dolor/Fatiga en los últimos 7d"
+                    )
+                    render_criterio(crit_4, "Dolor y Fatiga bajo control (< 4/7)", det_c4)
+                    render_criterio(crit_6, "Exposiciones Vmax (>90%) en Fase 3/4", f"Conseguidas {exposiciones_vmax} de {req_exposiciones} requeridas (últimos 21d, post-recaída).")
 
                 st.markdown("---")
                 

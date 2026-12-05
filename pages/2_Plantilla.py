@@ -36,7 +36,7 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
         render_estado_vacio(
             icono=":material/groups:", 
             titulo="Tu plantilla está vacía", 
-            descripcion="El primer paso para dominar LoadLab es registrar a tus deportistas. Esto habilitará el control de cargas, estadísticas y predicción de lesiones.",
+            descripcion="El primer paso para dominar LoadLab es registrar a tus deportistas. Esto habilitará el control de cargas, estadísticas y análisis de riesgo lesional.",
             accion_sugerida="Haz clic en el botón 'Modificar' inferior para añadir tu primer jugador."
         )
     else:
@@ -413,15 +413,29 @@ else:
                         cc4.metric("Carga Crónica Actual", f"{j_ewma['EWMA CRÓNICA']:.0f}")
                         cc5.metric("EWMA Actual", f"{j_ewma['RATIO A/C']:.2f}")
                         
+                        disp_actual_pl = clasificar_disponibilidad_actual(
+                            st.session_state.plantilla,
+                            st.session_state.sesiones,
+                            st.session_state.lesiones,
+                        )
+                        cat_jug_ci = disp_actual_pl.get(limpiar_nombre(jugador["JUGADOR"]), {}).get("categoria", "Disponible")
                         monot_ind, strain_ind = calcular_monotonia_7d(
                             st.session_state.sesiones, jugador["JUGADOR"], hoy_ci_str, devolver_strain=True, df_master=df_master_ci
                         )
                         alertas_carga_ind = [
                             f"{'🔴' if a['lvl'] == 'rojo' else '🟡'} {a['txt']}"
-                            for a in evaluar_alertas_carga(j_ewma, monot=monot_ind, strain=strain_ind, incluir_moderado=True)
+                            for a in evaluar_alertas_carga(
+                                j_ewma,
+                                monot=monot_ind,
+                                strain=strain_ind,
+                                incluir_moderado=True,
+                                estado_jugador=cat_jug_ci,
+                            )
                         ]
-                            
-                        if alertas_carga_ind:
+
+                        if cat_jug_ci in ("Lesionado", "Readaptación"):
+                            st.info(f":material/healing: Jugador actualmente en estado **{cat_jug_ci}**. Se omiten las alertas estándar de carga de grupo.")
+                        elif alertas_carga_ind:
                             for al in alertas_carga_ind: st.warning(al)
                         else:
                             st.success(":material/check_circle: Parámetros de carga y ratio A/C en zona segura.")
@@ -501,17 +515,19 @@ else:
                             st.plotly_chart(fig_z_ind, use_container_width=True, key=f"jug_zonas_{i}")
                         
             with sub_tabs[3]:
-                    les_jug = [l for l in st.session_state.lesiones if l['jugador'] == jugador['JUGADOR']]
+                    jug_clean_med = limpiar_nombre(jugador['JUGADOR'])
+                    les_jug = [l for l in st.session_state.lesiones if limpiar_nombre(l.get('jugador')) == jug_clean_med]
                     if not les_jug:
                         st.success(":material/check_circle: El jugador está limpio. No ha sufrido lesiones esta temporada.")
                     else:
                         df_l = pd.DataFrame(les_jug)
+                        df_l['dias_baja_real'] = df_l.apply(calcular_dias_baja_lesion, axis=1)
                         conteo_zonas = Counter([l['zona'] for l in les_jug])
                         
-                        # --- NUEVO: Cálculos para los KPIs extendidos ---
+                        # --- Cálculos para los KPIs extendidos (incluye activas hasta hoy, respetando alta en Readaptación) ---
                         total_lesiones = len(les_jug)
-                        dias_totales = df_l['dias_baja'].fillna(0).sum()
-                        promedio_dias = dias_totales / total_lesiones if total_lesiones > 0 else 0
+                        dias_totales = int(df_l['dias_baja_real'].sum())
+                        promedio_dias = dias_totales / total_lesiones if total_lesiones > 0 else 0.0
                         
                         zona_mas_frec = conteo_zonas.most_common(1)[0] if conteo_zonas else ("N/A", 0)
                         zona_str = f"{zona_mas_frec[0]} ({zona_mas_frec[1]})" if zona_mas_frec[0] != "N/A" else "N/A"
@@ -524,7 +540,7 @@ else:
                         st.markdown("#### :material/healing: Historial Médico")
                         cm1, cm2, cm3, cm4, cm5 = st.columns(5)
                         cm1.metric("Total Lesiones", total_lesiones)
-                        cm2.metric("Días Baja (Tot.)", f"{dias_totales:.0f}")
+                        cm2.metric("Días Baja (Tot.)", f"{dias_totales}")
                         cm3.metric("Días Baja (Prom.)", f"{promedio_dias:.1f}")
                         cm4.metric("Incidencia (/1000h)", f"{incidencia:.1f}")
                         cm5.metric("Zona +Frecuente", zona_str)
@@ -533,15 +549,19 @@ else:
                         if alertas_med:
                             st.error(f":material/error: **Riesgo Crónico:** El jugador ha sufrido múltiples lesiones en: {', '.join(alertas_med)}. Considerar protocolo preventivo específico.")
                         
-                        # --- NUEVO: Renombrar columnas para la tabla visual ---
-                        df_mostrar_med = df_l[['id_sesion', 'tipo', 'zona', 'lado', 'estado', 'dias_baja']].sort_values('id_sesion', ascending=False)
+                        # --- Renombrar columnas para la tabla visual ---
+                        df_l['dias_baja_display'] = df_l.apply(
+                            lambda r: f"{int(r['dias_baja_real'])} (Activa)" if r.get('estado') == 'Activa' else str(int(r['dias_baja_real'])),
+                            axis=1,
+                        )
+                        df_mostrar_med = df_l[['id_sesion', 'tipo', 'zona', 'lado', 'estado', 'dias_baja_display']].sort_values('id_sesion', ascending=False)
                         df_mostrar_med = df_mostrar_med.rename(columns={
                             'id_sesion': 'FECHA',
                             'tipo': 'TIPO DE LESIÓN',
                             'zona': 'ZONA',
                             'lado': 'LADO',
                             'estado': 'ESTADO',
-                            'dias_baja': 'DÍAS DE BAJA'
+                            'dias_baja_display': 'DÍAS DE BAJA'
                         })
                         mostrar_tabla_moderna(df_mostrar_med.style.hide(axis="index"))
 
