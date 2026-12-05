@@ -84,10 +84,11 @@ EWMA_METRICAS = {
     },
 }
 
-_SENTINEL_STRINGS = {
+SENTINEL_STRINGS = frozenset({
     "", "-", "--", "—", "–", "n/a", "na", "null", "none", "nan",
     "#n/a", "#value!", "#div/0!", "#ref!", "s/d",
-}
+})
+_SENTINEL_STRINGS = SENTINEL_STRINGS
 
 
 def safe_float(val):
@@ -104,7 +105,7 @@ def safe_float(val):
         pass
 
     s = str(val).replace("\xa0", " ").strip()
-    if s.lower() in _SENTINEL_STRINGS:
+    if s.lower() in SENTINEL_STRINGS:
         return 0.0
 
     try:
