@@ -11,6 +11,7 @@ import base64
 import io
 from PIL import Image
 from utils.load_engine import *
+from utils.load_engine import SENTINEL_STRINGS, safe_float, limpiar_nombre
 
 DEFAULT_CONFIG_MAPEO = {
     "wellness": {
@@ -96,7 +97,7 @@ def extraer_minutos(tiempo_str):
         return max(0.0, round(total_min, 2))
 
     s = str(tiempo_str).replace("\xa0", " ").strip()
-    if s.lower() in _SENTINEL_STRINGS:
+    if s.lower() in SENTINEL_STRINGS:
         return 0.0
 
     # Normalizar comillas tipográficas y dobles apóstrofes
