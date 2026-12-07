@@ -32,6 +32,47 @@ tab_antro_res, tab_antro_jug, tab_antro_up, tab_antro_edit = st.tabs([
 
 antro_data = st.session_state.get("antropometria", [])
 
+def _calcular_composicion_faulkner(df):
+    """Calcula sumatorio de 4 pliegues, % graso Faulkner (1968: 0.153) y masa magra dejando NaN si no hay pliegues."""
+    df_out = df.copy()
+    for col in ['Peso', 'P_Tricipital', 'P_Subescapular', 'P_Suprailiaco', 'P_Abdominal']:
+        if col in df_out.columns:
+            df_out[col] = pd.to_numeric(df_out[col], errors='coerce').fillna(0.0)
+        else:
+            df_out[col] = 0.0
+    suma_raw = (
+        df_out['P_Tricipital']
+        + df_out['P_Subescapular']
+        + df_out['P_Suprailiaco']
+        + df_out['P_Abdominal']
+    )
+    df_out['Suma_Pliegues'] = np.where(suma_raw > 0, suma_raw, np.nan)
+    df_out['% Graso'] = np.where(suma_raw > 0, (suma_raw * 0.153) + 5.783, np.nan)
+    df_out['Peso'] = np.where(df_out['Peso'] > 0, df_out['Peso'], np.nan)
+    df_out['Kg Magros'] = np.where(
+        (suma_raw > 0) & pd.notna(df_out['Peso']),
+        df_out['Peso'] * (1.0 - (df_out['% Graso'] / 100.0)),
+        np.nan
+    )
+    return df_out
+
+def _rango_y_dinamico(serie, margen_min=2.0, margen_pct=0.20, piso=0.0):
+    """Calcula un rango de eje Y dinamico con margen de respiro sin recortar valores."""
+    vals = pd.to_numeric(serie, errors='coerce').dropna()
+    if vals.empty:
+        return None
+    vmin, vmax = float(vals.min()), float(vals.max())
+    pad = max((vmax - vmin) * margen_pct, margen_min)
+    return [round(max(piso, vmin - pad), 2), round(vmax + pad, 2)]
+
+def _agregar_anio_mes(df):
+    """Anade fecha_dt y columna cronologica YYYY-MM (Anio_Mes) sin mezclar temporadas."""
+    df_out = df.copy()
+    df_out['fecha_dt'] = pd.to_datetime(df_out['fecha'], errors='coerce')
+    df_out['Anio_Mes'] = df_out['fecha_dt'].dt.strftime('%Y-%m')
+    orden_am = sorted(df_out['Anio_Mes'].dropna().unique().tolist())
+    return df_out, orden_am
+
 # --- HELPER VISUAL: TARJETA DOBLE DE PERÍMETROS CON ASIMETRÍA ---
 def render_kpi_perimetro_doble(titulo, val_d, val_i):
     if val_d is None or val_i is None or pd.isna(val_d) or pd.isna(val_i) or val_d <= 0 or val_i <= 0:
@@ -64,14 +105,8 @@ with tab_antro_res:
         st.info("Aún no hay datos antropométricos registrados. Sube tu Excel en la pestaña 'Cargar Datos'.")
     else:
         df_antro = st.session_state.df_antropometria.copy()
-        
-        df_antro['fecha_dt'] = pd.to_datetime(df_antro['fecha'])
-        df_antro['Mes_Num'] = df_antro['fecha_dt'].dt.month
-        df_antro['Mes'] = df_antro['Mes_Num'].map(meses_esp)
-        
-        df_antro['Suma_Pliegues'] = df_antro['P_Tricipital'] + df_antro['P_Subescapular'] + df_antro['P_Suprailiaco'] + df_antro['P_Abdominal']
-        df_antro['% Graso'] = (df_antro['Suma_Pliegues'] * 0.1537) + 5.783
-        df_antro['Kg Magros'] = df_antro['Peso'] - (df_antro['Peso'] * (df_antro['% Graso'] / 100))
+        df_antro, orden_am = _agregar_anio_mes(df_antro)
+        df_antro = _calcular_composicion_faulkner(df_antro)
         
         dict_pos = {limpiar_nombre(j['JUGADOR']): j['POS'] for j in st.session_state.plantilla}
         df_antro['POS'] = df_antro['jugador'].map(lambda x: dict_pos.get(limpiar_nombre(x), "N/A"))
@@ -84,17 +119,15 @@ with tab_antro_res:
             
             filtro_pos = ca2.selectbox("Posición:", ["TODOS", "POR", "DEF", "MED", "ATA"], key="ant_pos")
             
-            orden_temp = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
-            meses_presentes = df_antro['Mes'].dropna().unique()
-            meses_unicos = ["TODOS Anual"] + [m for m in orden_temp if m in meses_presentes]
-            filtro_mes = ca3.selectbox("Mes:", meses_unicos, key="ant_mes")
+            meses_unicos = ["TODOS"] + orden_am
+            filtro_mes = ca3.selectbox("Año-Mes:", meses_unicos, key="ant_mes")
             
             df_filt = df_antro.copy()
             if filtro_jug != "TODOS": df_filt = df_filt[df_filt['jugador'] == filtro_jug]
             if filtro_pos != "TODOS": df_filt = df_filt[df_filt['POS'] == filtro_pos]
             
-            if filtro_mes != "TODOS Anual": 
-                df_filt = df_filt[df_filt['Mes'] == filtro_mes]
+            if filtro_mes != "TODOS": 
+                df_filt = df_filt[df_filt['Anio_Mes'] == filtro_mes]
                 fechas_mes = sorted(df_filt['fecha'].dropna().unique())
                 if fechas_mes:
                     opciones_fecha = ["Promedio"]
@@ -112,7 +145,7 @@ with tab_antro_res:
         if df_filt.empty:
             st.warning("No hay datos para esta combinación.")
         else:
-            df_filt_clean = df_filt.replace({'Suma_Pliegues': 0, 'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
+            df_filt_clean = df_filt.replace({'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
 
             kpi_peso = df_filt_clean['Peso'].mean()
             kpi_grasa = df_filt_clean['% Graso'].mean()
@@ -133,9 +166,10 @@ with tab_antro_res:
             from utils.math_helpers import render_kpi_elite
             k1, k2, k3, k4 = st.columns(4)
             with k1: render_kpi_elite("Peso Medio", f"{kpi_peso:.1f} kg" if pd.notna(kpi_peso) else "-", color_borde="#00b4d8")
-            with k2: render_kpi_elite("% Graso (Faulkner)", f"{kpi_grasa:.2f} %" if pd.notna(kpi_grasa) else "-", color_borde="#ff4b4b")
+            with k2: render_kpi_elite("∑ 4 Pliegues (Principal)", f"{kpi_pliegues:.1f} mm" if pd.notna(kpi_pliegues) else "-", color_borde="#f59e0b")
             with k3: render_kpi_elite("Masa Magra", f"{kpi_magro:.1f} kg" if pd.notna(kpi_magro) else "-", color_borde="#10b981")
-            with k4: render_kpi_elite("∑ Pliegues", f"{kpi_pliegues:.1f} mm" if pd.notna(kpi_pliegues) else "-", color_borde="#f59e0b")
+            with k4: render_kpi_elite("% Graso (Ref. Faulkner)", f"{kpi_grasa:.2f} %" if pd.notna(kpi_grasa) else "-", color_borde="#ff4b4b")
+            st.caption("Indicador directo principal: Sumatorio de 4 pliegues (mm). El % Graso (Faulkner 1968: 0.153 × Σ4 + 5.783) se muestra como referencia secundaria. Los pesajes sin pliegues (Σ = 0) no imputan grasa ni masa magra.")
             
             st.markdown("<br>", unsafe_allow_html=True)
             p1, p2, p3, p4, p5, p6 = st.columns(6)
@@ -150,8 +184,8 @@ with tab_antro_res:
             # NUEVO: CUADRANTE DE COMPOSICIÓN CORPORAL (FFMI)
             # ==========================================
             st.markdown("---")
-            st.markdown("#### :material/track_changes: Cuadrante de Composición Corporal (Último Pesaje)")
-            st.caption("Relación entre % Graso y el Índice de Masa Libre de Grasa (FFMI). Aísla la masa muscular real anulando el sesgo de la estatura del jugador.")
+            st.markdown("#### :material/track_changes: Cuadrante de Composición Corporal (FFMI vs % Graso)")
+            st.caption("Relación entre % Graso (ref. Faulkner) y el Índice de Masa Libre de Grasa (FFMI). La banda verde (7.5–10.0% grasa | 20.0–23.0 FFMI) es una referencia orientativa para jugadores de campo senior; varía en porteros y categorías formativas.")
 
             # 1. Obtener la altura de los jugadores desde la plantilla
             dict_altura = {limpiar_nombre(p['JUGADOR']): safe_float(p.get('altura', 175)) for p in st.session_state.plantilla}
@@ -163,12 +197,12 @@ with tab_antro_res:
             def calcular_ffmi(row):
                 altura_cm = dict_altura.get(limpiar_nombre(row['jugador']), 175)
                 altura_m = altura_cm / 100.0
-                if altura_m > 0 and row['Kg Magros'] > 0:
+                if altura_m > 0 and pd.notna(row['Kg Magros']) and row['Kg Magros'] > 0:
                     return row['Kg Magros'] / (altura_m ** 2)
-                return 0.0
+                return np.nan
 
             df_latest['FFMI'] = df_latest.apply(calcular_ffmi, axis=1)
-            df_latest_valid = df_latest[df_latest['FFMI'] > 0].copy()
+            df_latest_valid = df_latest[df_latest['FFMI'].notna() & df_latest['% Graso'].notna() & (df_latest['FFMI'] > 0)].copy()
 
             if not df_latest_valid.empty:
                 media_grasa = df_latest_valid['% Graso'].mean()
@@ -189,7 +223,7 @@ with tab_antro_res:
                     marker=dict(size=12, opacity=0.8, line=dict(width=1, color='DarkSlateGrey'))
                 )
 
-                # --- NUEVO: ZONA OBJETIVO ÉLITE ---
+                # --- BANDA ORIENTATIVA (JUGADOR DE CAMPO SENIOR) ---
                 fig_quad.add_shape(
                     type="rect",
                     x0=7.5, x1=10.0,
@@ -202,9 +236,9 @@ with tab_antro_res:
                 )
                 fig_quad.add_annotation(
                     x=8.75, y=23.3, 
-                    text="ZONA ÉLITE", 
+                    text="BANDA ORIENTATIVA", 
                     showarrow=False, 
-                    font=dict(color="green", size=12, weight="bold")
+                    font=dict(color="green", size=11, weight="bold")
                 )
 
                 # Líneas divisorias (Cuadrantes) usando la media del grupo filtrado
@@ -212,7 +246,7 @@ with tab_antro_res:
                 fig_quad.add_hline(y=media_ffmi, line_dash="dot", line_color="gray", opacity=0.7)
 
                 fig_quad.update_layout(
-                    xaxis_title="% Grasa (Faulkner)",
+                    xaxis_title="% Grasa (Ref. Faulkner)",
                     yaxis_title="FFMI (Índice de Masa Magra)",
                     height=550,
                     margin=dict(l=20, r=20, t=40, b=20),
@@ -228,62 +262,72 @@ with tab_antro_res:
 
                 st.plotly_chart(fig_quad, use_container_width=True, key="antro_quadrant")
             else:
-                st.info("No hay suficientes datos válidos (peso y altura en la plantilla) para generar el cuadrante.")
+                st.info("No hay suficientes datos válidos con pliegues y altura en la plantilla para generar el cuadrante.")
 
             st.markdown("---")
-            st.markdown("#### :material/insights: Evolución Mensual: Peso y % Graso")
+            st.markdown("#### :material/insights: Evolución Cronológica (Año-Mes): Peso, Pliegues y % Graso")
             
-            meses_temporada = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
-            df_evo = df_filt_clean.groupby('Mes')[['Peso', '% Graso', 'Kg Magros']].mean().reindex(meses_temporada).reset_index()
+            orden_am_filt = sorted(df_filt_clean['Anio_Mes'].dropna().unique().tolist())
+            df_evo = df_filt_clean.groupby('Anio_Mes')[['Peso', 'Suma_Pliegues', '% Graso', 'Kg Magros']].mean().reindex(orden_am_filt).reset_index()
             
-            cg_peso, cg_grasa = st.columns(2)
+            cg_peso, cg_plieg, cg_grasa = st.columns(3)
             with cg_peso:
-                fig_peso = px.bar(df_evo, x='Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8'])
-                fig_peso.update_yaxes(range=[60, 100])
-                fig_peso.update_xaxes(categoryorder='array', categoryarray=meses_temporada)
+                fig_peso = px.bar(df_evo, x='Anio_Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8'])
+                r_peso = _rango_y_dinamico(df_evo['Peso'], margen_min=3.0, margen_pct=0.25, piso=30.0)
+                if r_peso: fig_peso.update_yaxes(range=r_peso)
+                fig_peso.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes")
                 fig_peso.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_peso, use_container_width=True, key="res_peso")
             
+            with cg_plieg:
+                fig_plieg = px.bar(df_evo, x='Anio_Mes', y='Suma_Pliegues', title="Evolución ∑ 4 Pliegues (mm)", color_discrete_sequence=['#f59e0b'])
+                r_plieg = _rango_y_dinamico(df_evo['Suma_Pliegues'], margen_min=4.0, margen_pct=0.20, piso=0.0)
+                if r_plieg: fig_plieg.update_yaxes(range=r_plieg)
+                fig_plieg.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes")
+                fig_plieg.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                st.plotly_chart(fig_plieg, use_container_width=True, key="res_pliegues")
+
             with cg_grasa:
-                fig_grasa = px.bar(df_evo, x='Mes', y='% Graso', title="Evolución % Graso", color_discrete_sequence=['#ff4b4b'])
-                fig_grasa.update_yaxes(range=[8, 13])
-                fig_grasa.update_xaxes(categoryorder='array', categoryarray=meses_temporada)
+                fig_grasa = px.bar(df_evo, x='Anio_Mes', y='% Graso', title="Evolución % Graso (Ref. Faulkner)", color_discrete_sequence=['#ff4b4b'])
+                r_grasa = _rango_y_dinamico(df_evo['% Graso'], margen_min=1.0, margen_pct=0.20, piso=0.0)
+                if r_grasa: fig_grasa.update_yaxes(range=r_grasa)
+                fig_grasa.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes")
                 fig_grasa.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_grasa, use_container_width=True, key="res_grasa")
 
             st.markdown("---")
             st.markdown("#### :material/straighten: Evolución de Perímetros")
-            df_evo_per = df_filt_clean.groupby('Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(meses_temporada).reset_index()
+            df_evo_per = df_filt_clean.groupby('Anio_Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(orden_am_filt).reset_index()
 
             cp1, cp2 = st.columns(2)
             with cp1:
                 fig_p1 = go.Figure()
-                fig_p1.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Pecho'], name='Pecho', mode='lines+markers', connectgaps=True))
-                fig_p1.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Biceps_D'], name='Bíceps D', mode='lines+markers', connectgaps=True))
-                fig_p1.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Biceps_I'], name='Bíceps I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p1.update_layout(title="Pecho y Bíceps", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p1.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Pecho'], name='Pecho', mode='lines+markers', connectgaps=True))
+                fig_p1.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Biceps_D'], name='Bíceps D', mode='lines+markers', connectgaps=True))
+                fig_p1.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Biceps_I'], name='Bíceps I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p1.update_layout(title="Pecho y Bíceps", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p1, use_container_width=True, key="res_per_1")
                 
             with cp2:
                 fig_p2 = go.Figure()
-                fig_p2.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Cintura'], name='Cintura', mode='lines+markers', connectgaps=True))
-                fig_p2.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Cadera'], name='Cadera', mode='lines+markers', connectgaps=True))
-                fig_p2.update_layout(title="Cintura y Cadera", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p2.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Cintura'], name='Cintura', mode='lines+markers', connectgaps=True))
+                fig_p2.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Cadera'], name='Cadera', mode='lines+markers', connectgaps=True))
+                fig_p2.update_layout(title="Cintura y Cadera", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p2, use_container_width=True, key="res_per_2")
 
             cp3, cp4 = st.columns(2)
             with cp3:
                 fig_p3 = go.Figure()
-                fig_p3.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Muslo_D'], name='Muslo D', mode='lines+markers', connectgaps=True))
-                fig_p3.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Muslo_I'], name='Muslo I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p3.update_layout(title="Muslo (D/I)", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p3.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Muslo_D'], name='Muslo D', mode='lines+markers', connectgaps=True))
+                fig_p3.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Muslo_I'], name='Muslo I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p3.update_layout(title="Muslo (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p3, use_container_width=True, key="res_per_3")
                 
             with cp4:
                 fig_p4 = go.Figure()
-                fig_p4.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Pierna_D'], name='Pierna D', mode='lines+markers', connectgaps=True))
-                fig_p4.add_trace(go.Scatter(x=df_evo_per['Mes'], y=df_evo_per['Per_Pierna_I'], name='Pierna I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p4.update_layout(title="Pierna (D/I)", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p4.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Pierna_D'], name='Pierna D', mode='lines+markers', connectgaps=True))
+                fig_p4.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Pierna_I'], name='Pierna I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p4.update_layout(title="Pierna (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p4, use_container_width=True, key="res_per_4")
 
 with tab_antro_jug:
@@ -317,30 +361,78 @@ with tab_antro_jug:
         st.markdown("---")
         
         df_antro = st.session_state.df_antropometria.copy()
-        df_antro['fecha_dt'] = pd.to_datetime(df_antro['fecha'])
-        df_jug_antro = df_antro[df_antro['jugador'] == jugador_seleccionado].sort_values('fecha_dt', ascending=False)
+        df_antro, _ = _agregar_anio_mes(df_antro)
+        df_jug_antro = df_antro[df_antro['jugador'] == jugador_seleccionado].sort_values('fecha_dt', ascending=False).copy()
         
         if df_jug_antro.empty:
             st.warning(f"No hay registros antropométricos para {jugador_seleccionado}.")
         else:
-            df_jug_antro['Suma_Pliegues'] = df_jug_antro['P_Tricipital'] + df_jug_antro['P_Subescapular'] + df_jug_antro['P_Suprailiaco'] + df_jug_antro['P_Abdominal']
-            df_jug_antro['% Graso'] = (df_jug_antro['Suma_Pliegues'] * 0.1537) + 5.783
-            df_jug_antro['Kg Magros'] = df_jug_antro['Peso'] - (df_jug_antro['Peso'] * (df_jug_antro['% Graso'] / 100))
-            
+            df_jug_antro = _calcular_composicion_faulkner(df_jug_antro)
             ultimo_pesaje = df_jug_antro.iloc[0]
+
+            def _num_o_nan(val):
+                if val is None or pd.isna(val):
+                    return np.nan
+                num = safe_float(val)
+                return num if num > 0 else np.nan
+
+            def _construir_fig_cuadrante_indiv(j_nom, pos_nom, grasa_v, ffmi_v):
+                if pd.isna(grasa_v) or pd.isna(ffmi_v) or ffmi_v <= 0:
+                    return None
+                df_q = pd.DataFrame({
+                    'jugador': [j_nom],
+                    '% Graso': [grasa_v],
+                    'FFMI': [ffmi_v],
+                    'POS': [pos_nom or 'Desconocida']
+                })
+                fig_q = px.scatter(
+                    df_q, x='% Graso', y='FFMI', color='POS', text='jugador',
+                    color_discrete_map={"POR": "gray", "DEF": "#00b4d8", "MED": "#28a745", "ATA": "#ff4b4b"}
+                )
+                fig_q.update_traces(textposition='top center', marker=dict(size=16, opacity=0.9, line=dict(width=2, color='DarkSlateGrey')))
+                fig_q.add_shape(type="rect", x0=7.5, x1=10.0, y0=20.0, y1=23.0, fillcolor="green", opacity=0.15, line_width=2, line_color="green", layer="below")
+                fig_q.add_annotation(x=8.75, y=23.3, text="BANDA ORIENTATIVA", showarrow=False, font=dict(color="green", size=11, weight="bold"))
+                fig_q.add_vline(x=10.0, line_dash="dot", line_color="gray", opacity=0.7)
+                fig_q.add_hline(y=20.0, line_dash="dot", line_color="gray", opacity=0.7)
+                fig_q.update_layout(
+                    title="Posición en el Cuadrante Corporal (Ref. Orientativa)",
+                    xaxis_title="% Grasa (Ref. Faulkner)", yaxis_title="FFMI (Índice de Masa Magra)",
+                    xaxis=dict(range=[min(5.0, grasa_v - 2), max(15.0, grasa_v + 2)]),
+                    yaxis=dict(range=[min(17.0, ffmi_v - 1), max(24.0, ffmi_v + 1)]),
+                    margin=dict(l=20, r=20, t=40, b=20),
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)"
+                )
+                return fig_q
+
+            def _anadir_asimetrias_df(df_in):
+                df_res = df_in.copy()
+                for part, col_d, col_i in [('Bíceps', 'Per_Biceps_D', 'Per_Biceps_I'),
+                                           ('Muslo', 'Per_Muslo_D', 'Per_Muslo_I'),
+                                           ('Pierna', 'Per_Pierna_D', 'Per_Pierna_I')]:
+                    val_d = pd.to_numeric(df_res[col_d], errors='coerce')
+                    val_i = pd.to_numeric(df_res[col_i], errors='coerce')
+                    ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0) & (val_i > 0)
+                    df_res[f'Asimetría {part}'] = np.where(
+                        ambos_validos,
+                        (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100,
+                        np.nan
+                    )
+                return df_res
             
-            # --- NUEVO: KPIs EN TARJETAS Y TÍTULOS MODIFICADOS ---
+            # --- KPIs EN TARJETAS ---
             with st.container(border=True):
-                st.markdown(f"#### :material/scale: Análisis Estructural y Objetivos ({ultimo_pesaje['fecha']})")
+                st.markdown(f"#### :material/scale: Análisis Estructural y Referencias ({ultimo_pesaje['fecha']})")
                 
-                peso_actual = safe_float(ultimo_pesaje['Peso'])
-                grasa_actual = safe_float(ultimo_pesaje['% Graso'])
-                masa_magra_actual = safe_float(ultimo_pesaje['Kg Magros'])
+                peso_actual = _num_o_nan(ultimo_pesaje['Peso'])
+                pliegues_actual = _num_o_nan(ultimo_pesaje['Suma_Pliegues'])
+                grasa_actual = _num_o_nan(ultimo_pesaje['% Graso'])
+                masa_magra_actual = _num_o_nan(ultimo_pesaje['Kg Magros'])
                 altura_cm = safe_float(jugador_datos.get('altura', 175)) if jugador_datos else 175
                 altura_m = altura_cm / 100.0
                 
-                ffmi_actual = masa_magra_actual / (altura_m ** 2) if altura_m > 0 else 21.0
-                ffmi_base = min(max(ffmi_actual, 20.0), 23.0)
+                ffmi_actual = (masa_magra_actual / (altura_m ** 2)) if (altura_m > 0 and pd.notna(masa_magra_actual)) else np.nan
+                ffmi_base = min(max(ffmi_actual, 20.0), 23.0) if pd.notna(ffmi_actual) else 21.5
                 ffmi_min = max(20.0, ffmi_base - 0.3)
                 ffmi_max = min(23.0, ffmi_base + 0.3)
                 grasa_min, grasa_max = 8.0, 9.5
@@ -348,15 +440,17 @@ with tab_antro_jug:
                 peso_min = (ffmi_min * (altura_m ** 2)) / (1 - (grasa_min / 100))
                 peso_max = (ffmi_max * (altura_m ** 2)) / (1 - (grasa_max / 100))
                 
-                def evaluar_objetivo(actual, v_min, v_max, unidad):
+                def evaluar_objetivo(actual, v_min, v_max, unidad, msg_na="Sin pliegues"):
+                    if pd.isna(actual):
+                        return f"<span style='color:#94a3b8;'>{msg_na}</span>"
                     if actual < v_min:
                         return f"<span style='color:#f59e0b;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>warning</span> Faltan {v_min - actual:.1f} {unidad}</span>"
                     elif actual > v_max:
                         return f"<span style='color:#ef4444;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>error</span> Sobran {actual - v_max:.1f} {unidad}</span>"
                     return "<span style='color:#10b981;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>check_circle</span> En rango</span>"
 
-                est_peso = evaluar_objetivo(peso_actual, peso_min, peso_max, "kg")
-                est_grasa = evaluar_objetivo(grasa_actual, grasa_min, grasa_max, "%")
+                est_peso = evaluar_objetivo(peso_actual, peso_min, peso_max, "kg", msg_na="Sin datos")
+                est_grasa = evaluar_objetivo(grasa_actual, grasa_min, grasa_max, "%", msg_na="Sin pliegues")
                 
                 def render_recomendacion(titulo, v_min, v_max, unidad, estado_html):
                     return f"""
@@ -368,13 +462,14 @@ with tab_antro_jug:
                     """
                 
                 k1, k2, k3, k4, r1, r2 = st.columns([1, 1, 1, 1, 1.5, 1.5])
-                with k1: render_kpi_elite("Peso", f"{ultimo_pesaje['Peso']:.1f} kg", color_borde="#00b4d8")
-                with k2: render_kpi_elite("% Graso", f"{ultimo_pesaje['% Graso']:.2f} %", color_borde="#ff4b4b")
-                with k3: render_kpi_elite("Magra", f"{ultimo_pesaje['Kg Magros']:.1f} kg", color_borde="#10b981")
-                with k4: render_kpi_elite("Pliegues", f"{ultimo_pesaje['Suma_Pliegues']:.1f} mm", color_borde="#f59e0b")
+                with k1: render_kpi_elite("Peso", f"{peso_actual:.1f} kg" if pd.notna(peso_actual) else "-", color_borde="#00b4d8")
+                with k2: render_kpi_elite("∑ 4 Pliegues", f"{pliegues_actual:.1f} mm" if pd.notna(pliegues_actual) else "-", color_borde="#f59e0b")
+                with k3: render_kpi_elite("Magra", f"{masa_magra_actual:.1f} kg" if pd.notna(masa_magra_actual) else "-", color_borde="#10b981")
+                with k4: render_kpi_elite("% Graso (Faulk.)", f"{grasa_actual:.2f} %" if pd.notna(grasa_actual) else "-", color_borde="#ff4b4b")
                 
-                with r1: st.markdown(render_recomendacion("Ideal Peso", peso_min, peso_max, "kg", est_peso), unsafe_allow_html=True)
-                with r2: st.markdown(render_recomendacion("Ideal Grasa", grasa_min, grasa_max, "%", est_grasa), unsafe_allow_html=True)
+                with r1: st.markdown(render_recomendacion("Ref. Peso (Campo Senior)", peso_min, peso_max, "kg", est_peso), unsafe_allow_html=True)
+                with r2: st.markdown(render_recomendacion("Ref. Grasa (Campo Senior)", grasa_min, grasa_max, "%", est_grasa), unsafe_allow_html=True)
+                st.caption("Indicador directo principal: Sumatorio de 4 pliegues (mm). Banda orientativa de % Graso / FFMI pensada para jugadores de campo senior; varía en porteros y categorías formativas.")
 
             with st.container(border=True):
                 st.markdown("#### :material/straighten: Perímetros y Asimetrías")
@@ -393,82 +488,78 @@ with tab_antro_jug:
                 with p6: render_kpi_perimetro_doble("Bíceps", ultimo_valido['Per_Biceps_D'], ultimo_valido['Per_Biceps_I'])
             
             st.markdown("---")
-            st.markdown("#### :material/insights: Evolución Histórica: Peso y % Graso")
+            st.markdown("#### :material/insights: Evolución Histórica (Año-Mes): Peso, Pliegues y % Graso")
             
-            df_jug_antro_clean = df_jug_antro.replace({'Suma_Pliegues': 0, 'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
-            df_jug_antro_clean['Mes_Num'] = df_jug_antro_clean['fecha_dt'].dt.month
-            df_jug_antro_clean['Mes'] = df_jug_antro_clean['Mes_Num'].map(meses_esp)
+            df_jug_antro_clean = df_jug_antro.replace({'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
+            orden_am_j = sorted(df_jug_antro_clean['Anio_Mes'].dropna().unique().tolist())
+            df_evo_jug = df_jug_antro_clean.groupby('Anio_Mes')[['Peso', 'Suma_Pliegues', '% Graso']].mean().reindex(orden_am_j).reset_index()
             
-            meses_temporada = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
-            df_evo_jug = df_jug_antro_clean.groupby('Mes')[['Peso', '% Graso']].mean().reindex(meses_temporada).reset_index()
-            
-            cg_peso_j, cg_grasa_j = st.columns(2)
+            cg_peso_j, cg_plieg_j, cg_grasa_j = st.columns(3)
             with cg_peso_j:
-                fig_peso_j = px.bar(df_evo_jug, x='Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8'])
-                fig_peso_j.update_yaxes(range=[60, 100])
-                fig_peso_j.update_xaxes(categoryorder='array', categoryarray=meses_temporada)
+                fig_peso_j = px.bar(df_evo_jug, x='Anio_Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8'])
+                r_peso_j = _rango_y_dinamico(df_evo_jug['Peso'], margen_min=3.0, margen_pct=0.25, piso=30.0)
+                if r_peso_j: fig_peso_j.update_yaxes(range=r_peso_j)
+                fig_peso_j.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes")
                 fig_peso_j.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_peso_j, use_container_width=True, key=f"jug_peso_{jugador_seleccionado}")
+
+            with cg_plieg_j:
+                fig_plieg_j = px.bar(df_evo_jug, x='Anio_Mes', y='Suma_Pliegues', title="Evolución ∑ 4 Pliegues (mm)", color_discrete_sequence=['#f59e0b'])
+                r_plieg_j = _rango_y_dinamico(df_evo_jug['Suma_Pliegues'], margen_min=4.0, margen_pct=0.20, piso=0.0)
+                if r_plieg_j: fig_plieg_j.update_yaxes(range=r_plieg_j)
+                fig_plieg_j.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes")
+                fig_plieg_j.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                st.plotly_chart(fig_plieg_j, use_container_width=True, key=f"jug_plieg_{jugador_seleccionado}")
                 
             with cg_grasa_j:
-                fig_grasa_j = px.bar(df_evo_jug, x='Mes', y='% Graso', title="Evolución % Graso", color_discrete_sequence=['#ff4b4b'])
-                fig_grasa_j.update_yaxes(range=[7, 15])
-                fig_grasa_j.update_xaxes(categoryorder='array', categoryarray=meses_temporada)
+                fig_grasa_j = px.bar(df_evo_jug, x='Anio_Mes', y='% Graso', title="Evolución % Graso (Ref. Faulkner)", color_discrete_sequence=['#ff4b4b'])
+                r_grasa_j = _rango_y_dinamico(df_evo_jug['% Graso'], margen_min=1.0, margen_pct=0.20, piso=0.0)
+                if r_grasa_j: fig_grasa_j.update_yaxes(range=r_grasa_j)
+                fig_grasa_j.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes")
                 fig_grasa_j.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_grasa_j, use_container_width=True, key=f"jug_grasa_{jugador_seleccionado}")
 
             st.markdown("---")
             st.markdown("#### :material/straighten: Evolución Histórica de Perímetros")
-            df_evo_per_j = df_jug_antro_clean.groupby('Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(meses_temporada).reset_index()
+            df_evo_per_j = df_jug_antro_clean.groupby('Anio_Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(orden_am_j).reset_index()
 
             cp1_j, cp2_j = st.columns(2)
             with cp1_j:
                 fig_p1_j = go.Figure()
-                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Pecho'], name='Pecho', mode='lines+markers', connectgaps=True))
-                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Biceps_D'], name='Bíceps D', mode='lines+markers', connectgaps=True))
-                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Biceps_I'], name='Bíceps I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p1_j.update_layout(title="Pecho y Bíceps", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Pecho'], name='Pecho', mode='lines+markers', connectgaps=True))
+                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Biceps_D'], name='Bíceps D', mode='lines+markers', connectgaps=True))
+                fig_p1_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Biceps_I'], name='Bíceps I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p1_j.update_layout(title="Pecho y Bíceps", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p1_j, use_container_width=True, key=f"jug_per1_{jugador_seleccionado}")
                 
             with cp2_j:
                 fig_p2_j = go.Figure()
-                fig_p2_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Cintura'], name='Cintura', mode='lines+markers', connectgaps=True))
-                fig_p2_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Cadera'], name='Cadera', mode='lines+markers', connectgaps=True))
-                fig_p2_j.update_layout(title="Cintura y Cadera", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p2_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Cintura'], name='Cintura', mode='lines+markers', connectgaps=True))
+                fig_p2_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Cadera'], name='Cadera', mode='lines+markers', connectgaps=True))
+                fig_p2_j.update_layout(title="Cintura y Cadera", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p2_j, use_container_width=True, key=f"jug_per2_{jugador_seleccionado}")
 
             cp3_j, cp4_j = st.columns(2)
             with cp3_j:
                 fig_p3_j = go.Figure()
-                fig_p3_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Muslo_D'], name='Muslo D', mode='lines+markers', connectgaps=True))
-                fig_p3_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Muslo_I'], name='Muslo I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p3_j.update_layout(title="Muslo (D/I)", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p3_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Muslo_D'], name='Muslo D', mode='lines+markers', connectgaps=True))
+                fig_p3_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Muslo_I'], name='Muslo I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p3_j.update_layout(title="Muslo (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p3_j, use_container_width=True, key=f"jug_per3_{jugador_seleccionado}")
                 
             with cp4_j:
                 fig_p4_j = go.Figure()
-                fig_p4_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Pierna_D'], name='Pierna D', mode='lines+markers', connectgaps=True))
-                fig_p4_j.add_trace(go.Scatter(x=df_evo_per_j['Mes'], y=df_evo_per_j['Per_Pierna_I'], name='Pierna I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
-                fig_p4_j.update_layout(title="Pierna (D/I)", xaxis=dict(categoryorder='array', categoryarray=meses_temporada), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+                fig_p4_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Pierna_D'], name='Pierna D', mode='lines+markers', connectgaps=True))
+                fig_p4_j.add_trace(go.Scatter(x=df_evo_per_j['Anio_Mes'], y=df_evo_per_j['Per_Pierna_I'], name='Pierna I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
+                fig_p4_j.update_layout(title="Pierna (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_j, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p4_j, use_container_width=True, key=f"jug_per4_{jugador_seleccionado}")
 
             st.markdown("#### :material/list_alt: Historial Completo")
             
-            # Calcular asimetrías porcentuales para la tabla
-            for part, col_d, col_i in [('Bíceps', 'Per_Biceps_D', 'Per_Biceps_I'), 
-                                       ('Muslo', 'Per_Muslo_D', 'Per_Muslo_I'), 
-                                       ('Pierna', 'Per_Pierna_D', 'Per_Pierna_I')]:
-                val_d = pd.to_numeric(df_jug_antro[col_d], errors='coerce')
-                val_i = pd.to_numeric(df_jug_antro[col_i], errors='coerce')
-                ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0) & (val_i > 0)
-                df_jug_antro[f'Asimetría {part}'] = np.where(
-                    ambos_validos,
-                    (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100,
-                    np.nan
-                )
+            df_jug_antro = _anadir_asimetrias_df(df_jug_antro)
             
             columnas_mostrar = [
-                'fecha', 'Peso', '% Graso', 'Kg Magros', 'Suma_Pliegues', 
+                'fecha', 'Peso', 'Suma_Pliegues', '% Graso', 'Kg Magros', 
                 'Per_Pecho', 'Per_Cintura', 'Per_Cadera', 
                 'Per_Biceps_D', 'Per_Biceps_I', 'Asimetría Bíceps', 
                 'Per_Muslo_D', 'Per_Muslo_I', 'Asimetría Muslo', 
@@ -493,14 +584,13 @@ with tab_antro_jug:
             # Renombramos las columnas y preparamos el DataFrame final
             df_historial = df_jug_antro[columnas_mostrar].rename(columns=nombres_columnas)
             
-            # --- NUEVO: Formateo condicional para ausencias de datos ("-") ---
+            # --- Formateo condicional para ausencias de datos ("-") ---
             cols_perimetros = ['P. Pecho', 'P. Cintura', 'P. Cadera', 'P. Bíceps D', 'P. Bíceps I', 'P. Muslo D', 'P. Muslo I', 'P. Pierna D', 'P. Pierna I']
             cols_asimetrias = ['Asimetría Bíceps', 'Asimetría Muslo', 'Asimetría Pierna']
             
-           # 1. Los 0.0 en perímetros significan que no se midió, los pasamos a NaN
+            # Los 0.0 en perímetros significan que no se midió, los pasamos a NaN
             df_historial[cols_perimetros] = df_historial[cols_perimetros].replace(0.0, np.nan)
             
-            # Formateos condicionales y aplicación del estilo de Élite
             format_dict = {}
             def formater_0_dec(val):
                 if pd.isna(val) or val == "" or val == "-": return "-"
@@ -551,42 +641,15 @@ with tab_antro_jug:
                 'Biceps': calc_asim_str_jug(ultimo_valido['Per_Biceps_D'], ultimo_valido['Per_Biceps_I'])
             }
             
-            # --- NUEVO: CREACIÓN DEL CUADRANTE INDIVIDUAL PARA EL PDF ---
-            df_quad_indiv = pd.DataFrame({
-                'jugador': [jugador_seleccionado],
-                '% Graso': [grasa_actual],
-                'FFMI': [ffmi_actual],
-                'POS': [jugador_datos.get('pos_1', jugador_datos.get('POS', '')) if jugador_datos else 'Desconocida']
-            })
-
-            fig_quad_j = px.scatter(
-                df_quad_indiv, x='% Graso', y='FFMI', color='POS', text='jugador',
-                color_discrete_map={"POR": "gray", "DEF": "#00b4d8", "MED": "#28a745", "ATA": "#ff4b4b"}
-            )
-            fig_quad_j.update_traces(textposition='top center', marker=dict(size=16, opacity=0.9, line=dict(width=2, color='DarkSlateGrey')))
-            
-            # Zona Élite y Cuadrantes
-            fig_quad_j.add_shape(type="rect", x0=7.5, x1=10.0, y0=20.0, y1=23.0, fillcolor="green", opacity=0.15, line_width=2, line_color="green", layer="below")
-            fig_quad_j.add_annotation(x=8.75, y=23.3, text="ZONA ÉLITE", showarrow=False, font=dict(color="green", size=12, weight="bold"))
-            fig_quad_j.add_vline(x=10.0, line_dash="dot", line_color="gray", opacity=0.7)
-            fig_quad_j.add_hline(y=20.0, line_dash="dot", line_color="gray", opacity=0.7)
-            
-            fig_quad_j.update_layout(
-                title="Posición en el Cuadrante Élite Corporal",
-                xaxis_title="% Grasa (Faulkner)", yaxis_title="FFMI (Índice de Masa Magra)",
-                xaxis=dict(range=[min(5.0, grasa_actual-2), max(15.0, grasa_actual+2)]),
-                yaxis=dict(range=[min(17.0, ffmi_actual-1), max(24.0, ffmi_actual+1)]),
-                margin=dict(l=20, r=20, t=40, b=20),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)"
-            )
+            pos_indiv_j = jugador_datos.get('pos_1', jugador_datos.get('POS', '')) if jugador_datos else 'Desconocida'
+            fig_quad_j = _construir_fig_cuadrante_indiv(jugador_seleccionado, pos_indiv_j, grasa_actual, ffmi_actual)
 
             # --- DICCIONARIO DE GRÁFICOS ACTUALIZADO ---
             dict_figs_jug = {
                 'peso': fig_peso_j, 'grasa': fig_grasa_j,
                 'per1': fig_p1_j, 'per2': fig_p2_j,
                 'per3': fig_p3_j, 'per4': fig_p4_j,
-                'quadrante': fig_quad_j  # Añadimos el nuevo gráfico
+                'quadrante': fig_quad_j
             }
             # ==========================================
             # 1. DESCARGA INDIVIDUAL
@@ -598,7 +661,12 @@ with tab_antro_jug:
                 if st.button(":material/picture_as_pdf: Generar PDF Antropométrico", use_container_width=True):
                     with st.spinner("Procesando gráficos y compilando PDF..."):
                         jugador_info = f"{jugador_datos.get('pos_1', jugador_datos.get('POS', ''))} | Edad: {jugador_datos.get('edad', '-')} | Altura: {jugador_datos.get('altura', '-')} cm" if jugador_datos else ""
-                        kpis_pes = {'Peso': f"{ultimo_pesaje['Peso']:.1f} kg", 'Grasa': f"{ultimo_pesaje['% Graso']:.2f} %", 'Magra': f"{ultimo_pesaje['Kg Magros']:.1f} kg", 'Pliegues': f"{ultimo_pesaje['Suma_Pliegues']:.1f} mm"}
+                        kpis_pes = {
+                            'Peso': f"{peso_actual:.1f} kg" if pd.notna(peso_actual) else "-",
+                            'Grasa': f"{grasa_actual:.2f} %" if pd.notna(grasa_actual) else "-",
+                            'Magra': f"{masa_magra_actual:.1f} kg" if pd.notna(masa_magra_actual) else "-",
+                            'Pliegues': f"{pliegues_actual:.1f} mm" if pd.notna(pliegues_actual) else "-"
+                        }
                         
                         escudo_b64 = st.session_state.get("escudo_equipo")
                         foto_b64 = jugador_datos.get("foto") if jugador_datos else None
@@ -644,14 +712,16 @@ with tab_antro_jug:
                             jug_masivo = p["JUGADOR"]
                             st.write(f"Procesando datos de {jug_masivo}...")
                             
-                            df_jug_masivo = df_antro[df_antro['jugador'] == jug_masivo].sort_values('fecha_dt', ascending=False)
+                            df_jug_masivo = df_antro[df_antro['jugador'] == jug_masivo].sort_values('fecha_dt', ascending=False).copy()
                             
                             if not df_jug_masivo.empty:
-                                df_jug_masivo['Suma_Pliegues'] = df_jug_masivo['P_Tricipital'] + df_jug_masivo['P_Subescapular'] + df_jug_masivo['P_Suprailiaco'] + df_jug_masivo['P_Abdominal']
-                                df_jug_masivo['% Graso'] = (df_jug_masivo['Suma_Pliegues'] * 0.1537) + 5.783
-                                df_jug_masivo['Kg Magros'] = df_jug_masivo['Peso'] - (df_jug_masivo['Peso'] * (df_jug_masivo['% Graso'] / 100))
-                                
+                                df_jug_masivo = _calcular_composicion_faulkner(df_jug_masivo)
                                 ult_pesaje = df_jug_masivo.iloc[0]
+
+                                p_act_m = _num_o_nan(ult_pesaje['Peso'])
+                                pl_act_m = _num_o_nan(ult_pesaje['Suma_Pliegues'])
+                                gr_act_m = _num_o_nan(ult_pesaje['% Graso'])
+                                mg_act_m = _num_o_nan(ult_pesaje['Kg Magros'])
                                 
                                 ult_valido = {}
                                 for col in para_buscar:
@@ -662,7 +732,12 @@ with tab_antro_jug:
                                 p_pierna = (ult_valido['Per_Pierna_D'] + ult_valido['Per_Pierna_I']) / 2 if (ult_valido['Per_Pierna_D']>0 and ult_valido['Per_Pierna_I']>0) else ult_valido['Per_Pierna_D'] or ult_valido['Per_Pierna_I']
                                 p_biceps = (ult_valido['Per_Biceps_D'] + ult_valido['Per_Biceps_I']) / 2 if (ult_valido['Per_Biceps_D']>0 and ult_valido['Per_Biceps_I']>0) else ult_valido['Per_Biceps_D'] or ult_valido['Per_Biceps_I']
 
-                                kpis_pes_m = {'Peso': f"{ult_pesaje['Peso']:.1f} kg", 'Grasa': f"{ult_pesaje['% Graso']:.2f} %", 'Magra': f"{ult_pesaje['Kg Magros']:.1f} kg", 'Pliegues': f"{ult_pesaje['Suma_Pliegues']:.1f} mm"}
+                                kpis_pes_m = {
+                                    'Peso': f"{p_act_m:.1f} kg" if pd.notna(p_act_m) else "-",
+                                    'Grasa': f"{gr_act_m:.2f} %" if pd.notna(gr_act_m) else "-",
+                                    'Magra': f"{mg_act_m:.1f} kg" if pd.notna(mg_act_m) else "-",
+                                    'Pliegues': f"{pl_act_m:.1f} mm" if pd.notna(pl_act_m) else "-"
+                                }
                                 kpis_per_m = {
                                     'Pecho': f"{ult_valido['Per_Pecho']:.1f} cm" if ult_valido['Per_Pecho'] > 0 else "-",
                                     'Cintura': f"{ult_valido['Per_Cintura']:.1f} cm" if ult_valido['Per_Cintura'] > 0 else "-",
@@ -677,68 +752,43 @@ with tab_antro_jug:
                                     'Biceps': calc_asim_str_jug(ult_valido['Per_Biceps_D'], ult_valido['Per_Biceps_I'])
                                 }
                                 
-                                df_cl = df_jug_masivo.replace({'Suma_Pliegues': 0, 'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
-                                df_cl['Mes_Num'] = df_cl['fecha_dt'].dt.month
-                                df_cl['Mes'] = df_cl['Mes_Num'].map(meses_esp)
-                                df_evo_m = df_cl.groupby('Mes')[['Peso', '% Graso']].mean().reindex(meses_temporada).reset_index()
-                                df_per_m = df_cl.groupby('Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(meses_temporada).reset_index()
+                                df_cl = df_jug_masivo.replace({'Per_Pecho': 0, 'Per_Cintura': 0, 'Per_Cadera': 0, 'Per_Muslo_D': 0, 'Per_Muslo_I': 0, 'Per_Pierna_D': 0, 'Per_Pierna_I': 0, 'Per_Biceps_D': 0, 'Per_Biceps_I': 0}, np.nan)
+                                orden_am_m = sorted(df_cl['Anio_Mes'].dropna().unique().tolist())
+                                df_evo_m = df_cl.groupby('Anio_Mes')[['Peso', '% Graso']].mean().reindex(orden_am_m).reset_index()
+                                df_per_m = df_cl.groupby('Anio_Mes')[['Per_Pecho', 'Per_Cintura', 'Per_Cadera', 'Per_Muslo_D', 'Per_Muslo_I', 'Per_Pierna_D', 'Per_Pierna_I', 'Per_Biceps_D', 'Per_Biceps_I']].mean().reindex(orden_am_m).reset_index()
                                 
-                                fig_pm = px.bar(df_evo_m, x='Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8']).update_yaxes(range=[60, 100])
-                                fig_gm = px.bar(df_evo_m, x='Mes', y='% Graso', title="Evolución % Graso", color_discrete_sequence=['#ff4b4b']).update_yaxes(range=[7, 15])
-                                
-                                fig_per1_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Pecho'], name='Pecho')).add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Biceps_D'], name='Bíceps D')).add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Biceps_I'], name='Bíceps I', line=dict(dash='dash'))).update_layout(title="Pecho y Bíceps")
-                                fig_per2_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Cintura'], name='Cintura')).add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Cadera'], name='Cadera')).update_layout(title="Cintura y Cadera")
-                                fig_per3_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Muslo_D'], name='Muslo D')).add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Muslo_I'], name='Muslo I', line=dict(dash='dash'))).update_layout(title="Muslo (D/I)")
-                                fig_per4_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Pierna_D'], name='Pierna D')).add_trace(go.Scatter(x=df_per_m['Mes'], y=df_per_m['Per_Pierna_I'], name='Pierna I', line=dict(dash='dash'))).update_layout(title="Pierna (D/I)")
+                                fig_pm = px.bar(df_evo_m, x='Anio_Mes', y='Peso', title="Evolución Peso (kg)", color_discrete_sequence=['#00b4d8'])
+                                r_pm = _rango_y_dinamico(df_evo_m['Peso'], margen_min=3.0, margen_pct=0.25, piso=30.0)
+                                if r_pm: fig_pm.update_yaxes(range=r_pm)
+                                fig_pm.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes")
 
-                                # --- NUEVO: CUADRANTE INDIVIDUAL PARA EL ZIP MASIVO ---
+                                fig_gm = px.bar(df_evo_m, x='Anio_Mes', y='% Graso', title="Evolución % Graso (Ref. Faulkner)", color_discrete_sequence=['#ff4b4b'])
+                                r_gm = _rango_y_dinamico(df_evo_m['% Graso'], margen_min=1.0, margen_pct=0.20, piso=0.0)
+                                if r_gm: fig_gm.update_yaxes(range=r_gm)
+                                fig_gm.update_xaxes(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes")
+                                
+                                fig_per1_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Pecho'], name='Pecho', connectgaps=True)).add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Biceps_D'], name='Bíceps D', connectgaps=True)).add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Biceps_I'], name='Bíceps I', line=dict(dash='dash'), connectgaps=True)).update_layout(title="Pecho y Bíceps", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes"))
+                                fig_per2_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Cintura'], name='Cintura', connectgaps=True)).add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Cadera'], name='Cadera', connectgaps=True)).update_layout(title="Cintura y Cadera", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes"))
+                                fig_per3_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Muslo_D'], name='Muslo D', connectgaps=True)).add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Muslo_I'], name='Muslo I', line=dict(dash='dash'), connectgaps=True)).update_layout(title="Muslo (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes"))
+                                fig_per4_m = go.Figure().add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Pierna_D'], name='Pierna D', connectgaps=True)).add_trace(go.Scatter(x=df_per_m['Anio_Mes'], y=df_per_m['Per_Pierna_I'], name='Pierna I', line=dict(dash='dash'), connectgaps=True)).update_layout(title="Pierna (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_m, title="Año-Mes"))
+
+                                # --- CUADRANTE INDIVIDUAL PARA EL ZIP MASIVO ---
                                 altura_cm_m = safe_float(p.get('altura', 175))
                                 altura_m_m = altura_cm_m / 100.0
-                                grasa_actual_m = safe_float(ult_pesaje['% Graso'])
-                                masa_magra_actual_m = safe_float(ult_pesaje['Kg Magros'])
-                                ffmi_actual_m = masa_magra_actual_m / (altura_m_m ** 2) if altura_m_m > 0 else 21.0
+                                ffmi_actual_m = (mg_act_m / (altura_m_m ** 2)) if (altura_m_m > 0 and pd.notna(mg_act_m)) else np.nan
+                                fig_quad_m = _construir_fig_cuadrante_indiv(jug_masivo, p.get('pos_1', p.get('POS', '')), gr_act_m, ffmi_actual_m)
 
-                                df_quad_m = pd.DataFrame({
-                                    'jugador': [jug_masivo], '% Graso': [grasa_actual_m], 'FFMI': [ffmi_actual_m], 
-                                    'POS': [p.get('pos_1', p.get('POS', ''))]
-                                })
-
-                                fig_quad_m = px.scatter(
-                                    df_quad_m, x='% Graso', y='FFMI', color='POS', text='jugador',
-                                    color_discrete_map={"POR": "gray", "DEF": "#00b4d8", "MED": "#28a745", "ATA": "#ff4b4b"}
-                                )
-                                fig_quad_m.update_traces(textposition='top center', marker=dict(size=16, opacity=0.9, line=dict(width=2, color='DarkSlateGrey')))
-                                fig_quad_m.add_shape(type="rect", x0=7.5, x1=10.0, y0=20.0, y1=23.0, fillcolor="green", opacity=0.15, line_width=2, line_color="green", layer="below")
-                                fig_quad_m.add_annotation(x=8.75, y=23.3, text="ZONA ÉLITE", showarrow=False, font=dict(color="green", size=12, weight="bold"))
-                                fig_quad_m.add_vline(x=10.0, line_dash="dot", line_color="gray", opacity=0.7)
-                                fig_quad_m.add_hline(y=20.0, line_dash="dot", line_color="gray", opacity=0.7)
-                                fig_quad_m.update_layout(
-                                    title="Posición en el Cuadrante Élite Corporal", xaxis_title="% Grasa (Faulkner)", yaxis_title="FFMI (Índice de Masa Magra)",
-                                    xaxis=dict(range=[min(5.0, grasa_actual_m-2), max(15.0, grasa_actual_m+2)]),
-                                    yaxis=dict(range=[min(17.0, ffmi_actual_m-1), max(24.0, ffmi_actual_m+1)]),
-                                    margin=dict(l=20, r=20, t=40, b=20)
-                                )
-
-                                # --- DICCIONARIO ACTUALIZADO ZIP ---
                                 dict_figs_m = {
                                     'peso': fig_pm, 'grasa': fig_gm, 'per1': fig_per1_m, 
                                     'per2': fig_per2_m, 'per3': fig_per3_m, 'per4': fig_per4_m,
                                     'quadrante': fig_quad_m
                                 }
                                 
-                                for part, col_d, col_i in [('Bíceps', 'Per_Biceps_D', 'Per_Biceps_I'), ('Muslo', 'Per_Muslo_D', 'Per_Muslo_I'), ('Pierna', 'Per_Pierna_D', 'Per_Pierna_I')]:
-                                    val_d = pd.to_numeric(df_jug_masivo[col_d], errors='coerce')
-                                    val_i = pd.to_numeric(df_jug_masivo[col_i], errors='coerce')
-                                    ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0) & (val_i > 0)
-                                    df_jug_masivo[f'Asimetría {part}'] = np.where(
-                                        ambos_validos,
-                                        (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100,
-                                        np.nan
-                                    )
-                                
+                                df_jug_masivo = _anadir_asimetrias_df(df_jug_masivo)
                                 df_hist_m = df_jug_masivo[columnas_mostrar].rename(columns=nombres_columnas)
+                                df_hist_m[cols_perimetros] = df_hist_m[cols_perimetros].replace(0.0, np.nan)
                                 
-                                cols_numericas_m = ['Peso', '% Graso', 'Peso magro', 'Σ pliegues'] + cols_perimetros + cols_asimetrias
+                                cols_numericas_m = ['Peso', 'Σ pliegues', '% Graso', 'Peso magro'] + cols_perimetros + cols_asimetrias
                                 for col in cols_numericas_m:
                                     df_hist_m[col] = pd.to_numeric(df_hist_m[col], errors='coerce')
                                     df_hist_m[col] = df_hist_m[col].apply(lambda x: f"{float(x):.1f}" if pd.notna(x) else "-")

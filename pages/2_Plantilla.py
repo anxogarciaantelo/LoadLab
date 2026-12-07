@@ -482,9 +482,14 @@ else:
                     if df_jg.empty:
                         st.warning("No hay registros GPS para este filtro.")
                     else:
-                        min_gps_col = df_jg['MIN_GPS'] if 'MIN_GPS' in df_jg.columns else df_jg['MIN']
+                        if 'MIN_GPS' in df_jg.columns:
+                            min_gps_num = pd.to_numeric(df_jg['MIN_GPS'], errors='coerce').fillna(0.0)
+                            min_base = pd.to_numeric(df_jg['MIN'], errors='coerce').fillna(0.0)
+                            min_gps_col = pd.Series(np.where(min_gps_num > 0, min_gps_num, min_base), index=df_jg.index, dtype=float)
+                        else:
+                            min_gps_col = pd.to_numeric(df_jg['MIN'], errors='coerce').fillna(0.0).astype(float)
                         m_gps = df_jg[['DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'VMAX', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6']].mean()
-                        prom_min = min_gps_col.mean() if not min_gps_col.empty else 1.0
+                        prom_min = float(min_gps_col.mean()) if not min_gps_col.empty else 0.0
                         
                         cg1, cg2, cg3, cg4 = st.columns(4)
                         cg1.metric("DIS Total (km)", f"{m_gps['DIS']:.2f}")
@@ -571,34 +576,40 @@ else:
                     st.info("No hay datos antropométricos registrados.")
                 else:
                     df_aj = pd.DataFrame(ant_jug)
-                    df_aj['fecha_dt'] = pd.to_datetime(df_aj['fecha'])
-                    df_aj = df_aj.sort_values('fecha_dt', ascending=False)
-                    
-                    df_aj['Suma_Pliegues'] = df_aj['P_Tricipital'] + df_aj['P_Subescapular'] + df_aj['P_Suprailiaco'] + df_aj['P_Abdominal']
-                    df_aj['% Graso'] = (df_aj['Suma_Pliegues'] * 0.1537) + 5.783
-                    df_aj['Kg Magros'] = df_aj['Peso'] - (df_aj['Peso'] * (df_aj['% Graso'] / 100))
+                    df_aj['fecha_dt'] = pd.to_datetime(df_aj['fecha'], errors='coerce')
+                    df_aj = df_aj.sort_values('fecha_dt', ascending=False).copy()
+                    for col_a in ['Peso', 'P_Tricipital', 'P_Subescapular', 'P_Suprailiaco', 'P_Abdominal']:
+                        if col_a in df_aj.columns:
+                            df_aj[col_a] = pd.to_numeric(df_aj[col_a], errors='coerce').fillna(0.0)
+                        else:
+                            df_aj[col_a] = 0.0
+
+                    suma_raw = df_aj['P_Tricipital'] + df_aj['P_Subescapular'] + df_aj['P_Suprailiaco'] + df_aj['P_Abdominal']
+                    df_aj['Suma_Pliegues'] = np.where(suma_raw > 0, suma_raw, np.nan)
+                    df_aj['% Graso'] = np.where(suma_raw > 0, (suma_raw * 0.153) + 5.783, np.nan)
+                    df_aj['Peso'] = np.where(df_aj['Peso'] > 0, df_aj['Peso'], np.nan)
+                    df_aj['Kg Magros'] = np.where((suma_raw > 0) & pd.notna(df_aj['Peso']), df_aj['Peso'] * (1.0 - (df_aj['% Graso'] / 100.0)), np.nan)
                     
                     ultimo = df_aj.iloc[0]
                     st.markdown(f"#### :material/scale: Último Pesaje ({ultimo['fecha']})")
-                    ca1, ca2, ca3 = st.columns(3)
-                    ca1.metric("Peso", f"{ultimo['Peso']:.1f} kg")
-                    ca2.metric("% Graso (Faulkner)", f"{ultimo['% Graso']:.2f} %")
-                    ca3.metric("Masa Magra", f"{ultimo['Kg Magros']:.1f} kg")
+                    ca1, ca2, ca3, ca4 = st.columns(4)
+                    ca1.metric("Peso", f"{ultimo['Peso']:.1f} kg" if pd.notna(ultimo['Peso']) else "-")
+                    ca2.metric("∑ 4 Pliegues (Principal)", f"{ultimo['Suma_Pliegues']:.1f} mm" if pd.notna(ultimo['Suma_Pliegues']) else "-")
+                    ca3.metric("Masa Magra", f"{ultimo['Kg Magros']:.1f} kg" if pd.notna(ultimo['Kg Magros']) else "-")
+                    ca4.metric("% Graso (Ref. Faulkner)", f"{ultimo['% Graso']:.2f} %" if pd.notna(ultimo['% Graso']) else "-")
                     
-                    df_aj['Mes_Num'] = df_aj['fecha_dt'].dt.month
-                    df_aj['Mes'] = df_aj['Mes_Num'].map(meses_esp)
-                    
-                    meses_temporada = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
-                    df_evo_jug = df_aj.groupby('Mes')[['Peso', '% Graso']].mean().reindex(meses_temporada).reset_index()
+                    df_aj['Anio_Mes'] = df_aj['fecha_dt'].dt.strftime('%Y-%m')
+                    orden_am_pl = sorted(df_aj['Anio_Mes'].dropna().unique().tolist())
+                    df_evo_jug = df_aj.groupby('Anio_Mes')[['Peso', 'Suma_Pliegues', '% Graso']].mean().reindex(orden_am_pl).reset_index()
                     
                     fig_evo_jug = go.Figure()
-                    fig_evo_jug.add_trace(go.Bar(x=df_evo_jug['Mes'], y=df_evo_jug['Peso'], name="Peso (kg)", marker_color='#00b4d8'))
-                    fig_evo_jug.add_trace(go.Scatter(x=df_evo_jug['Mes'], y=df_evo_jug['% Graso'], name="% Graso", yaxis="y2", mode="lines+markers", line=dict(color="#ff4b4b", width=3)))
+                    fig_evo_jug.add_trace(go.Bar(x=df_evo_jug['Anio_Mes'], y=df_evo_jug['Peso'], name="Peso (kg)", marker_color='#00b4d8'))
+                    fig_evo_jug.add_trace(go.Scatter(x=df_evo_jug['Anio_Mes'], y=df_evo_jug['Suma_Pliegues'], name="∑ 4 Pliegues (mm)", yaxis="y2", mode="lines+markers", line=dict(color="#f59e0b", width=3), connectgaps=True))
                     fig_evo_jug.update_layout(
-                        title="Evolución Corporal", 
+                        title="Evolución Corporal (Año-Mes)", 
                         yaxis_title="Peso (kg)", 
-                        yaxis2=dict(title="% Grasa", overlaying="y", side="right"),
-                        xaxis=dict(categoryorder='array', categoryarray=meses_temporada)
+                        yaxis2=dict(title="∑ 4 Pliegues (mm)", overlaying="y", side="right"),
+                        xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_pl, title="Año-Mes")
                     )
                     st.plotly_chart(fig_evo_jug, use_container_width=True, key=f"jug_antro_{i}")
 
@@ -617,12 +628,12 @@ else:
                     st.markdown("##### :material/manage_search: Asimetrías Destacadas")
                     def get_asi_str(d, i):
                         d_v, i_v = safe_float(d), safe_float(i)
-                        if max(d_v, i_v) == 0: return "0%"
+                        if d_v <= 0 or i_v <= 0: return "-"
                         return f"{abs(d_v - i_v) / max(d_v, i_v) * 100:.1f}%"
                     
                     ca1, ca2, ca3 = st.columns(3)
                     ca1.metric("CMJ Unilateral", get_asi_str(v_latest.get('cmj_uni_d', 0), v_latest.get('cmj_uni_i', 0)))
                     ca2.metric("Iso Isquiosurales", get_asi_str(v_latest.get('iso_flx_d', 0), v_latest.get('iso_flx_i', 0)))
                     ca3.metric("Dorsiflexión Tobillo", get_asi_str(v_latest.get('mov_dorsi_d', 0), v_latest.get('mov_dorsi_i', 0)))
-                    st.caption("Visita el módulo de 'Valoraciones' en el menú lateral para ver su perfil F-V y gráficas evolutivas completas.")
+                    st.caption("Visita el módulo de 'Valoraciones' en el menú lateral para ver su Perfil Carga-Velocidad (VBT) en Sentadilla, criterios de ROM con mínimos absolutos y gráficas evolutivas completas.")
 
