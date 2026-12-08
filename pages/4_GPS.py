@@ -21,6 +21,14 @@ if not st.session_state.get("autenticado", False) or not st.session_state.get("e
 
 aplicar_color_sidebar()
 
+def _obtener_min_efectivo_gps(df):
+    """Devuelve minutos efectivos fila a fila: MIN_GPS cuando > 0, con fallback consistente a MIN."""
+    min_col = pd.to_numeric(df['MIN'], errors='coerce').fillna(0.0) if 'MIN' in df.columns else pd.Series(0.0, index=df.index)
+    if 'MIN_GPS' in df.columns:
+        min_gps = pd.to_numeric(df['MIN_GPS'], errors='coerce').fillna(0.0)
+        return pd.Series(np.where(min_gps > 0, min_gps, min_col), index=df.index, dtype=float)
+    return min_col.astype(float)
+
 def generar_grafico_radar_gps(df_target, df_ref, label_target, label_ref, modo="Densidad"):
     df_t_val = df_target[df_target['DIS'] > 0].copy()
     df_r_val = df_ref[df_ref['DIS'] > 0].copy()
@@ -28,14 +36,13 @@ def generar_grafico_radar_gps(df_target, df_ref, label_target, label_ref, modo="
     if df_t_val.empty or df_r_val.empty: return None
 
     for df in [df_t_val, df_r_val]:
-        min_efectivo_radar = np.where(df['MIN_GPS'] > 0, df['MIN_GPS'], df['MIN'])
+        min_efectivo_radar = _obtener_min_efectivo_gps(df).to_numpy()
         for col in ['DIS', 'DIS AI', 'ACC', 'Nº SPR', 'DCC']:
-            if f'{col}/min' not in df.columns:
-                multiplicador = 1000.0 if col == 'DIS' else 1.0
-                df[f'{col}/min'] = np.where(min_efectivo_radar > 0, (df[col] * multiplicador) / min_efectivo_radar, 0)
+            multiplicador = 1000.0 if col == 'DIS' else 1.0
+            df[f'{col}/min'] = np.where(min_efectivo_radar > 0, (df[col] * multiplicador) / min_efectivo_radar, 0.0)
     
-    min_ref_sum = np.where(df_r_val['MIN_GPS'] > 0, df_r_val['MIN_GPS'], df_r_val['MIN']).sum()
-    min_tar_sum = np.where(df_t_val['MIN_GPS'] > 0, df_t_val['MIN_GPS'], df_t_val['MIN']).sum()
+    min_ref_sum = float(_obtener_min_efectivo_gps(df_r_val).sum())
+    min_tar_sum = float(_obtener_min_efectivo_gps(df_t_val).sum())
     
     medias_ref = {
         'ACC/min': df_r_val['ACC/min'].mean(), 'VMAX': df_r_val['VMAX'].mean(),
@@ -75,7 +82,7 @@ def generar_grafico_radar_gps(df_target, df_ref, label_target, label_ref, modo="
     fig.add_trace(go.Scatterpolar(r=valores_referencia + [valores_referencia[0]], theta=categorias + [categorias[0]], fill='toself', name=label_ref, line=dict(color='rgba(150, 150, 150, 0.8)', width=2), fillcolor='rgba(200, 200, 200, 0.2)'))
     fig.add_trace(go.Scatterpolar(r=valores_target + [valores_target[0]], theta=categorias + [categorias[0]], fill='toself', name=label_target, line=dict(color='#00b4d8', width=3), fillcolor='rgba(0, 180, 216, 0.3)'))
 
-    fig.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, max(150, max(valores_target) + 20)], gridcolor="#1c1f26", linecolor="#1c1f26"), bgcolor="rgba(0,0,0,0)", angularaxis=dict(gridcolor="#1c1f26", linecolor="#1c1f26")), title=f"<b>Perfil Radar ({modo}): {label_target} vs {label_ref}</b>", showlegend=True, margin=dict(l=40, r=40, t=40, b=40), paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#f8fafc'))
+    fig.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, max(150, max(valores_target) + 20)], gridcolor="#1c1f26", linecolor="#1c1f26"), bgcolor="rgba(0,0,0,0)", angularaxis=dict(gridcolor="#1c1f26", linecolor="#1c1f26")), title=f"<b>Perfil Radar ({modo}): {label_target} vs {label_ref}</b>", showlegend=True, margin=dict(l=50, r=50, t=65, b=50), paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#f8fafc'))
     return fig
 
 def generar_radar_comparador(dict_medias, usar_C, modo="Densidad"):
@@ -103,7 +110,7 @@ def generar_radar_comparador(dict_medias, usar_C, modo="Densidad"):
     fig.add_trace(go.Scatterpolar(r=datos_graf['B'] + [datos_graf['B'][0]], theta=categorias + [categorias[0]], fill='toself', name=dict_medias['B_label'], line=dict(color='#ff4b4b', width=2), fillcolor='rgba(255, 75, 75, 0.2)'))
     if usar_C: fig.add_trace(go.Scatterpolar(r=datos_graf['C'] + [datos_graf['C'][0]], theta=categorias + [categorias[0]], fill='toself', name=dict_medias['C_label'], line=dict(color='#28a745', width=2), fillcolor='rgba(40, 167, 69, 0.2)'))
 
-    fig.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 110], gridcolor="#1c1f26", linecolor="#1c1f26"), bgcolor="rgba(0,0,0,0)", angularaxis=dict(gridcolor="#1c1f26", linecolor="#1c1f26")), title=f"<b>Comparativa Multidimensional ({modo}) (100% = Valor Máximo)</b>", margin=dict(l=40, r=40, t=40, b=40), paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#f8fafc'))
+    fig.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 110], gridcolor="#1c1f26", linecolor="#1c1f26"), bgcolor="rgba(0,0,0,0)", angularaxis=dict(gridcolor="#1c1f26", linecolor="#1c1f26")), title=f"<b>Comparativa Multidimensional ({modo}) (100% = Valor Máximo)</b>", margin=dict(l=50, r=50, t=65, b=50), paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#f8fafc'))
     return fig
 
 st.subheader(":material/satellite_alt: GPS")
@@ -163,10 +170,11 @@ if df_gps.empty:
     st.info(":material/info: No hay datos de GPS registrados todavía. Procesa datos en alguna sesión para visualizarlos aquí.")
 else:
     cols_dinamicas = ['DIS', 'DIS AI', 'ACC', 'DCC', 'Nº SPR', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6']
+    df_gps['MIN_EFECTIVO'] = _obtener_min_efectivo_gps(df_gps)
+    min_efectivo = df_gps['MIN_EFECTIVO'].to_numpy()
     for c in cols_dinamicas:
-        min_efectivo = np.where(df_gps['MIN_GPS'] > 0, df_gps['MIN_GPS'], df_gps['MIN'])
         multiplicador = 1000.0 if c == 'DIS' else 1.0
-        df_gps[f'{c}/min'] = np.where(min_efectivo > 0, (df_gps[c] * multiplicador) / min_efectivo, 0)
+        df_gps[f'{c}/min'] = np.where(min_efectivo > 0, (df_gps[c] * multiplicador) / min_efectivo, 0.0)
 
     # --- NUEVO CÁLCULO DE % VMAX HISTÓRICA ---
     # Cogemos el máximo histórico de VMAX aislando los datos imputados (virtuales)
@@ -437,11 +445,13 @@ else:
                     st.info(":material/info: No hay suficientes datos GPS para generar la comparación radar.")
 
             # --- REDISEÑO ÉLITE: TARJETAS KPI Y HEATMAP ---
-            df_perfil['m/min'] = np.where(df_perfil['MIN_GPS'] > 0, (df_perfil['DIS'] * 1000) / df_perfil['MIN_GPS'], 0)
-            df_perfil['HSR/min'] = np.where(df_perfil['MIN_GPS'] > 0, df_perfil['DIS AI'] / df_perfil['MIN_GPS'], 0)
-            df_perfil['SPR/min'] = np.where(df_perfil['MIN_GPS'] > 0, df_perfil['Nº SPR'] / df_perfil['MIN_GPS'], 0)
-            df_perfil['ACC/min'] = np.where(df_perfil['MIN_GPS'] > 0, df_perfil['ACC'] / df_perfil['MIN_GPS'], 0)
-            df_perfil['DCC/min'] = np.where(df_perfil['MIN_GPS'] > 0, df_perfil['DCC'] / df_perfil['MIN_GPS'], 0)
+            min_ef_perf = _obtener_min_efectivo_gps(df_perfil).to_numpy()
+            df_perfil['MIN_EFECTIVO'] = min_ef_perf
+            df_perfil['m/min'] = np.where(min_ef_perf > 0, (df_perfil['DIS'] * 1000) / min_ef_perf, 0.0)
+            df_perfil['HSR/min'] = np.where(min_ef_perf > 0, df_perfil['DIS AI'] / min_ef_perf, 0.0)
+            df_perfil['SPR/min'] = np.where(min_ef_perf > 0, df_perfil['Nº SPR'] / min_ef_perf, 0.0)
+            df_perfil['ACC/min'] = np.where(min_ef_perf > 0, df_perfil['ACC'] / min_ef_perf, 0.0)
+            df_perfil['DCC/min'] = np.where(min_ef_perf > 0, df_perfil['DCC'] / min_ef_perf, 0.0)
 
             kpis_abs = df_perfil[['DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'VMAX', '% VMAX']].mean()
             kpis_rel = df_perfil[['m/min', 'HSR/min', 'SPR/min', 'ACC/min', 'DCC/min']].mean()
@@ -481,7 +491,6 @@ else:
             st.markdown("---")
             cols_z_disp = [c for c in ['Z2', 'Z3', 'Z4', 'Z5', 'Z6'] if c in df_perfil.columns]
             if cols_z_disp and df_perfil[cols_z_disp].sum().sum() > 0:
-                st.markdown("---")
                 st.markdown("#### :material/stacked_bar_chart: Espectro Locomotor de Media y Alta Velocidad (Z2 a Z6)")
                 st.caption("Distribución de metros recorridos por encima de 14 km/h (excluyendo Z1 de marcha/trote suave para resaltar el perfil metabólico intenso).")
                 df_z_grp = df_perfil.groupby('JUGADOR')[cols_z_disp].mean().reset_index()
@@ -500,25 +509,26 @@ else:
                         barmode='stack', height=max(320, len(df_z_grp) * 26),
                         xaxis_title="Metros Acumulados (>14 km/h)", yaxis_title="",
                         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                        margin=dict(l=20, r=20, t=55, b=35),
                         plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)"
                     )
                     st.plotly_chart(fig_z_eq, use_container_width=True)
             st.markdown("#### :material/grid_on: Análisis Detallado (Heatmap de Intensidad)")
             
             df_tabla = df_perfil.groupby(['JUGADOR', 'POS']).agg({
-                'MIN_GPS': 'mean', 'DIS': 'mean', 'm/min': 'mean', 'DIS AI': 'mean',
+                'MIN_EFECTIVO': 'mean', 'DIS': 'mean', 'm/min': 'mean', 'DIS AI': 'mean',
                 'Nº SPR': 'mean', 'ACC': 'mean', 'DCC': 'mean', 'VMAX': 'max', '% VMAX': 'max'
-            }).reset_index()
+            }).reset_index().rename(columns={'MIN_EFECTIVO': 'MIN'})
             
             df_tabla['DCC:ACC'] = (df_tabla['DCC'] / df_tabla['ACC'].replace(0, np.nan)).fillna(0)
             
             css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); } .alerta-excentrica { color: #ef4444; font-weight: 900; }</style>"
             
-            cols_tabla = ['JUGADOR', 'POS', 'MIN_GPS', 'DIS', 'm/min', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
+            cols_tabla = ['JUGADOR', 'POS', 'MIN', 'DIS', 'm/min', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
             
             estilo_gps = (df_tabla[cols_tabla].style
                 .hide(axis="index")
-                .format({"MIN_GPS": "{:.0f}'", "DIS": "{:.2f}", "m/min": "{:.1f}", "DIS AI": "{:.0f}", "Nº SPR": "{:.1f}", "ACC": "{:.0f}", "DCC": "{:.0f}", "DCC:ACC": "{:.2f}", "VMAX": "{:.1f}", "% VMAX": "{:.1f}"})
+                .format({"MIN": "{:.0f}'", "DIS": "{:.2f}", "m/min": "{:.1f}", "DIS AI": "{:.0f}", "Nº SPR": "{:.1f}", "ACC": "{:.0f}", "DCC": "{:.0f}", "DCC:ACC": "{:.2f}", "VMAX": "{:.1f}", "% VMAX": "{:.1f}"})
                 .background_gradient(subset=['DIS', 'm/min'], cmap='Blues', text_color_threshold=0.6)
                 .background_gradient(subset=['DIS AI'], cmap='YlOrBr', text_color_threshold=0.6)
                 .background_gradient(subset=['Nº SPR'], cmap='Reds', text_color_threshold=0.6)
@@ -612,13 +622,28 @@ else:
         if df_A.empty or df_B.empty or (usar_C and df_C.empty):
             st.warning(":material/warning: Uno de los perfiles activos no tiene datos para los filtros seleccionados.")
         else:
+            # Asegurar minutos efectivos y densidades consistentes antes de Radar y Tabla
+            for df_x in [df_A, df_B] + ([df_C] if usar_C else []):
+                if not df_x.empty:
+                    min_ef_x = _obtener_min_efectivo_gps(df_x).to_numpy()
+                    df_x['MIN_EFECTIVO'] = min_ef_x
+                    df_x['DIS/min'] = np.where(min_ef_x > 0, (df_x['DIS'] * 1000) / min_ef_x, 0.0)
+                    df_x['DIS AI/min'] = np.where(min_ef_x > 0, df_x['DIS AI'] / min_ef_x, 0.0)
+                    df_x['SPR/min'] = np.where(min_ef_x > 0, df_x['Nº SPR'] / min_ef_x, 0.0)
+                    df_x['Nº SPR/min'] = df_x['SPR/min']
+                    df_x['ACC/min'] = np.where(min_ef_x > 0, df_x['ACC'] / min_ef_x, 0.0)
+                    df_x['DCC/min'] = np.where(min_ef_x > 0, df_x['DCC'] / min_ef_x, 0.0)
+                    df_x['DCC:ACC'] = (df_x['DCC'] / df_x['ACC'].replace(0, np.nan)).fillna(0)
+
             # 1. CÁLCULO DE MEDIAS PARA EL RADAR MULTI-PERFIL
-            metrics_radar = ['ACC/min', 'VMAX', 'DIS/min', 'Nº SPR/min', 'DIS AI/min', 'MIN', 'DIS', '% VMAX', 'ACC', 'Nº SPR', 'DIS AI', 'DCC']
+            metrics_radar = ['ACC/min', 'VMAX', 'DIS/min', 'Nº SPR/min', 'DIS AI/min', 'MIN_EFECTIVO', 'DIS', '% VMAX', 'ACC', 'Nº SPR', 'DIS AI', 'DCC']
             mean_A = df_A[metrics_radar].mean().to_dict()
             mean_B = df_B[metrics_radar].mean().to_dict()
             mean_C = df_C[metrics_radar].mean().to_dict() if usar_C else {}
             
-            def calc_vmedia(df): return (df['DIS'].sum() / df['MIN'].sum()) * 60 if df['MIN'].sum() > 0 else 0
+            def calc_vmedia(df):
+                min_tot_vm = float(_obtener_min_efectivo_gps(df).sum())
+                return (df['DIS'].sum() / min_tot_vm) * 60 if min_tot_vm > 0 else 0.0
 
             mean_A['V_Media'] = calc_vmedia(df_A)
             mean_B['V_Media'] = calc_vmedia(df_B)
@@ -639,20 +664,9 @@ else:
             st.caption("Analiza las diferencias porcentuales entre perfiles. Los datos absolutos y relativos se formatean a 2 decimales exactos para garantizar precisión.")
             modo_comp = st.radio("¿Qué tipo de métricas quieres comparar en la tabla?", ["Absolutas (Totales)", "Relativas (Por Minuto)"], horizontal=True)
             
-            # Asegurar cálculos de densidades en los dataframes de comparación
-            for df_x in [df_A, df_B] + ([df_C] if usar_C else []):
-                if not df_x.empty:
-                    min_ef_x = np.where(df_x['MIN_GPS'] > 0, df_x['MIN_GPS'], df_x['MIN'])
-                    df_x['DIS/min'] = np.where(min_ef_x > 0, (df_x['DIS'] * 1000) / min_ef_x, 0)
-                    df_x['DIS AI/min'] = np.where(min_ef_x > 0, df_x['DIS AI'] / min_ef_x, 0)
-                    df_x['SPR/min'] = np.where(min_ef_x > 0, df_x['Nº SPR'] / min_ef_x, 0)
-                    df_x['ACC/min'] = np.where(min_ef_x > 0, df_x['ACC'] / min_ef_x, 0)
-                    df_x['DCC/min'] = np.where(min_ef_x > 0, df_x['DCC'] / min_ef_x, 0)
-                    df_x['DCC:ACC'] = (df_x['DCC'] / df_x['ACC'].replace(0, np.nan)).fillna(0)
-            
             if modo_comp == "Absolutas (Totales)":
-                metrics_to_compare = ['MIN', 'DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
-                nombres_met = {'MIN': 'Minutos', 'DIS': 'Volumen (km)', 'DIS AI': 'HSR (>21) (m)', 'Nº SPR': 'Sprints (>24)', 'ACC': 'Aceleraciones', 'DCC': 'Deceleraciones', 'DCC:ACC': 'Ratio DCC:ACC', 'VMAX': 'V. Máxima (km/h)', '% VMAX': '% V. Máx'}
+                metrics_to_compare = ['MIN_EFECTIVO', 'DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
+                nombres_met = {'MIN_EFECTIVO': 'Minutos', 'DIS': 'Volumen (km)', 'DIS AI': 'HSR (>21) (m)', 'Nº SPR': 'Sprints (>24)', 'ACC': 'Aceleraciones', 'DCC': 'Deceleraciones', 'DCC:ACC': 'Ratio DCC:ACC', 'VMAX': 'V. Máxima (km/h)', '% VMAX': '% V. Máx'}
             else:
                 metrics_to_compare = ['DIS/min', 'DIS AI/min', 'SPR/min', 'ACC/min', 'DCC/min', 'DCC:ACC']
                 nombres_met = {'DIS/min': 'Densidad Vol. (m/min)', 'DIS AI/min': 'Densidad HSR (m/min)', 'SPR/min': 'Sprints / min', 'ACC/min': 'ACC / min', 'DCC/min': 'DCC / min', 'DCC:ACC': 'Ratio DCC:ACC'}
@@ -733,13 +747,13 @@ else:
                 
                 # Densidades previas
                 for df_calc in [df_ses]:
-                    min_ef = np.where(df_calc['MIN_GPS'] > 0, df_calc['MIN_GPS'], df_calc['MIN'])
-                    df_calc['m/min'] = np.where(min_ef > 0, (df_calc['DIS'] * 1000) / min_ef, 0)
-                    df_calc['HSR/min'] = np.where(min_ef > 0, df_calc['DIS AI'] / min_ef, 0)
-                    df_calc['SPR/min'] = np.where(min_ef > 0, df_calc['Nº SPR'] / min_ef, 0)
-                    df_calc['ACC/min'] = np.where(min_ef > 0, df_calc['ACC'] / min_ef, 0)
-                    df_calc['DCC/min'] = np.where(min_ef > 0, df_calc['DCC'] / min_ef, 0)
-                    df_calc['Mec/min'] = np.where(min_ef > 0, (df_calc['ACC'] + df_calc['DCC']) / min_ef, 0)
+                    min_ef = _obtener_min_efectivo_gps(df_calc).to_numpy()
+                    df_calc['m/min'] = np.where(min_ef > 0, (df_calc['DIS'] * 1000) / min_ef, 0.0)
+                    df_calc['HSR/min'] = np.where(min_ef > 0, df_calc['DIS AI'] / min_ef, 0.0)
+                    df_calc['SPR/min'] = np.where(min_ef > 0, df_calc['Nº SPR'] / min_ef, 0.0)
+                    df_calc['ACC/min'] = np.where(min_ef > 0, df_calc['ACC'] / min_ef, 0.0)
+                    df_calc['DCC/min'] = np.where(min_ef > 0, df_calc['DCC'] / min_ef, 0.0)
+                    df_calc['Mec/min'] = np.where(min_ef > 0, (df_calc['ACC'] + df_calc['DCC']) / min_ef, 0.0)
 
                 df_jug = df_ses[df_ses['JUGADOR'] == jug_sel].copy()
                 pos_jug = df_jug.iloc[0]['POS_ESP'] if 'POS_ESP' in df_jug.columns else "Desconocida"
@@ -753,8 +767,10 @@ else:
                 
                 # Referencias 100% (para bandas objetivo)
                 df_partidos = st.session_state.df_master_informes[(st.session_state.df_master_informes['TIPO_SESION'].str.contains("Partido", na=False)) & (st.session_state.df_master_informes['DIS'] > 0)].copy()
+                if 'GPS_VIRTUAL' in df_partidos.columns:
+                    df_partidos = df_partidos[df_partidos['GPS_VIRTUAL'] != True]
                 if not df_partidos.empty:
-                    df_partidos['MIN_REAL'] = np.where(df_partidos.get('MIN_GPS', df_partidos['MIN']) > 0, df_partidos.get('MIN_GPS', df_partidos['MIN']), df_partidos['MIN'])
+                    df_partidos['MIN_REAL'] = _obtener_min_efectivo_gps(df_partidos)
                     min_tot = df_partidos['MIN_REAL'].sum()
                     dis_100_eq = (df_partidos['DIS'].sum() / min_tot) * 90 if min_tot > 0 else 10.0
                     hsr_100_eq = (df_partidos['DIS AI'].sum() / min_tot) * 90 if min_tot > 0 else 600.0
@@ -767,7 +783,11 @@ else:
                 md_ses = df_jug.iloc[0]['MD']
                 
                 # 1. Scatter Vol vs Int
-                fig_vi = px.scatter(df_jug, x='DIS', y='DIS AI', text='JUGADOR', title=f"Volumen vs Intensidad ({md_ses})")
+                fig_vi = px.scatter(
+                    df_jug, x='DIS', y='DIS AI', text='JUGADOR',
+                    labels={'DIS': 'Distancia (km)', 'DIS AI': 'HSR >21 km/h (m)'},
+                    title=f"Volumen vs Intensidad ({md_ses})"
+                )
                 fig_vi.update_traces(marker=dict(size=16, color="#10b981", line=dict(width=2, color="DarkSlateGrey")), textposition='top center')
                 
                 x1_v, y1_v = 0, 0
@@ -789,13 +809,18 @@ else:
                     fig_vi.add_shape(type="rect", x0=x0_v, x1=x1_v, y0=y0_v, y1=y1_v, fillcolor="green", opacity=0.15, line_color="green", layer="below")
                 
                 fig_vi.update_layout(
-                    xaxis=dict(range=[0, max(x1_v*1.2, df_jug['DIS'].max()*1.2)]),
-                    yaxis=dict(range=[0, max(y1_v*1.2, df_jug['DIS AI'].max()*1.2)]),
+                    xaxis=dict(range=[0, max(x1_v*1.2, df_jug['DIS'].max()*1.2, 1.0)]),
+                    yaxis=dict(range=[0, max(y1_v*1.2, df_jug['DIS AI'].max()*1.2, 50.0)]),
+                    margin=dict(l=40, r=20, t=50, b=40),
                     plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
                 )
 
                 # 2. Scatter ACC vs DCC
-                fig_mec = px.scatter(df_jug, x='DCC', y='ACC', text='JUGADOR', title=f"Tensión Mecánica ({md_ses})")
+                fig_mec = px.scatter(
+                    df_jug, x='DCC', y='ACC', text='JUGADOR',
+                    labels={'DCC': 'DCC (>3 m/s²)', 'ACC': 'ACC (>3 m/s²)'},
+                    title=f"Tensión Mecánica ({md_ses})"
+                )
                 fig_mec.update_traces(marker=dict(size=16, color="#ef4444", line=dict(width=2, color="DarkSlateGrey")), textposition='top center')
                 
                 x1_m, y1_m = 0, 0
@@ -805,8 +830,9 @@ else:
                     fig_mec.add_shape(type="rect", x0=x0_m, x1=x1_m, y0=y0_m, y1=y1_m, fillcolor="green", opacity=0.15, line_color="green", layer="below")
                     
                 fig_mec.update_layout(
-                    xaxis=dict(range=[0, max(x1_m*1.2, df_jug['DCC'].max()*1.2)]),
-                    yaxis=dict(range=[0, max(y1_m*1.2, df_jug['ACC'].max()*1.2)]),
+                    xaxis=dict(range=[0, max(x1_m*1.2, df_jug['DCC'].max()*1.2, 5.0)]),
+                    yaxis=dict(range=[0, max(y1_m*1.2, df_jug['ACC'].max()*1.2, 5.0)]),
+                    margin=dict(l=40, r=20, t=50, b=40),
                     plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)'
                 )
 
@@ -888,22 +914,27 @@ else:
                             
                             def render_plot_for_pdf(fig):
                                 if not fig: return None
-                                # Acomodamos fondo, márgenes y color de ejes para el PDF en blanco
-                                fig.update_layout(
-                                    paper_bgcolor="white", 
-                                    plot_bgcolor="white", 
-                                    font=dict(color="black"), 
+                                fig_pdf = go.Figure(fig)
+                                es_polar = any(getattr(tr, "type", "") == "scatterpolar" for tr in fig_pdf.data)
+                                layout_kwargs = dict(
+                                    paper_bgcolor="white",
+                                    plot_bgcolor="white",
+                                    font=dict(color="black"),
                                     title_font=dict(color="black"),
-                                    xaxis=dict(tickfont=dict(color="black"), title_font=dict(color="black"), gridcolor="#e2e8f0"),
-                                    yaxis=dict(tickfont=dict(color="black"), title_font=dict(color="black"), gridcolor="#e2e8f0")
                                 )
-                                # Adaptación específica para el gráfico de radar
-                                if hasattr(fig.layout, 'polar'):
-                                    fig.update_layout(polar=dict(angularaxis=dict(tickfont=dict(color="black")), radialaxis=dict(tickfont=dict(color="black"))))
+                                if es_polar:
+                                    layout_kwargs["polar"] = dict(
+                                        angularaxis=dict(tickfont=dict(color="black")),
+                                        radialaxis=dict(tickfont=dict(color="black")),
+                                    )
+                                else:
+                                    layout_kwargs["xaxis"] = dict(tickfont=dict(color="black"), title_font=dict(color="black"), gridcolor="#e2e8f0")
+                                    layout_kwargs["yaxis"] = dict(tickfont=dict(color="black"), title_font=dict(color="black"), gridcolor="#e2e8f0")
+                                fig_pdf.update_layout(**layout_kwargs)
                                     
                                 tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
                                 tmp.close()
-                                fig.write_image(tmp.name, engine="kaleido", width=800, height=530, format="jpg")
+                                fig_pdf.write_image(tmp.name, engine="kaleido", width=800, height=530, format="jpg")
                                 return tmp.name
                                 
                             img_paths = {

@@ -40,6 +40,15 @@ valoraciones = st.session_state.val_rom
 jugadores = sorted([j["JUGADOR"] for j in st.session_state.get("plantilla", [])])
 
 # --- FUNCIONES MATEMÁTICAS CIENTÍFICAS ---
+VMP_1RM_SQ = 0.32
+V0_UMBRAL_VBT = 1.25
+F_REL_SQ_UMBRAL = 1.60
+
+def _pct_rm_sanchez_medina_2017(vmp):
+    """Ecuacion normativa de %1RM segun VMP en sentadilla profunda (Sanchez-Medina et al., 2017)."""
+    pct = -5.961 * (float(vmp) ** 2) - 50.71 * float(vmp) + 117.0
+    return max(min(pct, 105.0), 20.0)
+
 def calc_asimetria(der, izq):
     if der is None or izq is None or pd.isna(der) or pd.isna(izq):
         return None
@@ -63,46 +72,260 @@ def obtener_ultimo_peso_antropometria(nombre_jug, fecha_limite=None):
             return round(safe_float(reg_prev[-1]["Peso"]), 1)
     return round(safe_float(reg_jug_ord[-1]["Peso"]), 1)
 
-def calcular_rm_cientifico(pesos, vels, peso_corp):
-    validas = [(pesos[i], vels[i]) for i in range(len(pesos)) if vels[i] > 0 and pesos[i] > 0]
-    
-    if len(validas) > 1:
-        v_array = np.array([x[1] for x in validas])
-        kgs_barra = np.array([x[0] for x in validas])
-        
-        # Condición para saltar al método normativo: Vel mínima muy alta o puntos muy juntos
-        rango_v = max(v_array) - min(v_array)
-        if min(v_array) > 0.85 or rango_v < 0.15:
-            # Método 2: Fórmula genérica VBT sobre la carga más pesada
-            idx_max_kg = np.argmax(kgs_barra)
-            kg_max = kgs_barra[idx_max_kg]
-            v_max_kg = v_array[idx_max_kg]
-            
-            # Ecuación normativa estándar para sentadilla (100% a ~0.30 m/s | 60% a ~0.85 m/s)
-            porcentaje_rm = 122.1 - (71.2 * v_max_kg)
-            porcentaje_rm = max(porcentaje_rm, 10.0) # Límite de seguridad
-            
-            rm_estimado = kg_max / (porcentaje_rm / 100.0)
-            return round(rm_estimado, 1)
+def analizar_perfil_vbt_sentadilla(pesos, vels, peso_corp, rm_guardado=0.0):
+    """Calcula 1RM y perfil Carga-Velocidad (VBT) en sentadilla con validacion R2 y metodo normativo."""
+    validas = [
+        (safe_float(pesos[i]), safe_float(vels[i]))
+        for i in range(min(len(pesos), len(vels)))
+        if safe_float(vels[i]) > 0 and safe_float(pesos[i]) > 0
+    ]
+    peso_c = safe_float(peso_corp)
+    res = {
+        "rm_sq": round(safe_float(rm_guardado), 1) if safe_float(rm_guardado) > 0 else 0.0,
+        "f_rel_sq": 0.0,
+        "v0": 0.0,
+        "f0_kg_barra": 0.0,
+        "r2": 0.0,
+        "slope": 0.0,
+        "intercept": 0.0,
+        "metodo": "sin_series",
+        "motivo_m2": "",
+        "cuadrante": "Sin datos",
+        "pauta_vbt": "Sin series suficientes para trazar el Perfil Carga-Velocidad (VBT).",
+        "kgs_barra": np.array([], dtype=float),
+        "vels": np.array([], dtype=float),
+    }
 
-        # Método 1 (Original): Regresión lineal individual con masa del sistema
-        kgs_sistema = np.array([x[0] + (peso_corp * 0.89) for x in validas])
-        z = np.polyfit(kgs_sistema, v_array, 1)
-        slope, intercept = z[0], z[1]
-        
-        rm_sq_sistema = (0.30 - intercept) / slope if slope < 0 else 0
-        rm_sq_barra = round(rm_sq_sistema - (peso_corp * 0.89), 1) if rm_sq_sistema > 0 else 0.0
-        return max(rm_sq_barra, 0.0)
-        
-    # Por:
+    if len(validas) >= 2:
+        kgs_barra = np.array([x[0] for x in validas], dtype=float)
+        v_array = np.array([x[1] for x in validas], dtype=float)
+        res["kgs_barra"] = kgs_barra
+        res["vels"] = v_array
+
+        if np.ptp(kgs_barra) > 1e-6:
+            z = np.polyfit(kgs_barra, v_array, 1)
+            slope, intercept = float(z[0]), float(z[1])
+            p_barra = np.poly1d(z)
+            ss_res = float(np.sum((v_array - p_barra(kgs_barra)) ** 2))
+            ss_tot = float(np.sum((v_array - np.mean(v_array)) ** 2))
+            r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
+        else:
+            slope, intercept, r2 = 0.0, 0.0, 0.0
+
+        res["slope"] = slope
+        res["intercept"] = intercept
+        res["r2"] = max(min(r2, 1.0), 0.0)
+
+        rango_v = float(np.max(v_array) - np.min(v_array))
+        v_min = float(np.min(v_array))
+        pendiente_ok = slope < -1e-4
+        r2_ok = res["r2"] >= 0.80
+        cargas_ok = (v_min <= 0.85) and (rango_v >= 0.15)
+
+        if pendiente_ok and r2_ok and cargas_ok:
+            rm_est = round(max((VMP_1RM_SQ - intercept) / slope, 0.0), 1)
+            v0 = max(intercept, 0.0)
+            f0_barra = max(-intercept / slope, 0.0)
+            f_rel_sq = round(rm_est / peso_c, 2) if peso_c > 0 else 0.0
+
+            if f_rel_sq >= F_REL_SQ_UMBRAL and v0 >= V0_UMBRAL_VBT:
+                cuad = "🟢 Perfil Carga-Velocidad (VBT) Equilibrado"
+                pauta = "Mantenimiento general y microdosis de fuerza máxima y velocidad."
+            elif f_rel_sq < F_REL_SQ_UMBRAL and v0 >= V0_UMBRAL_VBT:
+                cuad = "🔴 Déficit de Fuerza Máxima (VBT)"
+                pauta = "Priorizar cargas altas (>80% 1RM / <0.65 m/s) para elevar la fuerza máxima."
+            elif f_rel_sq >= F_REL_SQ_UMBRAL and v0 < V0_UMBRAL_VBT:
+                cuad = "🟡 Déficit de Velocidad / Potencia (VBT)"
+                pauta = "Priorizar velocidad de ejecución (>0.85 m/s), balísticos y pliometría."
+            else:
+                cuad = "🔴 Déficit Global (Fuerza y Velocidad)"
+                pauta = "Requiere mejora integral: base de fuerza máxima y transferencia a alta velocidad."
+
+            res.update({
+                "rm_sq": rm_est,
+                "f_rel_sq": f_rel_sq,
+                "v0": v0,
+                "f0_kg_barra": f0_barra,
+                "metodo": "metodo_1",
+                "cuadrante": cuad,
+                "pauta_vbt": pauta,
+            })
+        else:
+            idx_max_kg = int(np.argmax(kgs_barra))
+            kg_max = float(kgs_barra[idx_max_kg])
+            v_max_kg = float(v_array[idx_max_kg])
+            pct_rm = _pct_rm_sanchez_medina_2017(v_max_kg)
+            rm_est = round(kg_max / (pct_rm / 100.0), 1)
+            f_rel_sq = round(rm_est / peso_c, 2) if peso_c > 0 else 0.0
+
+            motivos = []
+            if not pendiente_ok:
+                motivos.append("pendiente no decreciente")
+            if not r2_ok:
+                motivos.append(f"R²={res['r2']:.2f} < 0.80")
+            if v_min > 0.85:
+                motivos.append("VMP min > 0.85 m/s")
+            if rango_v < 0.15:
+                motivos.append("rango VMP < 0.15 m/s")
+            motivo_txt = ", ".join(motivos)
+
+            v0 = max(intercept, 0.0) if (pendiente_ok and r2_ok) else 0.0
+            f0_barra = max(-intercept / slope, 0.0) if (pendiente_ok and r2_ok) else 0.0
+
+            res.update({
+                "rm_sq": rm_est,
+                "f_rel_sq": f_rel_sq,
+                "v0": v0,
+                "f0_kg_barra": f0_barra,
+                "metodo": "metodo_2",
+                "motivo_m2": motivo_txt,
+                "cuadrante": "⚪ 1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
+                "pauta_vbt": f"Método 1 no extrapolable ({motivo_txt}). Curva normativa ajustada al levantamiento más pesado ({kg_max:.1f} kg a {v_max_kg:.2f} m/s).",
+            })
     elif len(validas) == 1:
-        # Si solo hay un levantamiento, aplicamos directamente la normativa de Sentadilla
-        kg_unico = validas[0][0]
-        v_unica = validas[0][1]
-        porcentaje_rm = 122.1 - (71.2 * v_unica)
-        return round(kg_unico / (max(porcentaje_rm, 10.0) / 100.0), 1)
-        
-    return 0.0
+        kg_unico, v_unica = validas[0]
+        pct_rm = _pct_rm_sanchez_medina_2017(v_unica)
+        rm_est = round(kg_unico / (pct_rm / 100.0), 1)
+        f_rel_sq = round(rm_est / peso_c, 2) if peso_c > 0 else 0.0
+        res.update({
+            "rm_sq": rm_est,
+            "f_rel_sq": f_rel_sq,
+            "kgs_barra": np.array([kg_unico], dtype=float),
+            "vels": np.array([v_unica], dtype=float),
+            "metodo": "metodo_2",
+            "motivo_m2": "serie única",
+            "cuadrante": "⚪ 1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
+            "pauta_vbt": f"Serie única ({kg_unico:.1f} kg a {v_unica:.2f} m/s). Se aplica curva normativa de sentadilla profunda.",
+        })
+    elif res["rm_sq"] > 0 and peso_c > 0:
+        res["f_rel_sq"] = round(res["rm_sq"] / peso_c, 2)
+
+    return res
+
+def calcular_rm_cientifico(pesos, vels, peso_corp):
+    return analizar_perfil_vbt_sentadilla(pesos, vels, peso_corp)["rm_sq"]
+
+def _construir_fig_vbt(perfil_vbt):
+    """Construye el grafico Carga-Velocidad (VBT) en Sentadilla asegurando coherencia entre recta/curva y 1RM."""
+    kgs_barra = perfil_vbt["kgs_barra"]
+    vels = perfil_vbt["vels"]
+    sq_rm = perfil_vbt["rm_sq"]
+    if len(kgs_barra) == 0:
+        return None
+
+    v0 = perfil_vbt["v0"]
+    f0_barra = perfil_vbt["f0_kg_barra"]
+    max_x_fv = max(f0_barra, float(np.max(kgs_barra)), sq_rm, 20.0) * 1.10
+    max_y_fv = max(v0, float(np.max(vels)), 1.35) * 1.08
+
+    fig_sq = px.scatter(
+        x=kgs_barra, y=vels,
+        labels={'x': 'Carga en Barra (kg)', 'y': 'Velocidad Media Propulsiva (m/s)'},
+        title="Perfil Carga-Velocidad (VBT) en Sentadilla"
+    )
+    fig_sq.update_traces(marker=dict(size=11, color='#C5A059', line=dict(width=1.5, color='#0b0e14')), name='Series Test')
+
+    fig_sq.add_hrect(y0=0.00, y1=0.50, fillcolor="rgba(239, 68, 68, 0.08)", line_width=0, annotation_text="Fuerza Máxima (<0.50 m/s)", annotation_position="bottom right", annotation_font=dict(size=9, color="#ef4444"))
+    fig_sq.add_hrect(y0=0.50, y1=0.75, fillcolor="rgba(245, 158, 11, 0.08)", line_width=0, annotation_text="Fuerza-Velocidad (0.50-0.75)", annotation_position="top right", annotation_font=dict(size=9, color="#f59e0b"))
+    fig_sq.add_hrect(y0=0.75, y1=1.00, fillcolor="rgba(16, 185, 129, 0.08)", line_width=0, annotation_text="Velocidad-Fuerza (0.75-1.00)", annotation_position="top right", annotation_font=dict(size=9, color="#10b981"))
+    fig_sq.add_hrect(y0=1.00, y1=max_y_fv, fillcolor="rgba(14, 165, 233, 0.08)", line_width=0, annotation_text="Potencia / Balístico (>1.00)", annotation_position="top right", annotation_font=dict(size=9, color="#0ea5e9"))
+
+    if perfil_vbt["metodo"] == "metodo_1" and perfil_vbt["slope"] < -1e-4:
+        x_end = max(f0_barra, sq_rm, float(np.max(kgs_barra)))
+        x_trend = np.linspace(0, x_end, 50)
+        y_trend = perfil_vbt["slope"] * x_trend + perfil_vbt["intercept"]
+        fig_sq.add_scatter(x=x_trend, y=y_trend, mode='lines', name='Recta VBT Individual', line=dict(color='#e2e8f0', width=2, dash='dash'))
+    elif perfil_vbt["metodo"] == "metodo_2" and sq_rm > 0:
+        v_top = min(max(float(np.max(vels)) + 0.08, 1.25), 1.45)
+        v_grid = np.linspace(0.34, v_top, 55)
+        x_grid = [sq_rm] + [sq_rm * (_pct_rm_sanchez_medina_2017(v) / 100.0) for v in v_grid]
+        y_grid = [VMP_1RM_SQ] + list(v_grid)
+        fig_sq.add_scatter(x=x_grid, y=y_grid, mode='lines', name='Curva Normativa VBT (Sánchez-Medina 2017)', line=dict(color='#e2e8f0', width=2, dash='dash'))
+
+    if sq_rm > 0:
+        fig_sq.add_scatter(
+            x=[sq_rm], y=[VMP_1RM_SQ], mode='markers+text', name='1RM Estimado',
+            marker=dict(symbol='diamond', size=14, color='#ef4444', line=dict(width=2, color='#ffffff')),
+            text=[f"1RM: {sq_rm}kg"], textposition="top center", textfont=dict(color="#ef4444", size=10, weight="bold")
+        )
+
+    fig_sq.update_xaxes(range=[0, max_x_fv], zeroline=True, zerolinewidth=1, zerolinecolor='#1c1f26')
+    fig_sq.update_yaxes(range=[0, max_y_fv], zeroline=True, zerolinewidth=1, zerolinecolor='#1c1f26')
+    fig_sq.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), legend=dict(yanchor="top", y=0.99, xanchor="right", x=0.99))
+    return fig_sq
+
+def _calcular_media_equipo_dedup(lista_vals):
+    """Deduplica por jugador (valoracion mas reciente) antes de promediar la plantilla."""
+    if not lista_vals:
+        return {}
+    df_eq = pd.DataFrame(lista_vals).copy()
+    df_eq['_jug_clean'] = df_eq['jugador'].map(limpiar_nombre)
+    df_eq['_fecha_str'] = df_eq['fecha'].astype(str).str[:10]
+    df_eq = df_eq.sort_values('_fecha_str', ascending=True).drop_duplicates(subset=['_jug_clean'], keep='last')
+
+    def _rm_efectivo(row):
+        p_sq = row.get('perfil_sq') if isinstance(row.get('perfil_sq'), dict) else {}
+        kgs = p_sq.get('kg', [])
+        vels = p_sq.get('vel', [])
+        pc = safe_float(row.get('peso_corporal', 70.0)) or 70.0
+        rm_g = safe_float(row.get('rm_sq', row.get('rm_sentadilla', 0)))
+        if any(safe_float(k) > 0 and safe_float(v) > 0 for k, v in zip(kgs, vels)):
+            return calcular_rm_cientifico(kgs, vels, pc)
+        return rm_g
+
+    df_eq['rm_sq_eff'] = df_eq.apply(_rm_efectivo, axis=1)
+
+    val_ref = {}
+    for col in ['peso_corporal', 'cmj_bi', 'sh_bi', 'iso_ext_d', 'iso_ext_i', 'iso_flx_d', 'iso_flx_i', 'iso_add_d', 'iso_add_i']:
+        if col in df_eq.columns:
+            valores_validos = df_eq[col].apply(safe_float)
+            positivos = valores_validos[valores_validos > 0]
+            val_ref[col] = float(positivos.mean()) if not positivos.empty else 0.0
+        else:
+            val_ref[col] = 0.0
+
+    rms_pos = df_eq['rm_sq_eff'][df_eq['rm_sq_eff'] > 0]
+    val_ref['rm_sq'] = float(rms_pos.mean()) if not rms_pos.empty else 0.0
+    return val_ref
+
+def _construir_fig_tornado(v_obj):
+    """Construye el grafico Tornado de asimetrias con colores dorado (IZQ) y verde (DER)."""
+    pruebas_uni = [
+        ("Mov: Rot. Ext Cadera", v_obj.get('mov_rot_ext_d', 0), v_obj.get('mov_rot_ext_i', 0)),
+        ("Mov: Rot. Int Cadera", v_obj.get('mov_rot_int_d', 0), v_obj.get('mov_rot_int_i', 0)),
+        ("Mov: Dorsiflexión", v_obj.get('mov_dorsi_d', 0), v_obj.get('mov_dorsi_i', 0)),
+        ("CMJ Unilateral", v_obj.get('cmj_uni_d', 0), v_obj.get('cmj_uni_i', 0)),
+        ("Salto Horizontal", v_obj.get('sh_d', 0), v_obj.get('sh_i', 0)),
+        ("Fuerza ISO Cuádriceps", v_obj.get('iso_ext_d', 0), v_obj.get('iso_ext_i', 0)),
+        ("Fuerza ISO Isquiosurales", v_obj.get('iso_flx_d', 0), v_obj.get('iso_flx_i', 0)),
+        ("Fuerza ISO Aductores", v_obj.get('iso_add_d', 0), v_obj.get('iso_add_i', 0)),
+    ]
+    val_t, txt_t, col_t, pr_t = [], [], [], []
+    for n, der, izq in pruebas_uni:
+        diff = calc_asimetria(der, izq)
+        if diff is None or pd.isna(diff):
+            val_t.append(0); txt_t.append("-"); col_t.append('#64748b'); pr_t.append(n)
+        else:
+            d, i_val = safe_float(der), safe_float(izq)
+            if d > i_val:
+                val_t.append(diff); txt_t.append(f"{diff:.1f}%"); col_t.append('#10b981'); pr_t.append(n)
+            elif i_val > d:
+                val_t.append(-diff); txt_t.append(f"{diff:.1f}%"); col_t.append('#C5A059'); pr_t.append(n)
+            else:
+                val_t.append(0); txt_t.append("0%"); col_t.append('#64748b'); pr_t.append(n)
+
+    df_tor = pd.DataFrame({'Prueba': pr_t, 'Asimetria': val_t, 'Texto': txt_t, 'Color': col_t}).iloc[::-1]
+    fig_tor = go.Figure()
+    fig_tor.add_trace(go.Bar(y=df_tor['Prueba'], x=df_tor['Asimetria'], orientation='h', marker_color=df_tor['Color'], text=df_tor['Texto'], textposition='outside'))
+    max_x = max(abs(df_tor['Asimetria']).max() + 8, 20)
+    fig_tor.update_layout(
+        title="Asimetrías Clínicas",
+        xaxis=dict(title="<-- Dom IZQ (Dorado)  |  Dom DER (Verde) -->", range=[-max_x, max_x]),
+        height=350, margin=dict(l=10, r=10, t=40, b=10), showlegend=False
+    )
+    fig_tor.add_vline(x=10, line_width=1.5, line_dash="dash", line_color="#dc2626")
+    fig_tor.add_vline(x=-10, line_width=1.5, line_dash="dash", line_color="#dc2626")
+    return fig_tor
 
 def tarjeta_kpi(titulo, valor, subtitulo="", tooltip=""):
     tt_html = f" title='{tooltip}'" if tooltip else ""
@@ -142,6 +365,28 @@ def badge_asi_detallado(val, der, izq):
             return f"🟡 {val:.1f}% (Precaución | Débil: {pierna_debil})"
         else: 
             return f"🔴 {val:.1f}% (Riesgo | Débil: {pierna_debil})"
+
+def badge_rom_clinico(der, izq, min_abs, opt_abs, unidad="°", dif_prec=5.0, dif_riesgo=8.0):
+    """Evalua ROM combinando minimos absolutos bilaterales, diferencia absoluta y % asimetria."""
+    if der is None or izq is None or pd.isna(der) or pd.isna(izq):
+        return "-"
+    d, i = safe_float(der), safe_float(izq)
+    if d <= 0 or i <= 0:
+        return "-"
+    asi = calc_asimetria(d, i)
+    dif_abs = abs(d - i)
+    lado_debil = "Derecha" if d < i else ("Izquierda" if i < d else "Simétrica")
+    if d < min_abs and i < min_abs:
+        return f"🔴 Rigidez bilateral (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    if d < min_abs or i < min_abs:
+        return f"🔴 Déficit {lado_debil} (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    if d < opt_abs or i < opt_abs:
+        return f"🟡 Rango límite (< {opt_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    if asi > 15 or dif_abs >= dif_riesgo:
+        return f"🔴 Asimetría elevada | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    if asi >= 10 or dif_abs >= dif_prec:
+        return f"🟡 Precaución | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    return f"🟢 Óptimo | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
 
 def badge_hq(val): return f"🟢 {val:.2f}" if val >= 0.6 else f"🔴 {val:.2f} (Déficit)"
 def badge_nkg_ext(val): return f"🟢 {val:.1f} N/kg" if val >= 4.5 else f"🔴 {val:.1f} N/kg (Débil)"
@@ -185,32 +430,38 @@ with tab_informes:
                 peso_actual = obtener_ultimo_peso_antropometria(jug_sel, v_data.get('fecha'))
 
             st.markdown("---")
-            st.markdown("#### :material/accessibility_new: Movilidad (Grados)")
-            cm1, cm2, cm3 = st.columns(3)
-            with cm1: tarjeta_kpi_doble("Rot. Ext. Cadera", v_data.get('mov_rot_ext_d', 0), v_data.get('mov_rot_ext_i', 0))
-            with cm2: tarjeta_kpi_doble("Rot. Int. Cadera", v_data.get('mov_rot_int_d', 0), v_data.get('mov_rot_int_i', 0))
-            with cm3: tarjeta_kpi_doble("Dorsiflexión Tobillo", v_data.get('mov_dorsi_d', 0), v_data.get('mov_dorsi_i', 0))
+            st.markdown("#### :material/accessibility_new: Movilidad (ROM) — Criterio Absoluto y Asimetría")
+            unidad_dorsi_sel = st.radio(
+                "Unidad registrada en Dorsiflexión de Tobillo:",
+                ["Grados (°)", "Test Lunge (cm)"],
+                horizontal=True,
+                key="val_unidad_dorsi"
+            )
+            u_dor = " cm" if "cm" in unidad_dorsi_sel else "°"
+            min_dor, opt_dor, dp_dor, dr_dor = (8.5, 10.0, 1.5, 2.5) if "cm" in unidad_dorsi_sel else (35.0, 38.0, 4.0, 7.0)
 
-            asi_re = calc_asimetria(v_data.get('mov_rot_ext_d', 0), v_data.get('mov_rot_ext_i', 0))
-            asi_ri = calc_asimetria(v_data.get('mov_rot_int_d', 0), v_data.get('mov_rot_int_i', 0))
-            asi_dor = calc_asimetria(v_data.get('mov_dorsi_d', 0), v_data.get('mov_dorsi_i', 0))
+            cm1, cm2, cm3 = st.columns(3)
+            with cm1: tarjeta_kpi_doble("Rot. Ext. Cadera", f"{v_data.get('mov_rot_ext_d', 0)}°", f"{v_data.get('mov_rot_ext_i', 0)}°")
+            with cm2: tarjeta_kpi_doble("Rot. Int. Cadera", f"{v_data.get('mov_rot_int_d', 0)}°", f"{v_data.get('mov_rot_int_i', 0)}°")
+            with cm3: tarjeta_kpi_doble("Dorsiflexión Tobillo", f"{v_data.get('mov_dorsi_d', 0)}{u_dor}", f"{v_data.get('mov_dorsi_i', 0)}{u_dor}")
 
             c_mov1, c_mov2, c_mov3 = st.columns(3)
-            c_mov1.info(f"**Asimetría Rot. Ext:** {badge_asi_detallado(asi_re, v_data.get('mov_rot_ext_d', 0), v_data.get('mov_rot_ext_i', 0))}")
-            c_mov2.info(f"**Asimetría Rot. Int:** {badge_asi_detallado(asi_ri, v_data.get('mov_rot_int_d', 0), v_data.get('mov_rot_int_i', 0))}")
-            c_mov3.info(f"**Asimetría Dorsiflexión:** {badge_asi_detallado(asi_dor, v_data.get('mov_dorsi_d', 0), v_data.get('mov_dorsi_i', 0))}")
+            c_mov1.info(f"**Rot. Ext. Cadera:** {badge_rom_clinico(v_data.get('mov_rot_ext_d', 0), v_data.get('mov_rot_ext_i', 0), 35.0, 40.0, '°', 5.0, 8.0)}")
+            c_mov2.info(f"**Rot. Int. Cadera:** {badge_rom_clinico(v_data.get('mov_rot_int_d', 0), v_data.get('mov_rot_int_i', 0), 30.0, 35.0, '°', 5.0, 8.0)}")
+            c_mov3.info(f"**Dorsiflexión Tobillo:** {badge_rom_clinico(v_data.get('mov_dorsi_d', 0), v_data.get('mov_dorsi_i', 0), min_dor, opt_dor, u_dor, dp_dor, dr_dor)}")
+            st.caption("Mínimos absolutos de referencia: Rot. Ext >= 35° (óptimo >= 40°) | Rot. Int >= 30° (óptimo >= 35°) | Dorsiflexión >= 35° (óptimo >= 38°) o >= 10 cm en test Lunge. Una rigidez bilateral simétrica nunca se clasifica como Óptimo.")
 
             st.markdown("---")
             st.markdown("#### :material/sports_gymnastics: Salto y Perfil Vectorial")
             cs1, cs2, cs3, cs4 = st.columns(4)
             
-            sh_bi = safe_float(v_data.get('sh_bi', v_data.get('sj_bi', 0))) # Fallback para registros antiguos
+            sh_bi = safe_float(v_data.get('sh_bi', 0))
             cmj_bi = safe_float(v_data.get('cmj_bi', 0))
             cmj_d, cmj_i = v_data.get('cmj_uni_d', 0), v_data.get('cmj_uni_i', 0)
             sh_d, sh_i = v_data.get('sh_d', 0), v_data.get('sh_i', 0)
             
-            with cs1: tarjeta_kpi("Salto Horiz. Bilateral", f"{sh_bi} cm")
-            with cs2: tarjeta_kpi("CMJ Bilateral", f"{cmj_bi} cm")
+            with cs1: tarjeta_kpi("Salto Horiz. Bilateral", f"{sh_bi} cm" if sh_bi > 0 else "-")
+            with cs2: tarjeta_kpi("CMJ Bilateral", f"{cmj_bi} cm" if cmj_bi > 0 else "-")
             with cs3: tarjeta_kpi_doble("CMJ Unilateral", f"{cmj_d} cm", f"{cmj_i} cm")
             with cs4: tarjeta_kpi_doble("Salto Horiz. Unilateral", f"{sh_d} cm", f"{sh_i} cm")
             
@@ -218,16 +469,17 @@ with tab_informes:
             asi_sh = calc_asimetria(sh_d, sh_i)
             
             cmj_uni_sum = safe_float(cmj_d) + safe_float(cmj_i)
-            dbl = round(100 * (cmj_bi / cmj_uni_sum) - 100, 1) if cmj_uni_sum > 0 else 0
+            dbl = round(100 * (cmj_bi / cmj_uni_sum) - 100, 1) if (cmj_uni_sum > 0 and cmj_bi > 0) else None
             
-            if dbl < -15: dbl_txt = "🔴 Déficit Bilateral Alto (Priorizar fuerza Bi)"
+            if dbl is None: dbl_txt = "Datos insuficientes"
+            elif dbl < -15: dbl_txt = "🔴 Déficit Bilateral Alto (Priorizar fuerza Bi)"
             elif -15 <= dbl < 0: dbl_txt = "🟢 Índice Bilateral Óptimo"
             else: dbl_txt = "🟡 Facilitación Bilateral"
             
-            ratio_vectores = round(sh_bi / cmj_bi, 2) if cmj_bi > 0 else 0
-            if ratio_vectores > 4.5: perfil_vector = "🏃 Dominancia Horizontal (Acelerador)"
-            elif ratio_vectores >= 3.5 and ratio_vectores <= 4.5: perfil_vector = "⚖️ Perfil Equilibrado"
-            elif ratio_vectores > 0 and ratio_vectores < 3.5: perfil_vector = "🚀 Dominancia Vertical (Velocidad Punta)"
+            ratio_vectores = round(sh_bi / cmj_bi, 2) if (sh_bi > 0 and cmj_bi > 0) else 0
+            if ratio_vectores > 6.0: perfil_vector = "🏃 Dominancia Horizontal (Acelerador)"
+            elif 5.0 <= ratio_vectores <= 6.0: perfil_vector = "⚖️ Perfil Equilibrado"
+            elif 0 < ratio_vectores < 5.0: perfil_vector = "🚀 Dominancia Vertical (Velocidad Punta)"
             else: perfil_vector = "Datos insuficientes"
 
             ca1, ca2, ca3, ca4 = st.columns(4)
@@ -237,8 +489,8 @@ with tab_informes:
             asi_sh_sub = badge_asi_detallado(asi_sh, sh_d, sh_i).split(' ', 1)[1] if asi_sh is not None and not pd.isna(asi_sh) else ""
             with ca1: tarjeta_kpi("Asimetría Vertical", asi_cmj_val, asi_cmj_sub)
             with ca2: tarjeta_kpi("Asimetría Horizontal", asi_sh_val, asi_sh_sub)
-            with ca3: tarjeta_kpi("Déficit Bilateral (BLD)", f"{dbl}%", dbl_txt, tooltip="Óptimo: -15% a 0% | Déficit Alto: < -15% | Facilitación (Falta fuerza Uni): > 0%")
-            with ca4: tarjeta_kpi("Ratio Vectores (H/V)", str(ratio_vectores), perfil_vector, tooltip="Dom. Vertical: < 3.5 | Equilibrado: 3.5 - 4.5 | Dom. Horizontal: > 4.5")
+            with ca3: tarjeta_kpi("Déficit Bilateral (BLD)", f"{dbl}%" if dbl is not None else "-", dbl_txt, tooltip="Óptimo: -15% a 0% | Déficit Alto: < -15% | Facilitación (Falta fuerza Uni): > 0%")
+            with ca4: tarjeta_kpi("Ratio Vectores (H/V)", str(ratio_vectores) if ratio_vectores > 0 else "-", perfil_vector, tooltip="Dom. Vertical: < 5.0 | Equilibrado: 5.0 - 6.0 | Dom. Horizontal: > 6.0")
 
             st.markdown("---")
             st.markdown("#### :material/bolt: Fuerza Máxima Isométrica y Fuerza Relativa")
@@ -250,6 +502,7 @@ with tab_informes:
             ext_d, ext_i = v_data.get('iso_ext_d', 0), v_data.get('iso_ext_i', 0)
             flx_d, flx_i = v_data.get('iso_flx_d', 0), v_data.get('iso_flx_i', 0)
             add_d, add_i = v_data.get('iso_add_d', 0), v_data.get('iso_add_i', 0)
+            abd_d, abd_i = safe_float(v_data.get('iso_abd_d', 0)), safe_float(v_data.get('iso_abd_i', 0))
             
             asi_ext = calc_asimetria(ext_d, ext_i)
             asi_flx = calc_asimetria(flx_d, flx_i)
@@ -269,104 +522,68 @@ with tab_informes:
             
             st.markdown("**Ratios Clínicos de Equilibrio y Fuerza Relativa (N/kg)**")
             cr1, cr2, cf_rel1, cf_rel2 = st.columns(4)
-            with cr1: tarjeta_kpi("Isq/Cuád (D)", badge_hq(ratio_hq_d).split(' ', 1)[0], badge_hq(ratio_hq_d).split(' ', 1)[1], tooltip="Óptimo: > 0.60 (Previene lesiones de isquiosurales)")
-            with cr2: tarjeta_kpi("Isq/Cuád (I)", badge_hq(ratio_hq_i).split(' ', 1)[0], badge_hq(ratio_hq_i).split(' ', 1)[1], tooltip="Óptimo: > 0.60 (Previene lesiones de isquiosurales)")
-            with cf_rel1: tarjeta_kpi("Cuádriceps (D/I)", f"{f_rel_ext_d:.1f} | {f_rel_ext_i:.1f} N/kg", tooltip="Óptimo: > 4.5 N/kg (Previene patología rotuliana y LCA)")
-            with cf_rel2: tarjeta_kpi("Isquiosural (D/I)", f"{f_rel_flx_d:.1f} | {f_rel_flx_i:.1f} N/kg", tooltip="Óptimo: > 3.5 N/kg")
+            with cr1: tarjeta_kpi("Isq/Cuád (D)", badge_hq(ratio_hq_d).split(' ', 1)[0], badge_hq(ratio_hq_d).split(' ', 1)[1], tooltip="Ref. orientativa: >= 0.60")
+            with cr2: tarjeta_kpi("Isq/Cuád (I)", badge_hq(ratio_hq_i).split(' ', 1)[0], badge_hq(ratio_hq_i).split(' ', 1)[1], tooltip="Ref. orientativa: >= 0.60")
+            with cf_rel1: tarjeta_kpi("Cuádriceps (D/I)", f"{f_rel_ext_d:.1f} | {f_rel_ext_i:.1f} N/kg", tooltip="Ref. orientativa (~4.5 N/kg); depende de protocolo, dinamómetro y ángulo articular.")
+            with cf_rel2: tarjeta_kpi("Isquiosural (D/I)", f"{f_rel_flx_d:.1f} | {f_rel_flx_i:.1f} N/kg", tooltip="Ref. orientativa (~3.5 N/kg); depende de protocolo, dinamómetro y ángulo articular.")
+            if abd_d > 0 or abd_i > 0:
+                ratio_add_abd_d = round(safe_float(add_d) / abd_d, 2) if abd_d > 0 else 0.0
+                ratio_add_abd_i = round(safe_float(add_i) / abd_i, 2) if abd_i > 0 else 0.0
+                ca_b1, ca_b2 = st.columns(2)
+                with ca_b1:
+                    badge_ab_d = f"🟢 {ratio_add_abd_d:.2f}" if ratio_add_abd_d >= 0.80 else f"🔴 {ratio_add_abd_d:.2f} (Déficit ADD)"
+                    tarjeta_kpi("Ratio ADD/ABD (D)", badge_ab_d, tooltip="Ref. orientativa >= 0.80 para prevención inguinal")
+                with ca_b2:
+                    badge_ab_i = f"🟢 {ratio_add_abd_i:.2f}" if ratio_add_abd_i >= 0.80 else f"🔴 {ratio_add_abd_i:.2f} (Déficit ADD)"
+                    tarjeta_kpi("Ratio ADD/ABD (I)", badge_ab_i, tooltip="Ref. orientativa >= 0.80 para prevención inguinal")
+            st.caption("Nota: Los umbrales en N/kg son orientativos y dependen del protocolo de fijación, tipo de dinamómetro y ángulo articular utilizado.")
 
             st.markdown("---")
-            st.markdown("#### :material/fitness_center: Fuerza Máxima (Sentadilla)")
-            sq_rm = safe_float(v_data.get('rm_sq', v_data.get('rm_sentadilla', 0)))
-            f_rel_sq = round(sq_rm / peso_actual, 2) if peso_actual > 0 else 0
+            st.markdown("#### :material/fitness_center: Fuerza Máxima y Perfil Carga-Velocidad (VBT) en Sentadilla")
+            p_sq_data = v_data.get('perfil_sq', {}) or {}
+            perfil_vbt = analizar_perfil_vbt_sentadilla(
+                p_sq_data.get('kg', []),
+                p_sq_data.get('vel', []),
+                peso_actual,
+                rm_guardado=v_data.get('rm_sq', v_data.get('rm_sentadilla', 0))
+            )
+            sq_rm = perfil_vbt["rm_sq"]
+            f_rel_sq = perfil_vbt["f_rel_sq"]
+            v0 = perfil_vbt["v0"]
+            f0_kg_barra = perfil_vbt["f0_kg_barra"]
+            r2 = perfil_vbt["r2"]
+            cuadrante = perfil_vbt["cuadrante"]
+            pauta_fv = perfil_vbt["pauta_vbt"]
+            f0_rel_N = f_rel_sq
             
             crm1, crm2, crm3 = st.columns(3)
-            with crm1: tarjeta_kpi("1RM Sentadilla (VMP 0.3 m/s)", f"{sq_rm} kg")
-            with crm2: tarjeta_kpi("Fuerza Relativa Sentadilla", f"{f_rel_sq}x Peso", tooltip="Élite: > 2.0x | Óptimo: > 1.8x | Bueno: > 1.5x")
+            with crm1: tarjeta_kpi("1RM Sentadilla (VMP 0.32 m/s · Profunda)", f"{sq_rm} kg" if sq_rm > 0 else "-")
+            with crm2: tarjeta_kpi("Fuerza Relativa Sentadilla", f"{f_rel_sq}x Peso" if f_rel_sq > 0 else "-", tooltip="Ref. orientativa fútbol: >= 1.60x | Óptimo: >= 1.80x | Élite: >= 2.0x")
             with crm3:
-                ratio_fuerza_salto = round(cmj_bi / f_rel_sq, 1) if f_rel_sq > 0 else 0
+                ratio_fuerza_salto = round(cmj_bi / f_rel_sq, 1) if (f_rel_sq > 0 and cmj_bi > 0) else 0
                 if ratio_fuerza_salto > 25: diag_ratio = "🔴 Déficit de Fuerza"
                 elif ratio_fuerza_salto > 0 and ratio_fuerza_salto < 18: diag_ratio = "🟡 Déficit de Potencia"
                 elif ratio_fuerza_salto >= 18 and ratio_fuerza_salto <= 25: diag_ratio = "🟢 Transferencia Óptima"
                 else: diag_ratio = "Sin datos"
-                tarjeta_kpi("Ratio Fuerza-Salto", str(ratio_fuerza_salto), diag_ratio, tooltip="Déficit de Potencia: < 18 | Óptimo: 18 - 25 | Déficit de Fuerza: > 25")
+                tarjeta_kpi("Ratio Fuerza-Salto", str(ratio_fuerza_salto) if ratio_fuerza_salto > 0 else "-", diag_ratio, tooltip="Déficit de Potencia: < 18 | Óptimo: 18 - 25 | Déficit de Fuerza: > 25")
 
-            p_sq_data = v_data.get('perfil_sq', {})
-            kgs_barra = np.array([k for k, v in zip(p_sq_data.get('kg', []), p_sq_data.get('vel', [])) if k > 0 and v > 0])
-            vels = np.array([v for k, v in zip(p_sq_data.get('kg', []), p_sq_data.get('vel', [])) if k > 0 and v > 0])
-            
-            fig_sq = None
-            v0, f0_kg_sistema, f0_kg_barra, f0_rel_N, r2 = 0.0, 0.0, 0.0, 0.0, 0.0
-            cuadrante, pauta_fv = "Sin datos", "Sin series suficientes para trazar el perfil F-V."
-            
-            if len(kgs_barra) > 1:
-                # 1. Fuerza real del sistema (Barra + Peso corporal parcial)
-                kgs_sistema = kgs_barra + (peso_actual * 0.89)
-                z = np.polyfit(kgs_sistema, vels, 1)
-                p = np.poly1d(z)
-                slope, intercept = z[0], z[1]
-                
-                # Fiabilidad del test (R^2)
-                ss_res = np.sum((vels - p(kgs_sistema))**2)
-                ss_tot = np.sum((vels - np.mean(vels))**2)
-                r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0
-                
-                # 2. Variables teóricas del deportista (V0 evaluada a 0 kg de carga externa en barra)
-                v0 = max(float(p(peso_actual * 0.89)), 0.0) if slope < 0 else 0.0
-                f0_kg_sistema = -intercept / slope if slope < 0 else 0.0
-                f0_kg_barra = max(f0_kg_sistema - (peso_actual * 0.89), 0.0)
-                
-                # Fuerza Relativa en Newtons (N/kg) para diagnóstico
-                f0_rel_N = (f0_kg_sistema * 9.81) / peso_actual if peso_actual > 0 else 0.0
-                
-                # 3. DIAGNÓSTICO DE FUERZA (Umbrales en sentadilla: F0 Sistema >= 25 N/kg | V0 Barra >= 1.5 m/s)
-                if f0_rel_N >= 25.0 and v0 >= 1.5:
-                    cuadrante = "🟢 Perfil F-V Equilibrado"
-                    pauta_fv = "Mantenimiento general."
-                elif f0_rel_N < 25.0 and v0 >= 1.5:
-                    cuadrante = "🔴 Déficit de Fuerza"
-                    pauta_fv = "Priorizar cargas pesadas (>80% 1RM) y fuerza máxima."
-                elif f0_rel_N >= 25.0 and v0 < 1.5:
-                    cuadrante = "🟡 Déficit de Velocidad"
-                    pauta_fv = "Priorizar trabajo de potencia, balísticos y pliometría."
-                else:
-                    cuadrante = "🔴 Déficit Global"
-                    pauta_fv = "Requiere mejora integral de fuerza y velocidad."
-
-                # 4. GRÁFICO CON BANDAS DE ENTRENAMIENTO VBT Y MARCADOR 1RM
-                p_barra = np.poly1d(np.polyfit(kgs_barra, vels, 1))
-                max_x_fv = max(f0_kg_barra, kgs_barra.max(), sq_rm) * 1.08
-                max_y_fv = max(v0, vels.max(), 1.35) * 1.08
-
-                fig_sq = px.scatter(x=kgs_barra, y=vels, labels={'x': 'Carga en Barra (kg)', 'y': 'Velocidad Media Propulsiva (m/s)'}, title="Perfil Carga-Velocidad (Zonas VBT)")
-                fig_sq.update_traces(marker=dict(size=11, color='#C5A059', line=dict(width=1.5, color='#0b0e14')), name='Series Test')
-
-                # Bandas horizontales de zonas VBT
-                fig_sq.add_hrect(y0=0.00, y1=0.50, fillcolor="rgba(239, 68, 68, 0.08)", line_width=0, annotation_text="Fuerza Máxima (<0.50 m/s)", annotation_position="bottom right", annotation_font=dict(size=9, color="#ef4444"))
-                fig_sq.add_hrect(y0=0.50, y1=0.75, fillcolor="rgba(245, 158, 11, 0.08)", line_width=0, annotation_text="Fuerza-Velocidad (0.50-0.75)", annotation_position="top right", annotation_font=dict(size=9, color="#f59e0b"))
-                fig_sq.add_hrect(y0=0.75, y1=1.00, fillcolor="rgba(16, 185, 129, 0.08)", line_width=0, annotation_text="Velocidad-Fuerza (0.75-1.00)", annotation_position="top right", annotation_font=dict(size=9, color="#10b981"))
-                fig_sq.add_hrect(y0=1.00, y1=max_y_fv, fillcolor="rgba(14, 165, 233, 0.08)", line_width=0, annotation_text="Potencia / Balístico (>1.00)", annotation_position="top right", annotation_font=dict(size=9, color="#0ea5e9"))
-
-                x_trend_real = np.linspace(0, max(f0_kg_barra, kgs_barra.max()), 50)
-                fig_sq.add_scatter(x=x_trend_real, y=p_barra(x_trend_real), mode='lines', name='Recta F-V', line=dict(color='#e2e8f0', width=2, dash='dash'))
-
-                if sq_rm > 0:
-                    fig_sq.add_scatter(
-                        x=[sq_rm], y=[0.30], mode='markers+text', name='1RM Estimado',
-                        marker=dict(symbol='diamond', size=14, color='#ef4444', line=dict(width=2, color='#ffffff')),
-                        text=[f"1RM: {sq_rm}kg"], textposition="top center", textfont=dict(color="#ef4444", size=10, weight="bold")
-                    )
-
-                fig_sq.update_xaxes(range=[0, max_x_fv], zeroline=True, zerolinewidth=1, zerolinecolor='#1c1f26')
-                fig_sq.update_yaxes(range=[0, max_y_fv], zeroline=True, zerolinewidth=1, zerolinecolor='#1c1f26')
-                
-                fig_sq.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), legend=dict(yanchor="top", y=0.99, xanchor="right", x=0.99))
-                
+            fig_sq = _construir_fig_vbt(perfil_vbt)
+            if fig_sq is not None:
                 c_fig1, c_fig2 = st.columns([1.2, 1])
                 with c_fig1:
                     st.plotly_chart(fig_sq, use_container_width=True)
                 with c_fig2:
-                    fiabilidad_sq = "🟢 Excelente" if r2 >= 0.95 else ("🟡 Aceptable" if r2 >= 0.90 else "🔴 Pobre (Falta intención)")
-                    st.info(f"**Diagnóstico:** {cuadrante}\n\n**V0:** {round(v0, 2)} m/s | **F0 (Barra):** {round(f0_kg_barra, 1)} kg\n\n**F0 Relativa:** {round(f0_rel_N, 1)} N/kg\n\n**Fiabilidad del test ($R^2$):** {round(r2, 3)} ({fiabilidad_sq})\n\n*{pauta_fv}*")
+                    fiabilidad_sq = "🟢 Excelente" if r2 >= 0.95 else ("🟡 Aceptable" if r2 >= 0.80 else "🔴 Baja (< 0.80)")
+                    v0_txt = f"{round(v0, 2)} m/s (corte >= {V0_UMBRAL_VBT:.2f} m/s)" if v0 > 0 else "No extrapolable"
+                    f0_txt = f"{round(f0_kg_barra, 1)} kg en barra" if f0_kg_barra > 0 else "No extrapolable"
+                    r2_txt = f"{round(r2, 3)} ({fiabilidad_sq})" if len(perfil_vbt["kgs_barra"]) >= 2 else "N/A (serie única)"
+                    st.info(
+                        f"**Diagnóstico VBT:** {cuadrante}\n\n"
+                        f"**V0 (0 kg barra):** {v0_txt}\n\n"
+                        f"**Carga teórica v=0 (Barra):** {f0_txt} | **1RM Relativo:** {f_rel_sq:.2f}x PC\n\n"
+                        f"**Fiabilidad del test ($R^2$):** {r2_txt}\n\n"
+                        f"*{pauta_fv}*"
+                    )
             st.markdown("#### :material/calculate: Estimaciones de Cargas y Ejercicios Complementarios")
             if sq_rm > 0:
                 pm_rm = round(sq_rm * 1.15, 1)
@@ -392,6 +609,7 @@ with tab_informes:
                 * **Zancada / Lunge:** {round(sq_rm * 0.45, 1)} kg *(45% SQ - Por pierna)*
                 * **Kettlebell Swing (Pesado):** No aplica 1RM. Carga sugerida por nivel de fuerza: **{kettlebell_recomendada}**
                 """)
+                st.caption("Nota: Las cargas estimadas para Peso Muerto, Empuje de Cadera (Hip Thrust), RDL, Sentadilla Búlgara y Zancada son cargas orientativas de partida sujetas a evaluación técnica individual y patrón motor de cada futbolista.")
             else:
                 st.info(":material/info: Registra un 1RM en Sentadilla para calcular las estimaciones de cargas.")
                 
@@ -407,35 +625,34 @@ with tab_informes:
                 baseline_sel = st.selectbox("Comparar evolución actual contra:", opciones_baseline)
                 
                 # Función auxiliar para unificar la extracción de KPIs para el radar
-                def extraer_kpis_radar(v_obj, peso_ref):
+                def extraer_kpis_radar(v_obj, peso_ref, rm_override=None):
                     c = safe_float(v_obj.get('cmj_bi', 0))
-                    sh = safe_float(v_obj.get('sh_bi', v_obj.get('sj_bi', 0)))
-                    sq = safe_float(v_obj.get('rm_sq', v_obj.get('rm_sentadilla', 0))) / peso_ref if peso_ref > 0 else 0
+                    sh = safe_float(v_obj.get('sh_bi', 0))
+                    rm_val = rm_override if rm_override is not None else safe_float(v_obj.get('rm_sq', v_obj.get('rm_sentadilla', 0)))
+                    sq = rm_val / peso_ref if peso_ref > 0 else 0
                     isq = ((safe_float(v_obj.get('iso_flx_d', 0)) + safe_float(v_obj.get('iso_flx_i', 0))) / 2) / peso_ref if peso_ref > 0 else 0
                     add = ((safe_float(v_obj.get('iso_add_d', 0)) + safe_float(v_obj.get('iso_add_i', 0))) / 2) / peso_ref if peso_ref > 0 else 0
                     ext = ((safe_float(v_obj.get('iso_ext_d', 0)) + safe_float(v_obj.get('iso_ext_i', 0))) / 2) / peso_ref if peso_ref > 0 else 0
                     return c, sh, sq, ext, isq, add
 
                 if baseline_sel == "Media del Equipo":
-                    df_eq = pd.DataFrame(valoraciones)
-                    val_ref = {}
-                    for col in ['peso_corporal', 'cmj_bi', 'sh_bi', 'sj_bi', 'rm_sq', 'rm_sentadilla', 'iso_ext_d', 'iso_ext_i', 'iso_flx_d', 'iso_flx_i', 'iso_add_d', 'iso_add_i']:
-                        if col in df_eq.columns:
-                            # Filtra para hacer la media solo con valores mayores a 0
-                            valores_validos = df_eq[col].apply(safe_float)
-                            val_ref[col] = valores_validos[valores_validos > 0].mean() if not valores_validos[valores_validos > 0].empty else 0.0
-                        else:
-                            val_ref[col] = 0.0
-                    peso_ini = val_ref['peso_corporal'] if val_ref['peso_corporal'] > 0 else 70.0
-                    label_ref = "Media del Equipo"
+                    val_ref = _calcular_media_equipo_dedup(valoraciones)
+                    peso_ini = val_ref.get('peso_corporal', 0) if val_ref.get('peso_corporal', 0) > 0 else 70.0
+                    label_ref = "Media del Equipo (último test/jugador)"
+                    rm_ref_radar = val_ref.get('rm_sq', 0.0)
                 else:
                     val_ref = next(v for v in vals_jugador if f"Val. {v['num_cronologico']} ({v['fecha']})" == baseline_sel)
                     peso_ini = safe_float(val_ref.get('peso_corporal', 70))
                     if peso_ini == 0: peso_ini = 70.0
                     label_ref = baseline_sel
+                    p_ref_sq = val_ref.get('perfil_sq', {}) or {}
+                    rm_ref_radar = analizar_perfil_vbt_sentadilla(
+                        p_ref_sq.get('kg', []), p_ref_sq.get('vel', []), peso_ini,
+                        rm_guardado=val_ref.get('rm_sq', val_ref.get('rm_sentadilla', 0))
+                    )["rm_sq"]
 
-                cmj_ref, sh_ref, sq_ref, ext_ref, isq_ref, add_ref = extraer_kpis_radar(val_ref, peso_ini)
-                cmj_act, sh_act, sq_act, ext_act, isq_act, add_act = extraer_kpis_radar(v_data, peso_actual)
+                cmj_ref, sh_ref, sq_ref, ext_ref, isq_ref, add_ref = extraer_kpis_radar(val_ref, peso_ini, rm_override=rm_ref_radar)
+                cmj_act, sh_act, sq_act, ext_act, isq_act, add_act = extraer_kpis_radar(v_data, peso_actual, rm_override=sq_rm)
 
                 max_cmj, max_sh = max(cmj_ref, cmj_act, 1), max(sh_ref, sh_act, 1)
                 max_sq, max_ext = max(sq_ref, sq_act, 0.1), max(ext_ref, ext_act, 0.1)
@@ -456,42 +673,10 @@ with tab_informes:
                 st.plotly_chart(fig_rad, use_container_width=True)
                 
             with col_tor:
-                pruebas_uni = [
-                    ("Mov: Rot. Ext Cadera", v_data.get('mov_rot_ext_d',0), v_data.get('mov_rot_ext_i',0)),
-                    ("Mov: Rot. Int Cadera", v_data.get('mov_rot_int_d',0), v_data.get('mov_rot_int_i',0)),
-                    ("Mov: Dorsiflexión", v_data.get('mov_dorsi_d',0), v_data.get('mov_dorsi_i',0)),
-                    ("CMJ Unilateral", v_data.get('cmj_uni_d',0), v_data.get('cmj_uni_i',0)),
-                    ("Salto Horizontal", v_data.get('sh_d',0), v_data.get('sh_i',0)),
-                    ("Fuerza ISO Cuádriceps", v_data.get('iso_ext_d',0), v_data.get('iso_ext_i',0)),
-                    ("Fuerza ISO Isquiosurales", v_data.get('iso_flx_d',0), v_data.get('iso_flx_i',0)),
-                    ("Fuerza ISO Aductores", v_data.get('iso_add_d',0), v_data.get('iso_add_i',0))
-                ]
-                
-                val_t, txt_t, col_t, pr_t = [], [], [], []
-                for n, der, izq in pruebas_uni:
-                    diff = calc_asimetria(der, izq)
-                    if diff is None or pd.isna(diff):
-                        val_t.append(0); txt_t.append("-"); col_t.append('#64748b'); pr_t.append(n)
-                    else:
-                        d, i_val = safe_float(der), safe_float(izq)
-                        if d > i_val:
-                            val_t.append(diff); txt_t.append(f"{diff:.1f}%"); col_t.append('#10b981'); pr_t.append(n)
-                        elif i_val > d:
-                            val_t.append(-diff); txt_t.append(f"{diff:.1f}%"); col_t.append('#C5A059'); pr_t.append(n)
-                        else:
-                            val_t.append(0); txt_t.append("0%"); col_t.append('#64748b'); pr_t.append(n)
-                            
-                df_tor = pd.DataFrame({'Prueba': pr_t, 'Asimetria': val_t, 'Texto': txt_t, 'Color': col_t}).iloc[::-1]
-                fig_tor = go.Figure()
-                fig_tor.add_trace(go.Bar(y=df_tor['Prueba'], x=df_tor['Asimetria'], orientation='h', marker_color=df_tor['Color'], text=df_tor['Texto'], textposition='outside'))
-                max_x = max(abs(df_tor['Asimetria']).max() + 8, 20)
-                fig_tor.update_layout(title="Asimetrías Clínicas", xaxis=dict(title="<-- Dom IZQ (Azul)  |  Dom DER (Verde) -->", range=[-max_x, max_x]), height=350, margin=dict(l=10, r=10, t=40, b=10), showlegend=False)
-                fig_tor.add_vline(x=10, line_width=1.5, line_dash="dash", line_color="#dc2626")
-                fig_tor.add_vline(x=-10, line_width=1.5, line_dash="dash", line_color="#dc2626")
+                fig_tor = _construir_fig_tornado(v_data)
                 st.plotly_chart(fig_tor, use_container_width=True)
-            # (El código anterior termina donde se dibuja el gráfico fig_tor)
             
-            # --- NUEVO: BOTÓN DESCARGA INDIVIDUAL ---
+            # --- BOTÓN DESCARGA INDIVIDUAL ---
             st.markdown("---")
             pdf_key = f"pdf_val_{val_sel_id}"
             
@@ -501,10 +686,11 @@ with tab_informes:
                         img_paths_ind = {}
                         for name, f_obj in [('fv', fig_sq), ('rad', fig_rad), ('tor', fig_tor)]:
                             if f_obj:
-                                f_obj.update_layout(paper_bgcolor="white", plot_bgcolor="white", font=dict(color="black"))
+                                f_copy = go.Figure(f_obj)
+                                f_copy.update_layout(paper_bgcolor="white", plot_bgcolor="white", font=dict(color="black"))
                                 tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
                                 tmp.close()
-                                f_obj.write_image(tmp.name, engine="kaleido", width=700, height=350, format="jpg")
+                                f_copy.write_image(tmp.name, engine="kaleido", width=700, height=350, format="jpg")
                                 img_paths_ind[name] = tmp.name
                                 
                         from utils.pdf_generator import generar_pdf_valoracion_jugador
@@ -523,7 +709,10 @@ with tab_informes:
                             f0_kg_barra=f0_kg_barra, 
                             f0_rel_N=f0_rel_N, 
                             r2=r2, 
-                            pauta_fv=pauta_fv
+                            pauta_fv=pauta_fv,
+                            unidad_dorsi=u_dor,
+                            rm_sq_calc=sq_rm,
+                            metodo_vbt=perfil_vbt["metodo"]
                         )
                         st.session_state[pdf_key] = pdf_bytes
                         st.rerun()
@@ -545,8 +734,9 @@ with tab_informes:
                     zip_buffer = io.BytesIO()
                     
                     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-                        jugadores_unicos = list(set([v['jugador'] for v in valoraciones]))
-                        df_eq = pd.DataFrame(valoraciones)
+                        jugadores_unicos = sorted(list(set([v['jugador'] for v in valoraciones])))
+                        v_ref_eq = _calcular_media_equipo_dedup(valoraciones)
+                        p_ini_eq = v_ref_eq.get('peso_corporal', 0) if v_ref_eq.get('peso_corporal', 0) > 0 else 70.0
                         from utils.pdf_generator import generar_pdf_valoracion_jugador
                         
                         for jug_masivo in jugadores_unicos:
@@ -558,64 +748,32 @@ with tab_informes:
                                 peso_act = obtener_ultimo_peso_antropometria(jug_masivo, v_latest.get('fecha'))
                             jug_datos = next((j for j in st.session_state.plantilla if j["JUGADOR"] == jug_masivo), None)
                             
-                            # (Aquí regeneras los 3 gráficos en silencio para el jugador del loop, extraes el img_paths y llamas a generar_pdf_valoracion_jugador, al igual que arriba, pero dentro del bucle ZIP)
-                            # Nota: El código interno de la IA original de las líneas 490 a 523 con la generación de las variables cuadrante, v0, etc, debe mantenerse para procesar cada jugador del loop antes de llamar al PDF.
-                            
-                            # --- 1. RECALCULAR GRÁFICOS (F-V, Radar, Tornado) ---
-                            fig_sq_m = None
-                            p_sq = v_latest.get('perfil_sq', {}).get('kg', [])
-                            v_sq = v_latest.get('perfil_sq', {}).get('vel', [])
-                            kgs_barra = np.array([k for k, v in zip(p_sq, v_sq) if k > 0 and v > 0])
-                            vels = np.array([v for k, v in zip(p_sq, v_sq) if k > 0 and v > 0])
-                            
-                            v0, f0_kg_sistema, f0_kg_barra, f0_rel_N, r2 = 0, 0, 0, 0, 0
-                            cuadrante, pauta_fv = "Sin datos", ""
-                            
-                            if len(kgs_barra) > 1:
-                                kgs_sistema = kgs_barra + (peso_act * 0.89)
-                                z = np.polyfit(kgs_sistema, vels, 1)
-                                p = np.poly1d(z)
-                                f0_kg_sistema = -z[1] / z[0] if z[0] < 0 else 0.0
-                                v0 = max(float(p(peso_act * 0.89)), 0.0) if z[0] < 0 else 0.0
-                                f0_kg_barra = max(f0_kg_sistema - (peso_act * 0.89), 0.0)
-                                f0_rel_N = (f0_kg_sistema * 9.81) / peso_act if peso_act > 0 else 0.0
-                                
-                                ss_res = np.sum((vels - p(kgs_sistema))**2)
-                                ss_tot = np.sum((vels - np.mean(vels))**2)
-                                r2 = 1 - (ss_res / ss_tot) if ss_tot > 0 else 0.0
-                                
-                                if f0_rel_N >= 25.0 and v0 >= 1.5: cuadrante, pauta_fv = "🟢 Perfil F-V Equilibrado", "Mantenimiento general."
-                                elif f0_rel_N < 25.0 and v0 >= 1.5: cuadrante, pauta_fv = "🔴 Déficit de Fuerza", "Priorizar cargas pesadas (>80% 1RM) y fuerza máxima."
-                                elif f0_rel_N >= 25.0 and v0 < 1.5: cuadrante, pauta_fv = "🟡 Déficit de Velocidad", "Priorizar trabajo de potencia, balísticos y pliometría."
-                                else: cuadrante, pauta_fv = "🔴 Déficit Global", "Requiere mejora integral de fuerza y velocidad."
-                                
-                                p_barra_m = np.poly1d(np.polyfit(kgs_barra, vels, 1))
-                                fig_sq_m = px.scatter(x=kgs_barra, y=vels, title="Perfil Carga-Velocidad (Sentadilla)", labels={'x': 'Carga en Barra (kg)', 'y': 'Velocidad (m/s)'})
-                                fig_sq_m.update_traces(marker=dict(size=10, color='#dc2626'))
-                                x_tr = np.linspace(0, max(f0_kg_barra, kgs_barra.max()), 50)
-                                fig_sq_m.add_scatter(x=x_tr, y=p_barra_m(x_tr), mode='lines', name='Tendencia Real', line=dict(color='#1c1c1e', width=2))
-                                fig_sq_m.update_xaxes(range=[0, max(f0_kg_barra, kgs_barra.max()) * 1.05], zeroline=True, zerolinewidth=1, zerolinecolor='#e4e4e7')
-                                fig_sq_m.update_yaxes(range=[0, max(v0, vels.max()) * 1.05], zeroline=True, zerolinewidth=1, zerolinecolor='#e4e4e7')
-                                fig_sq_m.update_layout(height=350, margin=dict(l=20, r=20, t=40, b=20), showlegend=False)
+                            # --- 1. RECALCULAR GRÁFICOS (VBT, Radar, Tornado) ---
+                            p_sq_m = v_latest.get('perfil_sq', {}) or {}
+                            perfil_vbt_m = analizar_perfil_vbt_sentadilla(
+                                p_sq_m.get('kg', []), p_sq_m.get('vel', []), peso_act,
+                                rm_guardado=v_latest.get('rm_sq', v_latest.get('rm_sentadilla', 0))
+                            )
+                            fig_sq_m = _construir_fig_vbt(perfil_vbt_m)
+                            v0_m = perfil_vbt_m["v0"]
+                            f0_kg_barra_m = perfil_vbt_m["f0_kg_barra"]
+                            f0_rel_m = perfil_vbt_m["f_rel_sq"]
+                            r2_m = perfil_vbt_m["r2"]
+                            cuadrante_m = perfil_vbt_m["cuadrante"]
+                            pauta_fv_m = perfil_vbt_m["pauta_vbt"]
+                            sq_rm_m = perfil_vbt_m["rm_sq"]
 
-                            def ext_kpis(v_obj, p_ref):
+                            def ext_kpis(v_obj, p_ref, rm_ov=None):
+                                rm_v = rm_ov if rm_ov is not None else safe_float(v_obj.get('rm_sq', v_obj.get('rm_sentadilla', 0)))
                                 return (safe_float(v_obj.get('cmj_bi', 0)), 
-                                        safe_float(v_obj.get('sh_bi', v_obj.get('sj_bi', 0))), 
-                                        safe_float(v_obj.get('rm_sq', v_obj.get('rm_sentadilla', 0))) / p_ref if p_ref > 0 else 0, 
+                                        safe_float(v_obj.get('sh_bi', 0)), 
+                                        rm_v / p_ref if p_ref > 0 else 0, 
                                         ((safe_float(v_obj.get('iso_ext_d', 0)) + safe_float(v_obj.get('iso_ext_i', 0))) / 2) / p_ref if p_ref > 0 else 0, 
                                         ((safe_float(v_obj.get('iso_flx_d', 0)) + safe_float(v_obj.get('iso_flx_i', 0))) / 2) / p_ref if p_ref > 0 else 0, 
                                         ((safe_float(v_obj.get('iso_add_d', 0)) + safe_float(v_obj.get('iso_add_i', 0))) / 2) / p_ref if p_ref > 0 else 0)
-
-                            v_ref = {}
-                            for col in ['peso_corporal', 'cmj_bi', 'sh_bi', 'sj_bi', 'rm_sq', 'rm_sentadilla', 'iso_ext_d', 'iso_ext_i', 'iso_flx_d', 'iso_flx_i', 'iso_add_d', 'iso_add_i']:
-                                if col in df_eq.columns:
-                                    val_v = df_eq[col].apply(safe_float)
-                                    v_ref[col] = val_v[val_v > 0].mean() if not val_v[val_v > 0].empty else 0.0
-                                else: v_ref[col] = 0.0
-                            p_ini = v_ref['peso_corporal'] if v_ref['peso_corporal'] > 0 else 70.0
                             
-                            c_r, sh_r, sq_r, e_r, i_r, a_r = ext_kpis(v_ref, p_ini)
-                            c_a, sh_a, sq_a, e_a, i_a, a_a = ext_kpis(v_latest, peso_act)
+                            c_r, sh_r, sq_r, e_r, i_r, a_r = ext_kpis(v_ref_eq, p_ini_eq, rm_ov=v_ref_eq.get('rm_sq', 0.0))
+                            c_a, sh_a, sq_a, e_a, i_a, a_a = ext_kpis(v_latest, peso_act, rm_ov=sq_rm_m)
                             mc, ms, mq, me, mi, ma = max(c_r, c_a, 1), max(sh_r, sh_a, 1), max(sq_r, sq_a, 0.1), max(e_r, e_a, 0.1), max(i_r, i_a, 0.1), max(a_r, a_a, 0.1)
                             
                             df_rad_m = pd.DataFrame({
@@ -623,34 +781,11 @@ with tab_informes:
                                 'Valor': [(c_r/mc)*100, (sh_r/ms)*100, (sq_r/mq)*100, (e_r/me)*100, (i_r/mi)*100, (a_r/ma)*100] + [(c_a/mc)*100, (sh_a/ms)*100, (sq_a/mq)*100, (e_a/me)*100, (i_a/mi)*100, (a_a/ma)*100],
                                 'Test': ['Media del Equipo'] * 6 + ['Actual'] * 6
                             })
-                            fig_rad_m = px.line_polar(df_rad_m, r='Valor', theta='Métrica', color='Test', line_close=True, color_discrete_map={'Media del Equipo': '#1c1c1e', 'Actual': '#dc2626'})
+                            fig_rad_m = px.line_polar(df_rad_m, r='Valor', theta='Métrica', color='Test', line_close=True, color_discrete_map={'Media del Equipo': '#94a3b8', 'Actual': '#C5A059'})
                             fig_rad_m.update_traces(fill='toself', opacity=0.4)
                             fig_rad_m.update_layout(polar=dict(radialaxis=dict(visible=False, range=[0, 100])), height=350, margin=dict(l=20, r=20, t=30, b=20), showlegend=False)
 
-                            pr_uni = [
-                                ("Mov: Rot. Ext Cadera", v_latest.get('mov_rot_ext_d',0), v_latest.get('mov_rot_ext_i',0)),
-                                ("Mov: Rot. Int Cadera", v_latest.get('mov_rot_int_d',0), v_latest.get('mov_rot_int_i',0)),
-                                ("Mov: Dorsiflexión", v_latest.get('mov_dorsi_d',0), v_latest.get('mov_dorsi_i',0)),
-                                ("CMJ Unilateral", v_latest.get('cmj_uni_d',0), v_latest.get('cmj_uni_i',0)),
-                                ("Salto Horizontal", v_latest.get('sh_d',0), v_latest.get('sh_i',0)),
-                                ("Fuerza ISO Cuádriceps", v_latest.get('iso_ext_d',0), v_latest.get('iso_ext_i',0)),
-                                ("Fuerza ISO Isquiosurales", v_latest.get('iso_flx_d',0), v_latest.get('iso_flx_i',0)),
-                                ("Fuerza ISO Aductores", v_latest.get('iso_add_d',0), v_latest.get('iso_add_i',0))
-                            ]
-                            vt, tt, ct, pt = [], [], [], []
-                            for n, d_val, i_val in pr_uni:
-                                df_asim = calc_asimetria(d_val, i_val)
-                                if df_asim is None or pd.isna(df_asim):
-                                    vt.append(0); tt.append("-"); ct.append('#64748b'); pt.append(n)
-                                else:
-                                    d, i_v = safe_float(d_val), safe_float(i_val)
-                                    if d > i_v: vt.append(df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#10833d'); pt.append(n)
-                                    elif i_v > d: vt.append(-df_asim); tt.append(f"{df_asim:.1f}%"); ct.append('#09274e'); pt.append(n)
-                                    else: vt.append(0); tt.append("0%"); ct.append('#64748b'); pt.append(n)
-                            df_tor_m = pd.DataFrame({'Prueba': pt, 'Asimetria': vt, 'Texto': tt, 'Color': ct}).iloc[::-1]
-                            fig_tor_m = go.Figure(go.Bar(y=df_tor_m['Prueba'], x=df_tor_m['Asimetria'], orientation='h', marker_color=df_tor_m['Color'], text=df_tor_m['Texto'], textposition='outside'))
-                            max_x = max(abs(df_tor_m['Asimetria']).max() + 8, 20)
-                            fig_tor_m.update_layout(title="Asimetrías Clínicas", xaxis=dict(range=[-max_x, max_x]), height=350, margin=dict(l=10, r=10, t=40, b=10))
+                            fig_tor_m = _construir_fig_tornado(v_latest)
                             
                             img_paths = {}
                             for name, f_obj in [('fv', fig_sq_m), ('rad', fig_rad_m), ('tor', fig_tor_m)]:
@@ -665,16 +800,19 @@ with tab_informes:
                                 jug_masivo=jug_masivo,
                                 jug_datos=jug_datos,
                                 v_latest=v_latest,
-                                v_ref=v_ref,
+                                v_ref=v_ref_eq,
                                 peso_act=peso_act,
                                 img_paths=img_paths,
                                 escudo_b64=st.session_state.get("escudo_equipo"),
-                                cuadrante=cuadrante,
-                                v0=v0,
-                                f0_kg_barra=f0_kg_barra,
-                                f0_rel_N=f0_rel_N,
-                                r2=r2,
-                                pauta_fv=pauta_fv
+                                cuadrante=cuadrante_m,
+                                v0=v0_m,
+                                f0_kg_barra=f0_kg_barra_m,
+                                f0_rel_N=f0_rel_m,
+                                r2=r2_m,
+                                pauta_fv=pauta_fv_m,
+                                unidad_dorsi=u_dor,
+                                rm_sq_calc=sq_rm_m,
+                                metodo_vbt=perfil_vbt_m["metodo"]
                             )
                             zip_file.writestr(f"Valoracion_{jug_masivo}.pdf", pdf_bytes_final)
 

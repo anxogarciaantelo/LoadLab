@@ -426,10 +426,17 @@ elif vista_ent_sel == vistas_ent[1]:
                         if pd.isna(f_ant_dt) or peso_v <= 0:
                             continue
                         sum_p = safe_float(a.get("P_Tricipital")) + safe_float(a.get("P_Subescapular")) + safe_float(a.get("P_Suprailiaco")) + safe_float(a.get("P_Abdominal"))
-                        pct_graso = (sum_p * 0.1537) + 5.783 if sum_p > 0 else 10.0
-                        kg_magros = peso_v * (1.0 - (pct_graso / 100.0))
                         alt_m = dict_alt_m.get(jc, 1.78)
-                        ffmi_v = kg_magros / (alt_m ** 2) if alt_m > 0 else 21.0
+                        if sum_p > 0:
+                            sum_p_val = round(sum_p, 1)
+                            pct_graso = round((sum_p * 0.153) + 5.783, 2)
+                            kg_magros = round(peso_v * (1.0 - (pct_graso / 100.0)), 2)
+                            ffmi_v = round(kg_magros / (alt_m ** 2), 2) if alt_m > 0 else np.nan
+                        else:
+                            sum_p_val = np.nan
+                            pct_graso = np.nan
+                            kg_magros = np.nan
+                            ffmi_v = np.nan
 
                         # Ventana [-15, +21] días alrededor del pesaje (fallback: mismo mes)
                         sub_g = df_gps_vmax[
@@ -448,68 +455,92 @@ elif vista_ent_sel == vistas_ent[1]:
                             vmax_pico = float(sub_g['VMAX'].max())
                             cruce_rows.append({
                                 "JUGADOR": j_nom, "POS": dict_pos_p.get(jc, "DEF"), "FECHA": f_ant_dt.strftime("%Y-%m-%d"),
-                                "FECHA_DT": f_ant_dt, "Peso (kg)": round(peso_v, 1), "Kg Magros": round(kg_magros, 2),
-                                "FFMI": round(ffmi_v, 2), "% Graso": round(pct_graso, 2), "VMax (km/h)": round(vmax_pico, 2)
+                                "FECHA_DT": f_ant_dt, "Peso (kg)": round(peso_v, 1),
+                                "∑ 4 Pliegues (mm)": sum_p_val,
+                                "Kg Magros": kg_magros,
+                                "FFMI": ffmi_v, "% Graso": pct_graso, "VMax (km/h)": round(vmax_pico, 2)
                             })
 
                     if not cruce_rows:
                         st.info(":material/info: Aún no coinciden controles antropométricos con sesiones GPS reales cercanas en el tiempo.")
                     else:
                         df_cruce = pd.DataFrame(cruce_rows).sort_values(["JUGADOR", "FECHA_DT"]).reset_index(drop=True)
-                        c_bi1, c_bi2 = st.columns([1, 2])
-                        var_x_bio = c_bi1.radio("Variable Corporal en Eje X:", ["Kg Magros", "FFMI", "% Graso", "Peso (kg)"], horizontal=True, key="rad_bio_vmax")
+                        c_bi1, c_bi2 = st.columns([1.3, 1.7])
+                        var_x_bio = c_bi1.radio("Variable Corporal en Eje X:", ["∑ 4 Pliegues (mm)", "Kg Magros", "FFMI", "% Graso", "Peso (kg)"], horizontal=True, key="rad_bio_vmax")
                         jug_bio_filtro = c_bi2.selectbox("Aislar trayectoria de futbolista:", ["Toda la Plantilla (Vista Global)"] + sorted(df_cruce["JUGADOR"].unique().tolist()), key="sel_jug_bio_vmax")
 
                         df_plot_bio = df_cruce if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else df_cruce[df_cruce["JUGADOR"] == jug_bio_filtro]
+                        df_plot_bio_val = df_plot_bio[df_plot_bio[var_x_bio].notna()].copy()
 
-                        fig_bio = px.scatter(
-                            df_plot_bio, x=var_x_bio, y="VMax (km/h)", color="JUGADOR" if jug_bio_filtro != "Toda la Plantilla (Vista Global)" else "POS",
-                            hover_name="JUGADOR", hover_data=["FECHA", "Peso (kg)", "Kg Magros", "FFMI", "% Graso", "VMax (km/h)"],
-                            text="JUGADOR" if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else "FECHA",
-                            title=f"Relación Biodinámica: {var_x_bio} vs. Velocidad Máxima (km/h)",
-                            color_discrete_map={"DEF": "#00b4d8", "MED": "#10b981", "ATA": "#ef4444"} if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else None
-                        )
-                        fig_bio.update_traces(textposition="top center", marker=dict(size=12, opacity=0.9, line=dict(width=1.5, color="#0b0e14")))
+                        if df_plot_bio_val.empty:
+                            st.info(f":material/info: No hay mediciones con '{var_x_bio}' válido para esta selección (los pesajes sin pliegues se excluyen de las métricas de composición).")
+                        else:
+                            fig_bio = px.scatter(
+                                df_plot_bio_val, x=var_x_bio, y="VMax (km/h)", color="JUGADOR" if jug_bio_filtro != "Toda la Plantilla (Vista Global)" else "POS",
+                                hover_name="JUGADOR", hover_data=["FECHA", "Peso (kg)", "∑ 4 Pliegues (mm)", "Kg Magros", "FFMI", "% Graso", "VMax (km/h)"],
+                                text="JUGADOR" if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else "FECHA",
+                                title=f"Relación Biodinámica: {var_x_bio} vs. Velocidad Máxima (km/h)",
+                                color_discrete_map={"DEF": "#00b4d8", "MED": "#10b981", "ATA": "#ef4444"} if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else None
+                            )
+                            fig_bio.update_traces(textposition="top center", marker=dict(size=12, opacity=0.9, line=dict(width=1.5, color="#0b0e14")))
 
-                        # Conectar los puntos cronológicos de cada jugador para ver su vector evolutivo
-                        for j_tr, df_j_tr in df_plot_bio.groupby("JUGADOR"):
-                            if len(df_j_tr) >= 2:
-                                fig_bio.add_trace(go.Scatter(
-                                    x=df_j_tr[var_x_bio], y=df_j_tr["VMax (km/h)"], mode="lines",
-                                    line=dict(color="rgba(197, 160, 89, 0.55)", width=2, dash="dot"),
-                                    showlegend=False, hoverinfo="skip"
-                                ))
+                            # Conectar los puntos cronológicos de cada jugador para ver su vector evolutivo
+                            for j_tr, df_j_tr in df_plot_bio_val.groupby("JUGADOR"):
+                                if len(df_j_tr) >= 2:
+                                    fig_bio.add_trace(go.Scatter(
+                                        x=df_j_tr[var_x_bio], y=df_j_tr["VMax (km/h)"], mode="lines",
+                                        line=dict(color="rgba(197, 160, 89, 0.55)", width=2, dash="dot"),
+                                        showlegend=False, hoverinfo="skip"
+                                    ))
 
-                        fig_bio.update_layout(height=380, plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
-                        st.plotly_chart(fig_bio, use_container_width=True)
+                            fig_bio.update_layout(height=380, plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+                            st.plotly_chart(fig_bio, use_container_width=True)
 
                         # Diagnóstico longitudinal (Comparativa 1er Control vs Último Control por jugador)
                         diag_bio_rows = []
                         for j_nom_b, df_jb in df_cruce.groupby("JUGADOR"):
                             if len(df_jb) >= 2:
                                 ini_b, fin_b = df_jb.iloc[0], df_jb.iloc[-1]
-                                d_magro = fin_b["Kg Magros"] - ini_b["Kg Magros"]
-                                d_ffmi = fin_b["FFMI"] - ini_b["FFMI"]
-                                d_grasa = fin_b["% Graso"] - ini_b["% Graso"]
+                                d_peso = fin_b["Peso (kg)"] - ini_b["Peso (kg)"]
                                 d_vmax = fin_b["VMax (km/h)"] - ini_b["VMax (km/h)"]
+                                d_vmax_pct = (d_vmax / ini_b["VMax (km/h)"]) * 100.0 if ini_b["VMax (km/h)"] > 0 else 0.0
 
-                                if d_vmax <= -0.4 and d_magro >= 0.5:
-                                    diag_txt = "🔴 Decadencia por Hipertrofia No Funcional (+Masa Magra / -VMax)"
-                                elif d_vmax <= -0.4 and d_grasa >= 0.4:
-                                    diag_txt = "🔴 Decadencia por Lastre Adiposo (+% Graso / -VMax)"
-                                elif d_vmax >= 0.3 and d_ffmi >= 0.1:
+                                df_jb_pl = df_jb[df_jb["Kg Magros"].notna()]
+                                if len(df_jb_pl) >= 2:
+                                    ini_pl, fin_pl = df_jb_pl.iloc[0], df_jb_pl.iloc[-1]
+                                    d_magro = float(fin_pl["Kg Magros"] - ini_pl["Kg Magros"])
+                                    d_ffmi = float(fin_pl["FFMI"] - ini_pl["FFMI"])
+                                    d_grasa = float(fin_pl["% Graso"] - ini_pl["% Graso"])
+                                    ffmi_actual = float(fin_pl["FFMI"])
+                                    magro_actual = float(fin_pl["Kg Magros"])
+                                else:
+                                    d_magro, d_ffmi, d_grasa = np.nan, np.nan, np.nan
+                                    ffmi_actual = float(df_jb_pl.iloc[-1]["FFMI"]) if not df_jb_pl.empty else np.nan
+                                    magro_actual = float(df_jb_pl.iloc[-1]["Kg Magros"]) if not df_jb_pl.empty else np.nan
+
+                                caida_vmax_relevante = (d_vmax <= -1.2) or (d_vmax_pct <= -3.5)
+                                mejora_vmax_relevante = (d_vmax >= 0.5) or (d_vmax_pct >= 1.5)
+
+                                if caida_vmax_relevante and d_peso >= 1.0 and pd.notna(d_magro) and d_magro >= 0.8 and (pd.isna(d_grasa) or d_grasa < 0.8):
+                                    diag_txt = "🔴 Posible Hipertrofia No Funcional (+Peso/+Masa Magra y caída relevante VMax)"
+                                elif caida_vmax_relevante and pd.notna(d_grasa) and d_grasa >= 0.6 and d_peso >= 0.5:
+                                    diag_txt = "🔴 Decadencia por Lastre Adiposo (+% Graso y caída relevante VMax)"
+                                elif caida_vmax_relevante and d_peso >= 1.5 and pd.isna(d_magro):
+                                    diag_txt = "🔴 Caída Relevante de VMax con Aumento de Peso (sin pliegues)"
+                                elif mejora_vmax_relevante and pd.notna(d_ffmi) and d_ffmi >= 0.1:
                                     diag_txt = "🟢 Potenciación Neuromuscular (+FFMI y +VMax)"
-                                elif d_vmax >= 0.2 and d_grasa <= -0.3:
+                                elif mejora_vmax_relevante and pd.notna(d_grasa) and d_grasa <= -0.3:
                                     diag_txt = "🟢 Optimización Relación Potencia/Peso (-% Graso / +VMax)"
-                                elif d_vmax <= -0.4:
-                                    diag_txt = "🟡 Caída de VMax (Fatiga Neuromuscular / Sin lastre corporal)"
+                                elif caida_vmax_relevante:
+                                    diag_txt = "🟡 Caída Relevante de VMax (Fatiga Neuromuscular / Sin lastre corporal)"
                                 else:
                                     diag_txt = "⚪ Estable / Equilibrio Biodinámico"
 
                                 diag_bio_rows.append({
                                     "JUGADOR": j_nom_b, "Controles": len(df_jb),
-                                    "Kg Magros (Actual)": fin_b["Kg Magros"], "Δ Kg Magros": d_magro,
-                                    "FFMI (Actual)": fin_b["FFMI"], "Δ % Graso": d_grasa,
+                                    "Δ Peso": d_peso,
+                                    "Kg Magros (Actual)": magro_actual, "Δ Kg Magros": d_magro,
+                                    "FFMI (Actual)": ffmi_actual, "Δ % Graso": d_grasa,
                                     "VMax Actual": fin_b["VMax (km/h)"], "Δ VMax (km/h)": d_vmax,
                                     "Diagnóstico Biodinámico": diag_txt
                                 })
@@ -519,11 +550,14 @@ elif vista_ent_sel == vistas_ent[1]:
                             df_diag_bio = pd.DataFrame(diag_bio_rows).sort_values("Δ VMax (km/h)", ascending=True)
                             estilo_bio = (df_diag_bio.style.hide(axis="index")
                                 .format({
-                                    "Kg Magros (Actual)": "{:.1f} kg", "Δ Kg Magros": "{:+.2f} kg",
-                                    "FFMI (Actual)": "{:.2f}", "Δ % Graso": "{:+.2f}%",
+                                    "Δ Peso": lambda x: f"{x:+.1f} kg" if pd.notna(x) else "-",
+                                    "Kg Magros (Actual)": lambda x: f"{x:.1f} kg" if pd.notna(x) else "-",
+                                    "Δ Kg Magros": lambda x: f"{x:+.2f} kg" if pd.notna(x) else "-",
+                                    "FFMI (Actual)": lambda x: f"{x:.2f}" if pd.notna(x) else "-",
+                                    "Δ % Graso": lambda x: f"{x:+.2f}%" if pd.notna(x) else "-",
                                     "VMax Actual": "{:.1f} km/h", "Δ VMax (km/h)": "{:+.2f} km/h"
                                 })
-                                .map(lambda x: "color: #ef4444; font-weight: 800;" if isinstance(x, (int, float)) and x <= -0.4 else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and x >= 0.3 else ""), subset=["Δ VMax (km/h)"])
+                                .map(lambda x: "color: #ef4444; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x <= -1.2 else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x >= 0.5 else ""), subset=["Δ VMax (km/h)"])
                                 .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_bio.to_html(), unsafe_allow_html=True)
 

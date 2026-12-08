@@ -251,9 +251,9 @@ if not st.session_state.autenticado:
         # CINTA DE AUTORIDAD CIENTÍFICA
         st.markdown("""
         <div style="background: rgba(17, 19, 24, 0.75); border-top: 1px solid rgba(197,160,89,0.15); border-bottom: 1px solid rgba(197,160,89,0.15); padding: 14px 20px; margin: 40px 0 35px 0; display: flex; justify-content: space-around; flex-wrap: wrap; gap: 15px; text-align: center;">
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">MODELO DE CARGA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Uncoupled EWMA (Williams & Gabbett)</span></div>
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">FATIGA NEURO-METABÓLICA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Z-Score Intra-Sujeto (Foster)</span></div>
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">VALORACIONES</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">FMS, CMJ, VBT (J.B. Morin / Samozino)</span></div>
+            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">MODELO DE CARGA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Uncoupled EWMA (Williams & Gabbett) · sRPE, Monotonía y Strain (Foster, 1998/2001)</span></div>
+            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">WELLNESS Y READINESS</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Z-Score / SWC Intra-Sujeto (Hopkins / Thorpe / Saw)</span></div>
+            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">VALORACIONES</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">ROM, CMJ, Isometría y Perfil Carga-Velocidad (VBT) en Sentadilla</span></div>
             <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">EPIDEMIOLOGÍA CLÍNICA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Consenso UEFA ECIS</span></div>
         </div>
         """, unsafe_allow_html=True)
@@ -263,10 +263,10 @@ if not st.session_state.autenticado:
         
         b_col1, b_col2, b_col3 = st.columns(3)
         bento_items = [
-            (b_col1, "monitoring", "1. Control de Carga", "Algoritmo Uncoupled EWMA para Carga Interna, HSR y Tensión Mecánica. Incluye cálculo en vivo de carga compensatoria post-partido y bandas objetivo por Match Day."),
+            (b_col1, "monitoring", "1. Control de Carga", "Algoritmo Uncoupled EWMA para Carga Interna, HSR y Tensión Mecánica junto a sRPE, Monotonía y Strain (Foster). Incluye carga compensatoria post-partido y bandas objetivo por Match Day."),
             (b_col2, "flag", "2. Panel de Banderas Explicables (Red/Amber Flags)", "Sistema transparente de control de riesgo relativo. Evalúa 6 banderas fisiológicas (EWMA interno/mecánico, dolor y readiness, exposición >85% VMax, monotonía/strain e historial reciente) con motivos claros."),
             (b_col3, "healing", "3. Motor Automatizado de Return to Play", "Progresión inteligente en 4 fases. Evalúa automáticamente si el jugador tolera la carga sin regresión clínica y verifica el alta competitiva frente a su perfil pre-lesión."),
-            (b_col1, "fitness_center", "4. Perfil de rendimiento y riesgo lesivo", "Cálculo de 1RM y perfil Fuerza-Velocidad, ratios clínicos de fuerza, déficit bilateral y asimetrías clínicas."),
+            (b_col1, "fitness_center", "4. Perfil de rendimiento y riesgo lesivo", "Cálculo de 1RM y Perfil Carga-Velocidad (VBT) en Sentadilla, ROM con mínimos absolutos, saltos CMJ/Horizontales, ratios clínicos de fuerza isométrica, déficit bilateral y asimetrías."),
             (b_col2, "developer_board", "5. Recomendaciones Tácticas y Sinergias de Partido", "Recomendador algorítmico del Once Ideal según sistema táctico, Readiness, ACWR e impacto competitivo."),
             (b_col3, "picture_as_pdf", "6. GPS Virtual e informes", "Nunca pierdas la trazabilidad cuando falte un dispositivo: el motor imputa la carga externa según rol, posición y minutos jugados, exportando informes PDF profesionales en 1 clic.")
         ]
@@ -331,7 +331,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 <div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">fitness_center</span></div>
 <div>
 <h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Rendimiento & Fuerza VBT</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Seguimiento neuromuscular, perfiles Fuerza-Velocidad, test de salto (CMJ) y asimetrías.</p>
+<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Seguimiento neuromuscular, Perfil Carga-Velocidad (VBT) en Sentadilla, ROM, test de salto (CMJ) y asimetrías.</p>
 </div>
 </div>
 
