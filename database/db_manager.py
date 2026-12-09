@@ -1,12 +1,22 @@
 import streamlit as st
 from supabase import create_client
 import base64
+import json
+import re
+import time
 import unicodedata
 from datetime import date
+from urllib.parse import unquote
 import numpy as np
 import pandas as pd
 from utils.math_helpers import get_default_config_mapeo, limpiar_nombre
 from utils.load_engine import construir_motor_ewma
+
+MEDIA_BUCKET = "loadlab_media"
+MEDIA_PREFIX = "loadlab_media:"
+_STORAGE_URL_RE = re.compile(
+    r"/storage/v1/object/(?:public|sign|authenticated)/loadlab_media/([^?#]+)"
+)
 
 
 def get_supabase_client():
@@ -76,6 +86,79 @@ def limpiar_nombre_archivo(texto):
     texto_limpio = ''.join(c for c in unicodedata.normalize('NFD', texto) if unicodedata.category(c) != 'Mn')
     return texto_limpio.replace(' ', '_').lower()
 
+
+def extraer_ruta_loadlab_media(valor):
+    """Extrae la ruta interna del bucket `loadlab_media` desde `loadlab_media:<ruta>` o una URL de Storage."""
+    if not valor:
+        return None
+    s = str(valor).strip()
+    if s.startswith(MEDIA_PREFIX):
+        raw = s[len(MEDIA_PREFIX):].split("?", 1)[0].split("#", 1)[0].lstrip("/")
+        return unquote(raw) or None
+    m = _STORAGE_URL_RE.search(s)
+    if m:
+        raw = m.group(1).lstrip("/")
+        return unquote(raw) or None
+    return None
+
+
+def invalidar_cache_media(ruta_interna=None):
+    """Limpia URLs firmadas cacheadas en sesión (todas o las de una ruta concreta)."""
+    cache = st.session_state.get("_media_signed_url_cache")
+    if not isinstance(cache, dict):
+        return
+    if ruta_interna is None:
+        cache.clear()
+        return
+    ruta_norm = str(ruta_interna).lstrip("/")
+    for k in [k for k in cache.keys() if isinstance(k, tuple) and len(k) == 2 and k[1] == ruta_norm]:
+        cache.pop(k, None)
+
+
+def resolver_url_media(valor, expires_in=3600):
+    """Resuelve rutas privadas de `loadlab_media` a URLs firmadas temporales con caché y fallback automático."""
+    if not valor:
+        return ""
+    val_str = str(valor).strip()
+    ruta_interna = extraer_ruta_loadlab_media(val_str)
+    if ruta_interna:
+        cache = st.session_state.setdefault("_media_signed_url_cache", {})
+        uid_key = st.session_state.get("usuario_id") or "anon"
+        cache_key = (uid_key, ruta_interna)
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get("url") and time.time() < cached.get("exp", 0) - 120:
+            return cached["url"]
+        try:
+            client = asegurar_sesion_supabase()
+            res = client.storage.from_(MEDIA_BUCKET).create_signed_url(ruta_interna, int(expires_in))
+            signed = (
+                res.get("signedURL") or res.get("signedUrl")
+                if isinstance(res, dict)
+                else (getattr(res, "signedURL", None) or getattr(res, "signedUrl", None))
+            )
+            if signed:
+                signed_str = str(signed)
+                if signed_str.startswith("/"):
+                    base_url = st.secrets["SUPABASE_URL"].rstrip("/")
+                    if signed_str.startswith("/storage/v1/"):
+                        signed_str = f"{base_url}{signed_str}"
+                    else:
+                        signed_str = f"{base_url}/storage/v1{signed_str}"
+                cache[cache_key] = {"url": signed_str, "exp": time.time() + int(expires_in)}
+                return signed_str
+        except Exception:
+            pass
+        if val_str.startswith(("http://", "https://")):
+            return val_str
+        try:
+            pub_url = asegurar_sesion_supabase().storage.from_(MEDIA_BUCKET).get_public_url(ruta_interna)
+            return str(pub_url) if pub_url else ""
+        except Exception:
+            return ""
+    if val_str.startswith(("http://", "https://", "data:image")):
+        return val_str
+    return f"data:image/jpeg;base64,{val_str}"
+
 def _fetch_all_tabla(tabla, equipo_id):
     """Descarga todas las filas ordenadas cronológicamente por ID sin el límite de 1.000 filas de Supabase."""
     client = get_supabase_client()
@@ -129,6 +212,113 @@ def _score_completitud_sesion(s):
         score += 5
     return score
 
+def _hash_payload(payload_clean):
+    """Hash determinista de un payload sanitizado para detectar cambios reales antes de guardar."""
+    return json.dumps(payload_clean, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _payload_plantilla(eq_id, p):
+    return sanitizar_para_supabase({
+        "equipo_id": eq_id,
+        "jugador": p.get("JUGADOR", p.get("jugador")),
+        "pos": p.get("POS", p.get("pos")),
+        "pos_1": p.get("pos_1"),
+        "pos_2": p.get("pos_2"),
+        "edad": p.get("edad"),
+        "dorsal": p.get("dorsal"),
+        "altura": p.get("altura"),
+        "lateralidad": p.get("lateralidad"),
+        "foto_url": p.get("foto", p.get("foto_url")),
+    })
+
+
+def _payload_sesion(eq_id, s):
+    return sanitizar_para_supabase({
+        "equipo_id": eq_id,
+        "fecha": s.get("fecha"),
+        "tipo": s.get("tipo"),
+        "descripcion": s.get("descripcion"),
+        "competicion": s.get("competicion"),
+        "rival": s.get("rival"),
+        "condicion": s.get("condicion"),
+        "ciudad_manual": s.get("ciudad_manual"),
+        "goles_favor": s.get("goles_favor"),
+        "goles_contra": s.get("goles_contra"),
+        "clima": s.get("clima") or {},
+        "disponibilidad": s.get("disponibilidad") or {},
+        "estadisticas_partido": s.get("estadisticas_partido") or {},
+        "estadisticas_invitados": s.get("estadisticas_invitados") or [],
+        "informe_generado": bool(s.get("informe_generado", False)),
+        "datos_informe": s.get("datos_informe") or [],
+    })
+
+
+def _payload_lesion(eq_id, l):
+    return sanitizar_para_supabase({
+        "equipo_id": eq_id,
+        "fecha_registro": l.get("fecha_registro"),
+        "id_sesion": l.get("id_sesion"),
+        "tipo_sesion": l.get("tipo_sesion"),
+        "jugador": l.get("jugador"),
+        "tipo": l.get("tipo"),
+        "zona": l.get("zona"),
+        "lado": l.get("lado"),
+        "lateralidad": l.get("lateralidad"),
+        "contacto": l.get("contacto"),
+        "cesped": l.get("cesped"),
+        "recidiva": l.get("recidiva"),
+        "estado": l.get("estado"),
+        "dias_baja": l.get("dias_baja"),
+        "comentarios": l.get("comentarios"),
+    })
+
+
+def _payload_antropometria(eq_id, a):
+    datos_limpios = {k: v for k, v in (a or {}).items() if k != "_db_id"}
+    return sanitizar_para_supabase({
+        "equipo_id": eq_id,
+        "fecha": datos_limpios.get("fecha"),
+        "jugador": datos_limpios.get("jugador"),
+        "datos": datos_limpios,
+    })
+
+
+def _uid_registro(tabla, payload_clean):
+    if tabla == "sesiones":
+        return _uid_sesion(payload_clean)
+    if tabla == "plantilla":
+        return limpiar_nombre(payload_clean.get("jugador", ""))
+    if tabla == "lesiones_historial":
+        return (
+            f"{payload_clean.get('id_sesion', '')}_"
+            f"{limpiar_nombre(payload_clean.get('jugador', ''))}_"
+            f"{str(payload_clean.get('tipo') or '').strip()}"
+        )
+    if tabla == "antropometria_historial":
+        return f"{str(payload_clean.get('fecha') or '')[:10]}_{limpiar_nombre(payload_clean.get('jugador', ''))}"
+    return _hash_payload(payload_clean)
+
+
+def _construir_payload_cfg(eq_id, incluir_extras=True):
+    payload_base = {
+        "equipo_id": eq_id,
+        "ubicacion_local": st.session_state.get("ubicacion_local", "Santiago de Compostela"),
+        "color_sidebar": st.session_state.get("color_sidebar", "#f1f5f9"),
+        "rivales_guardados": st.session_state.get("rivales_guardados", {}),
+        "config_mapeo": st.session_state.get("config_mapeo", {}),
+        "val_inicial": st.session_state.get("val_inicial", []),
+        "val_rom": st.session_state.get("val_rom", []),
+        "val_1rm": st.session_state.get("val_1rm", []),
+    }
+    payload = dict(payload_base)
+    if incluir_extras:
+        cols_cfg = st.session_state.get("_cfg_columnas_disponibles")
+        for col_extra in ("lapreferente_comp_id", "lapreferente_copa_id"):
+            if col_extra in st.session_state and (cols_cfg is None or col_extra in cols_cfg):
+                payload[col_extra] = st.session_state.get(col_extra)
+    return sanitizar_para_supabase(payload), sanitizar_para_supabase(payload_base)
+
+
 def cargar_datos_equipo(equipo_id):
     try:
         eq_data, plan_data, ses_data, les_data, ant_data, cfg_data = fetch_datos_equipo_supabase(equipo_id)
@@ -140,12 +330,22 @@ def cargar_datos_equipo(equipo_id):
             st.session_state.categoria_equipo = eq.get("categoria", "")
             st.session_state.division_equipo = eq.get("division", "")
             st.session_state.temporada_equipo = eq.get("temporada", "")
-            st.session_state.escudo_equipo = eq.get("escudo_base64", None) 
+            st.session_state.escudo_equipo = eq.get("escudo_base64", None)
             st.session_state.color_sidebar = eq.get("color_sidebar", "#f1f5f9")
-            
+            invalidar_cache_media()
+
+            raw_hashes_plan = {}
             plantilla = []
             for p in plan_data:
+                pid = p.get("id")
+                if pid is not None:
+                    p_raw = _payload_plantilla(equipo_id, p)
+                    raw_hashes_plan[pid] = {
+                        "uid": _uid_registro("plantilla", p_raw),
+                        "hash": _hash_payload(p_raw),
+                    }
                 plantilla.append({
+                    "_db_id": pid,
                     "JUGADOR": p["jugador"], "POS": p["pos"], "pos_1": p["pos_1"],
                     "pos_2": p["pos_2"], "edad": p["edad"], "dorsal": p["dorsal"],
                     "altura": p["altura"], "lateralidad": p["lateralidad"],
@@ -153,9 +353,18 @@ def cargar_datos_equipo(equipo_id):
                 })
             st.session_state.plantilla = plantilla
 
+            raw_hashes_ses = {}
             sesiones = []
             for s in ses_data:
+                sid = s.get("id")
+                if sid is not None:
+                    s_raw = _payload_sesion(equipo_id, s)
+                    raw_hashes_ses[sid] = {
+                        "uid": _uid_registro("sesiones", s_raw),
+                        "hash": _hash_payload(s_raw),
+                    }
                 sesiones.append({
+                    "_db_id": sid,
                     "fecha": s["fecha"], "tipo": s["tipo"], "descripcion": s["descripcion"],
                     "competicion": s["competicion"], "rival": s["rival"], "condicion": s["condicion"],
                     "ciudad_manual": s["ciudad_manual"], "goles_favor": s["goles_favor"],
@@ -165,8 +374,37 @@ def cargar_datos_equipo(equipo_id):
                     "datos_informe": s["datos_informe"] or []
                 })
             st.session_state.sesiones = sesiones
-            st.session_state.lesiones = les_data
-            st.session_state.antropometria = [a["datos"] for a in ant_data if isinstance(a.get("datos"), dict)]
+
+            raw_hashes_les = {}
+            lesiones = []
+            for l in les_data:
+                lid = l.get("id")
+                if lid is not None:
+                    l_raw = _payload_lesion(equipo_id, l)
+                    raw_hashes_les[lid] = {
+                        "uid": _uid_registro("lesiones_historial", l_raw),
+                        "hash": _hash_payload(l_raw),
+                    }
+                les_item = dict(l)
+                les_item["_db_id"] = lid
+                lesiones.append(les_item)
+            st.session_state.lesiones = lesiones
+
+            raw_hashes_ant = {}
+            antropometria = []
+            for a in ant_data:
+                if isinstance(a.get("datos"), dict):
+                    aid = a.get("id")
+                    ant_item = dict(a["datos"])
+                    if aid is not None:
+                        a_raw = _payload_antropometria(equipo_id, ant_item)
+                        raw_hashes_ant[aid] = {
+                            "uid": _uid_registro("antropometria_historial", a_raw),
+                            "hash": _hash_payload(a_raw),
+                        }
+                    ant_item["_db_id"] = aid
+                    antropometria.append(ant_item)
+            st.session_state.antropometria = antropometria
 
             # --- DEDUPLICACIÓN INTELIGENTE CON FUSIÓN DE CAMPOS ---
             mapa_ses = {}
@@ -191,7 +429,7 @@ def cargar_datos_equipo(equipo_id):
                         merged["estadisticas_invitados"] = prev["estadisticas_invitados"]
                     mapa_ses[uid] = merged
             st.session_state.sesiones = list(mapa_ses.values())
-            
+
             mapa_plan = {}
             for p in st.session_state.plantilla:
                 mapa_plan[p["JUGADOR"]] = p
@@ -212,8 +450,12 @@ def cargar_datos_equipo(equipo_id):
             cfg = cfg_data[0] if cfg_data else {}
             if cfg:
                 st.session_state["_cfg_columnas_disponibles"] = set(cfg.keys())
+                st.session_state["_cfg_row_id"] = cfg.get("id")
+                st.session_state["_cfg_exists"] = True
             else:
                 st.session_state.pop("_cfg_columnas_disponibles", None)
+                st.session_state["_cfg_row_id"] = None
+                st.session_state["_cfg_exists"] = False
             st.session_state.val_inicial = cfg.get("val_inicial", [])
             st.session_state.val_rom = cfg.get("val_rom", [])
             st.session_state.val_1rm = cfg.get("val_1rm", [])
@@ -227,10 +469,37 @@ def cargar_datos_equipo(equipo_id):
                 st.session_state.lapreferente_copa_id = cfg.get("lapreferente_copa_id")
             else:
                 st.session_state.pop("lapreferente_copa_id", None)
-            
+
             st.session_state.config_mapeo = cfg.get("config_mapeo", {})
             if not st.session_state.config_mapeo:
                 st.session_state.config_mapeo = get_default_config_mapeo()
+
+            payload_cfg_ini, _ = _construir_payload_cfg(equipo_id, incluir_extras=True)
+            st.session_state["_db_snapshots_equipo_id"] = equipo_id
+            st.session_state["_db_snapshots"] = {
+                "plantilla": {
+                    p["_db_id"]: raw_hashes_plan[p["_db_id"]]
+                    for p in st.session_state.plantilla
+                    if p.get("_db_id") in raw_hashes_plan
+                },
+                "sesiones": {
+                    s["_db_id"]: raw_hashes_ses[s["_db_id"]]
+                    for s in st.session_state.sesiones
+                    if s.get("_db_id") in raw_hashes_ses
+                },
+                "lesiones_historial": {
+                    l["_db_id"]: raw_hashes_les[l["_db_id"]]
+                    for l in st.session_state.lesiones
+                    if l.get("_db_id") in raw_hashes_les
+                },
+                "antropometria_historial": {
+                    a["_db_id"]: raw_hashes_ant[a["_db_id"]]
+                    for a in st.session_state.antropometria
+                    if a.get("_db_id") in raw_hashes_ant
+                },
+                "configuracion_equipo": _hash_payload(payload_cfg_ini) if cfg_data else None,
+            }
+
             st.session_state.datos_cargados = True
             reconstruir_dataframes_globales()
             return True
@@ -243,194 +512,242 @@ def guardar_datos(modulo="todo", reconstruir=True):
     eq_id = st.session_state.equipo_id
     client = asegurar_sesion_supabase()
 
-    def safe_sync(tabla, datos_nuevos):
-        if "equipo_id" not in st.session_state: return
-        eq_id = st.session_state.equipo_id
-        
-        # 1. Obtener todas las filas existentes (incluso si superaron las 1.000)
-        filas_existentes = _fetch_all_tabla(tabla, eq_id)
-        ids_existentes = [row["id"] for row in filas_existentes if "id" in row]
-        backup = [
-            {k: v for k, v in row.items() if k not in ("id", "created_at")}
-            for row in filas_existentes
+    if st.session_state.get("_db_snapshots_equipo_id") != eq_id:
+        st.session_state["_db_snapshots_equipo_id"] = eq_id
+        st.session_state["_db_snapshots"] = {}
+    snapshots_all = st.session_state.setdefault("_db_snapshots", {})
+
+    def _sync_diferencial(tabla, registros_mem, builder_fn):
+        """Sincroniza solo cambios reales (UPDATE / INSERT / DELETE por ID) sin borrar la tabla."""
+        snapshot = snapshots_all.setdefault(tabla, {})
+        matched_ids = set()
+        emparejados = []
+        pendientes = []
+
+        for item in (registros_mem or []):
+            payload_clean = builder_fn(eq_id, item)
+            uid = _uid_registro(tabla, payload_clean)
+            p_hash = _hash_payload(payload_clean)
+            mem_id = item.get("_db_id")
+            if mem_id is None and tabla == "lesiones_historial":
+                mem_id = item.get("id")
+            if mem_id is not None and mem_id in snapshot and mem_id not in matched_ids:
+                matched_ids.add(mem_id)
+                emparejados.append((mem_id, item, payload_clean, uid, p_hash))
+            else:
+                pendientes.append((item, payload_clean, uid, p_hash))
+
+        # Segunda pasada: empareja por clave lógica si una página reconstruyó los dicts sin `_db_id`
+        uid_a_id_libre = {}
+        for db_id, snap_info in snapshot.items():
+            if db_id not in matched_ids:
+                uid_snap = snap_info.get("uid")
+                if uid_snap and uid_snap not in uid_a_id_libre:
+                    uid_a_id_libre[uid_snap] = db_id
+
+        nuevos_por_uid = {}
+        for item, payload_clean, uid, p_hash in pendientes:
+            db_id_rec = uid_a_id_libre.pop(uid, None)
+            if db_id_rec is not None:
+                matched_ids.add(db_id_rec)
+                item["_db_id"] = db_id_rec
+                if tabla == "lesiones_historial":
+                    item["id"] = db_id_rec
+                emparejados.append((db_id_rec, item, payload_clean, uid, p_hash))
+            else:
+                nuevos_por_uid[uid] = (item, payload_clean, uid, p_hash)
+
+        to_update = [
+            (db_id, payload_clean, uid, p_hash)
+            for db_id, _, payload_clean, uid, p_hash in emparejados
+            if p_hash != snapshot[db_id]["hash"]
         ]
-        try:
-            # 2. Deduplicar en memoria y sanitizar tipos para PostgreSQL JSONB
-            mapa_limpios = {}
-            for idx_item, item in enumerate(datos_nuevos or []):
-                item_clean = sanitizar_para_supabase(item)
-                if tabla == "sesiones":
-                    uid = _uid_sesion(item_clean)
-                elif tabla == "plantilla":
-                    uid = limpiar_nombre(item_clean.get("jugador", ""))
-                elif tabla == "lesiones_historial":
-                    uid = f"{item_clean.get('id_sesion','')}_{item_clean.get('jugador','')}_{item_clean.get('tipo','')}"
-                elif tabla == "antropometria_historial":
-                    uid = f"{item_clean.get('fecha','')}_{item_clean.get('jugador','')}"
-                else:
-                    uid = f"{idx_item}_{str(item_clean)}"
-                mapa_limpios[uid] = item_clean
+        to_insert = list(nuevos_por_uid.values())
+        to_delete = [db_id for db_id in list(snapshot.keys()) if db_id not in matched_ids]
 
-            datos_limpios = list(mapa_limpios.values())
+        # 1. UPDATE únicamente registros modificados
+        for db_id, payload_clean, uid, p_hash in to_update:
+            client.table(tabla).update(payload_clean).eq("id", db_id).eq("equipo_id", eq_id).execute()
+            snapshot[db_id] = {"uid": uid, "hash": p_hash}
 
-            # 3. Borrado completo por equipo_id y por lotes de IDs
-            client.table(tabla).delete().eq("equipo_id", eq_id).execute()
-            if ids_existentes:
-                for i in range(0, len(ids_existentes), 100):
-                    client.table(tabla).delete().in_("id", ids_existentes[i:i+100]).execute()
+        # 2. INSERT únicamente registros nuevos
+        batch_size = 20 if tabla == "sesiones" else 50
+        for i in range(0, len(to_insert), batch_size):
+            lote = to_insert[i:i + batch_size]
+            payloads = [entry[1] for entry in lote]
+            res_ins = client.table(tabla).insert(payloads).execute()
+            inserted_rows = res_ins.data if res_ins and res_ins.data else []
+            if len(inserted_rows) == len(lote):
+                for (item_mem, _, uid, p_hash), row_ins in zip(lote, inserted_rows):
+                    new_id = row_ins.get("id")
+                    if new_id is not None:
+                        item_mem["_db_id"] = new_id
+                        if tabla == "lesiones_historial":
+                            item_mem["id"] = new_id
+                        snapshot[new_id] = {"uid": uid, "hash": p_hash}
+            elif inserted_rows:
+                by_uid = {}
+                for row_ins in inserted_rows:
+                    r_payload = builder_fn(eq_id, row_ins) if tabla != "antropometria_historial" else sanitizar_para_supabase({
+                        "equipo_id": eq_id,
+                        "fecha": row_ins.get("fecha"),
+                        "jugador": row_ins.get("jugador"),
+                        "datos": row_ins.get("datos") or {},
+                    })
+                    by_uid[_uid_registro(tabla, r_payload)] = row_ins.get("id")
+                for item_mem, _, uid, p_hash in lote:
+                    new_id = by_uid.get(uid)
+                    if new_id is not None:
+                        item_mem["_db_id"] = new_id
+                        if tabla == "lesiones_historial":
+                            item_mem["id"] = new_id
+                        snapshot[new_id] = {"uid": uid, "hash": p_hash}
 
-            # 4. Inserción en lotes seguros
-            batch_size = 20 if tabla == "sesiones" else 50
-            if datos_limpios:
-                for i in range(0, len(datos_limpios), batch_size):
-                    client.table(tabla).insert(datos_limpios[i:i+batch_size]).execute()
-        except Exception as e:
-            print(f"Error crítico en {tabla}: {e}. Restaurando backup...")
-            if backup:
-                client.table(tabla).delete().eq("equipo_id", eq_id).execute()
-                for i in range(0, len(backup), 20):
-                    client.table(tabla).insert(backup[i:i+20]).execute()
-            raise e
+        # 3. DELETE únicamente registros eliminados explícitamente en esta sesión
+        if to_delete:
+            for i in range(0, len(to_delete), 100):
+                lote_del = to_delete[i:i + 100]
+                client.table(tabla).delete().in_("id", lote_del).eq("equipo_id", eq_id).execute()
+                for del_id in lote_del:
+                    snapshot.pop(del_id, None)
+
+    def _guardar_cfg_payload(payload_dict):
+        cfg_row_id = st.session_state.get("_cfg_row_id")
+        if cfg_row_id is not None:
+            client.table("configuracion_equipo").update(payload_dict).eq("id", cfg_row_id).eq("equipo_id", eq_id).execute()
+            return
+        if st.session_state.get("_cfg_exists"):
+            client.table("configuracion_equipo").update(payload_dict).eq("equipo_id", eq_id).execute()
+            return
+        res_exist = client.table("configuracion_equipo").select("*").eq("equipo_id", eq_id).limit(1).execute()
+        if res_exist and res_exist.data:
+            row_id = res_exist.data[0].get("id")
+            st.session_state["_cfg_row_id"] = row_id
+            st.session_state["_cfg_exists"] = True
+            st.session_state["_cfg_columnas_disponibles"] = set(res_exist.data[0].keys())
+            q = client.table("configuracion_equipo").update(payload_dict)
+            if row_id is not None:
+                q.eq("id", row_id).eq("equipo_id", eq_id).execute()
+            else:
+                q.eq("equipo_id", eq_id).execute()
+        else:
+            res_ins = client.table("configuracion_equipo").insert(payload_dict).execute()
+            st.session_state["_cfg_exists"] = True
+            if res_ins and res_ins.data:
+                st.session_state["_cfg_row_id"] = res_ins.data[0].get("id")
 
     try:
         # 1. GUARDAR EQUIPO Y CONFIGURACIÓN
         if modulo in ["todo", "equipo", "configuracion"]:
             escudo_actual = st.session_state.get("escudo_equipo")
-            if escudo_actual and not str(escudo_actual).startswith("http") and len(escudo_actual) > 1000:
+            if escudo_actual and not str(escudo_actual).startswith(("http", MEDIA_PREFIX)) and len(str(escudo_actual)) > 1000:
                 try:
-                    b64_clean = escudo_actual.split(",")[1] if escudo_actual.startswith("data:image") else escudo_actual
+                    b64_clean = escudo_actual.split(",")[1] if str(escudo_actual).startswith("data:image") else str(escudo_actual)
                     img_bytes = base64.b64decode(b64_clean)
                     nombre_arch = f"{eq_id}/escudo_club.jpg"
-                    client.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "upsert": "true"})
-                    import time
-                    url_base = client.storage.from_("loadlab_media").get_public_url(nombre_arch)
-                    escudo_actual = f"{url_base}?t={int(time.time())}"
+                    client.storage.from_(MEDIA_BUCKET).upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "upsert": "true"})
+                    escudo_actual = f"{MEDIA_PREFIX}{nombre_arch}"
                     st.session_state.escudo_equipo = escudo_actual
+                    invalidar_cache_media(nombre_arch)
                 except Exception as e:
                     print(f"Error subiendo escudo: {e}")
 
             client.table("equipos").update({
                 "nombre": st.session_state.nombre_equipo, "categoria": st.session_state.categoria_equipo,
                 "division": st.session_state.division_equipo, "temporada": st.session_state.temporada_equipo,
-                "escudo_base64": escudo_actual 
+                "escudo_base64": escudo_actual
             }).eq("id", eq_id).execute()
 
-            payload_cfg_base = {
-                "equipo_id": eq_id, "ubicacion_local": st.session_state.get("ubicacion_local", "Santiago de Compostela"),
-                "color_sidebar": st.session_state.get("color_sidebar", "#f1f5f9"), "rivales_guardados": st.session_state.get("rivales_guardados", {}),
-                "config_mapeo": st.session_state.get("config_mapeo", {}), "val_inicial": st.session_state.get("val_inicial", []),
-                "val_rom": st.session_state.get("val_rom", []), "val_1rm": st.session_state.get("val_1rm", [])
-            }
-            payload_cfg = dict(payload_cfg_base)
-
-            cols_cfg = st.session_state.get("_cfg_columnas_disponibles")
-            if cols_cfg is None:
+            if st.session_state.get("_cfg_columnas_disponibles") is None:
                 try:
                     res_cols = client.table("configuracion_equipo").select("*").eq("equipo_id", eq_id).limit(1).execute()
                     if res_cols and res_cols.data:
-                        cols_cfg = set(res_cols.data[0].keys())
-                        st.session_state["_cfg_columnas_disponibles"] = cols_cfg
+                        st.session_state["_cfg_columnas_disponibles"] = set(res_cols.data[0].keys())
+                        st.session_state["_cfg_row_id"] = res_cols.data[0].get("id")
+                        st.session_state["_cfg_exists"] = True
                 except Exception:
-                    cols_cfg = None
+                    pass
 
-            for col_extra in ("lapreferente_comp_id", "lapreferente_copa_id"):
-                if col_extra in st.session_state and (cols_cfg is None or col_extra in cols_cfg):
-                    payload_cfg[col_extra] = st.session_state.get(col_extra)
-
-            try:
-                client.table("configuracion_equipo").upsert(payload_cfg).execute()
-            except Exception as cfg_err:
-                err_msg = str(cfg_err).lower()
-                if payload_cfg != payload_cfg_base and any(k in err_msg for k in ("lapreferente_comp_id", "lapreferente_copa_id", "pgrst204", "column")):
-                    client.table("configuracion_equipo").upsert(payload_cfg_base).execute()
-                else:
-                    raise cfg_err
+            payload_cfg, payload_cfg_base = _construir_payload_cfg(eq_id, incluir_extras=True)
+            cfg_hash_actual = _hash_payload(payload_cfg)
+            if not (st.session_state.get("_cfg_exists") and snapshots_all.get("configuracion_equipo") == cfg_hash_actual):
+                try:
+                    _guardar_cfg_payload(payload_cfg)
+                    snapshots_all["configuracion_equipo"] = cfg_hash_actual
+                except Exception as cfg_err:
+                    err_msg = str(cfg_err).lower()
+                    if payload_cfg != payload_cfg_base and any(k in err_msg for k in ("lapreferente_comp_id", "lapreferente_copa_id", "pgrst204", "column")):
+                        _guardar_cfg_payload(payload_cfg_base)
+                        snapshots_all["configuracion_equipo"] = _hash_payload(payload_cfg_base)
+                    else:
+                        raise cfg_err
 
         # 2. GUARDAR PLANTILLA
         if modulo in ["todo", "plantilla"]:
-            plantilla_db = []
             for p in st.session_state.plantilla:
                 foto_url = p.get("foto")
-                if foto_url and not str(foto_url).startswith("http") and len(foto_url) > 1000:
+                if foto_url and not str(foto_url).startswith(("http", MEDIA_PREFIX)) and len(str(foto_url)) > 1000:
                     try:
-                        b64_clean = foto_url.split(",")[1] if foto_url.startswith("data:image") else foto_url
+                        b64_clean = foto_url.split(",")[1] if str(foto_url).startswith("data:image") else str(foto_url)
                         img_bytes = base64.b64decode(b64_clean)
                         nombre_arch = f"{eq_id}/jugadores/{limpiar_nombre_archivo(p['JUGADOR'])}.jpg"
-                        client.storage.from_("loadlab_media").upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "x-upsert": "true"})
-                        import time
-                        url_base = client.storage.from_("loadlab_media").get_public_url(nombre_arch)
-                        foto_url = f"{url_base}?t={int(time.time())}"
+                        client.storage.from_(MEDIA_BUCKET).upload(nombre_arch, img_bytes, file_options={"content-type": "image/jpeg", "upsert": "true"})
+                        foto_url = f"{MEDIA_PREFIX}{nombre_arch}"
                         p["foto"] = foto_url
+                        invalidar_cache_media(nombre_arch)
                     except Exception as e:
                         print(f"Error subiendo foto al guardar: {e}")
-                
-                plantilla_db.append({
-                    "equipo_id": eq_id, "jugador": p.get("JUGADOR"), "pos": p.get("POS"),
-                    "pos_1": p.get("pos_1"), "pos_2": p.get("pos_2"), "edad": p.get("edad"),
-                    "dorsal": p.get("dorsal"), "altura": p.get("altura"),
-                    "lateralidad": p.get("lateralidad"), "foto_url": foto_url
-                })
-            safe_sync("plantilla", plantilla_db)
+
+            _sync_diferencial("plantilla", st.session_state.plantilla, _payload_plantilla)
 
         # 3. GUARDAR SESIONES
         if modulo in ["todo", "sesiones"]:
-            sesiones_db = []
-            for s in st.session_state.sesiones:
-                sesiones_db.append({
-                    "equipo_id": eq_id, "fecha": s.get("fecha"), "tipo": s.get("tipo"), "descripcion": s.get("descripcion"),
-                    "competicion": s.get("competicion"), "rival": s.get("rival"), "condicion": s.get("condicion"),
-                    "ciudad_manual": s.get("ciudad_manual"), "goles_favor": s.get("goles_favor"), "goles_contra": s.get("goles_contra"),
-                    "clima": s.get("clima") or {}, "disponibilidad": s.get("disponibilidad") or {}, "estadisticas_partido": s.get("estadisticas_partido") or {},
-                    "estadisticas_invitados": s.get("estadisticas_invitados") or [], "informe_generado": bool(s.get("informe_generado", False)),
-                    "datos_informe": s.get("datos_informe") or []
-                })
-            safe_sync("sesiones", sesiones_db)
+            _sync_diferencial("sesiones", st.session_state.sesiones, _payload_sesion)
 
         # 4. GUARDAR LESIONES
         if modulo in ["todo", "lesiones"]:
-            lesiones_db = []
-            for l in st.session_state.lesiones:
-                lesiones_db.append({
-                    "equipo_id": eq_id, "fecha_registro": l.get("fecha_registro"), "id_sesion": l.get("id_sesion"),
-                    "tipo_sesion": l.get("tipo_sesion"), "jugador": l.get("jugador"), "tipo": l.get("tipo"),
-                    "zona": l.get("zona"), "lado": l.get("lado"), "lateralidad": l.get("lateralidad"),
-                    "contacto": l.get("contacto"), "cesped": l.get("cesped"), "recidiva": l.get("recidiva"),
-                    "estado": l.get("estado"), "dias_baja": l.get("dias_baja"), "comentarios": l.get("comentarios")
-                })
-            safe_sync("lesiones_historial", lesiones_db)
+            _sync_diferencial("lesiones_historial", st.session_state.lesiones, _payload_lesion)
 
         # 5. GUARDAR ANTROPOMETRÍA
         if modulo in ["todo", "antropometria"]:
-            antro_db = [{"equipo_id": eq_id, "fecha": a.get("fecha"), "jugador": a.get("jugador"), "datos": a} for a in st.session_state.antropometria]
-            safe_sync("antropometria_historial", antro_db)
+            _sync_diferencial("antropometria_historial", st.session_state.antropometria, _payload_antropometria)
 
         if reconstruir:
             reconstruir_dataframes_globales()
         return True
-            
+
     except Exception as e:
-        st.error(f"🚨 Error crítico al guardar en Supabase ({modulo}): {e}")
+        st.error(
+            f"🚨 Error de conexión o guardado en Supabase ({modulo}). "
+            f"Tus datos ya guardados en la nube se mantienen intactos; revisa tu conexión e inténtalo de nuevo. Detalle: {e}"
+        )
         st.stop()
         return False
 
 def reconstruir_dataframes_globales():
     """Construye todos los DataFrames pesados una sola vez en la RAM listos para usar"""
-    
+
     # 1. DATAFRAME DE PLANTILLA
     if "plantilla" in st.session_state and st.session_state.plantilla:
-        st.session_state.df_plantilla = pd.DataFrame(st.session_state.plantilla)
+        st.session_state.df_plantilla = pd.DataFrame(
+            [{k: v for k, v in p.items() if k != "_db_id"} for p in st.session_state.plantilla]
+        )
     else:
         st.session_state.df_plantilla = pd.DataFrame()
 
     # 2. DATAFRAME DE LESIONES
     if "lesiones" in st.session_state and st.session_state.lesiones:
-        st.session_state.df_lesiones = pd.DataFrame(st.session_state.lesiones)
+        st.session_state.df_lesiones = pd.DataFrame(
+            [{k: v for k, v in l.items() if k != "_db_id"} for l in st.session_state.lesiones]
+        )
     else:
         st.session_state.df_lesiones = pd.DataFrame()
 
     # 3. DATAFRAME DE ANTROPOMETRÍA
     if "antropometria" in st.session_state and st.session_state.antropometria:
-        st.session_state.df_antropometria = pd.DataFrame(st.session_state.antropometria)
+        st.session_state.df_antropometria = pd.DataFrame(
+            [{k: v for k, v in a.items() if k != "_db_id"} for a in st.session_state.antropometria]
+        )
     else:
         st.session_state.df_antropometria = pd.DataFrame()
 
@@ -438,8 +755,8 @@ def reconstruir_dataframes_globales():
     if "sesiones" in st.session_state and st.session_state.sesiones:
         sesiones_ligero = []
         for s in st.session_state.sesiones:
-            # Copiamos la sesión pero omitimos la lista pesada de 'datos_informe'
-            ses_copy = {k: v for k, v in s.items() if k != 'datos_informe'}
+            # Copiamos la sesión pero omitimos la lista pesada de 'datos_informe' y '_db_id'
+            ses_copy = {k: v for k, v in s.items() if k not in ('datos_informe', '_db_id')}
             sesiones_ligero.append(ses_copy)
         st.session_state.df_sesiones = pd.DataFrame(sesiones_ligero)
     else:

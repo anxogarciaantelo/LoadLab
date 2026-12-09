@@ -13,7 +13,7 @@ import zipfile
 from fpdf import FPDF
 
 # Importaciones del ecosistema LoadLab
-from utils.math_helpers import safe_float, limpiar_nombre, emparejar_nombre, leer_archivo_tabular, aplicar_color_sidebar, mostrar_tabla_moderna
+from utils.math_helpers import safe_float, limpiar_nombre, emparejar_nombre, leer_archivo_tabular, aplicar_color_sidebar, mostrar_tabla_moderna, esc_html
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -328,28 +328,28 @@ def _construir_fig_tornado(v_obj):
     return fig_tor
 
 def tarjeta_kpi(titulo, valor, subtitulo="", tooltip=""):
-    tt_html = f" title='{tooltip}'" if tooltip else ""
+    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
     icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.2rem; color: #C5A059;'>info</span>" if tooltip else ""
     cursor = "help" if tooltip else "default"
     st.markdown(f"""
     <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid #C5A059; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor}; margin-bottom: 15px;">
-        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{titulo}{icon}</p>
-        <h2 style="color: #f8fafc; font-size: 1.8rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{valor}</h2>
-        {f"<p style='color: #C5A059; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{subtitulo}</p>" if subtitulo else ""}
+        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
+        <h2 style="color: #f8fafc; font-size: 1.8rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>
+        {f"<p style='color: #C5A059; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""}
     </div>
     """, unsafe_allow_html=True)
 
 def tarjeta_kpi_doble(titulo, val_d, val_i, lbl_d="Der", lbl_i="Izq", tooltip=""):
-    tt_html = f" title='{tooltip}'" if tooltip else ""
+    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
     icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.2rem; color: #C5A059;'>info</span>" if tooltip else ""
     cursor = "help" if tooltip else "default"
     st.markdown(f"""
     <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid #C5A059; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor}; margin-bottom: 15px;">
-        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{titulo}{icon}</p>
+        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
         <div style='display: flex; justify-content: space-evenly; align-items: center;'>
-            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{lbl_d}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{val_d}</span></div>
+            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{esc_html(lbl_d)}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{esc_html(val_d)}</span></div>
             <div style='width: 1px; height: 30px; background-color: #1c1f26;'></div>
-            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{lbl_i}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{val_i}</span></div>
+            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{esc_html(lbl_i)}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{esc_html(val_i)}</span></div>
         </div>
     </div>
     """, unsafe_allow_html=True)

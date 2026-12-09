@@ -8,6 +8,7 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.pdf_generator import *
 from database.db_manager import *
 
@@ -157,7 +158,9 @@ if vista_ent_sel == vistas_ent[0]:
                             turno_s = str(s.get("competicion") or "").strip()
                             sub = f"{s.get('descripcion', 'TD')} · {turno_s}" if turno_s else s.get('descripcion', 'TD')
                             
-                        contenido_extra += f"<div class='cal-badge' style='background-color: {color_badge};' title='{nom} | {sub}'><span>{nom}</span><span class='cal-badge-sub'>{sub}</span></div>"
+                        nom_esc = esc_html(nom)
+                        sub_esc = esc_html(sub)
+                        contenido_extra += f"<div class='cal-badge' style='background-color: {color_badge};' title='{nom_esc} | {sub_esc}'><span>{nom_esc}</span><span class='cal-badge-sub'>{sub_esc}</span></div>"
                 
                 html_cal += f"<div class='cal-day{clase_hoy}'><span class='cal-day-num'>{day}</span>{contenido_extra}</div>"
         
@@ -381,12 +384,14 @@ elif vista_ent_sel == vistas_ent[1]:
                 css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
                 
                 estilo_temporada = (df_temporada_show[cols_mostrar].style.hide(axis="index")
+                    .format(escape="html")
                     .format({
                         "Wellness": "{:.1f}", "TQR": "{:.1f}", "RPE": "{:.1f}", 
                         "Minutos": "{:.0f}", "Carga": "{:.0f}", 
                         "DIS": "{:.1f}", "HSR": "{:.0f}", 
                         "Sprints": "{:.1f}", "ACC": "{:.0f}", "DCC": "{:.0f}"
                     })
+                    .format_index(escape="html", axis=1)
                     .background_gradient(subset=['Wellness'], cmap='Reds', vmin=5, vmax=35)
                     .background_gradient(subset=['TQR'], cmap='RdYlGn', vmin=1, vmax=10)
                     .background_gradient(subset=['RPE'], cmap='Reds', vmin=1, vmax=10)
@@ -549,6 +554,7 @@ elif vista_ent_sel == vistas_ent[1]:
                             st.markdown("##### :material/biotech: Diagnóstico Longitudinal de Alteración Corporal vs. VMax")
                             df_diag_bio = pd.DataFrame(diag_bio_rows).sort_values("Δ VMax (km/h)", ascending=True)
                             estilo_bio = (df_diag_bio.style.hide(axis="index")
+                                .format(escape="html")
                                 .format({
                                     "Δ Peso": lambda x: f"{x:+.1f} kg" if pd.notna(x) else "-",
                                     "Kg Magros (Actual)": lambda x: f"{x:.1f} kg" if pd.notna(x) else "-",
@@ -557,6 +563,7 @@ elif vista_ent_sel == vistas_ent[1]:
                                     "Δ % Graso": lambda x: f"{x:+.2f}%" if pd.notna(x) else "-",
                                     "VMax Actual": "{:.1f} km/h", "Δ VMax (km/h)": "{:+.2f} km/h"
                                 })
+                                .format_index(escape="html", axis=1)
                                 .map(lambda x: "color: #ef4444; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x <= -1.2 else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x >= 0.5 else ""), subset=["Δ VMax (km/h)"])
                                 .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_bio.to_html(), unsafe_allow_html=True)
@@ -772,7 +779,8 @@ elif vista_ent_sel == vistas_ent[2]:
                 if not df_diario.empty:
                     css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
                     
-                    estilo_diario = (df_diario.style.hide(axis="index").format(precision=2)
+                    estilo_diario = (df_diario.style.hide(axis="index").format(precision=2, escape="html")
+                        .format_index(escape="html", axis=1)
                         .background_gradient(subset=['WELLNESS'], cmap='Reds', vmin=5, vmax=35)
                         .background_gradient(subset=['TQR'], cmap='RdYlGn', vmin=1, vmax=10)
                         .background_gradient(subset=['RPE'], cmap='Reds', vmin=1, vmax=10)
@@ -976,11 +984,13 @@ elif vista_ent_sel == vistas_ent[2]:
                 css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
     
                 estilo_indiv = (df_indiv.style.hide(axis="index")
+                    .format(escape="html")
                     .format({
                         "MIN": "{:.0f}", "WELLNESS": "{:.1f}", "RPE": "{:.1f}", "DIS": "{:.1f}",
                         "xPartido DIS": "{:.1f}x", "xPartido HSR": "{:.1f}x", "xPartido MEC": "{:.1f}x",
                         "DCC:ACC": "{:.1f}", "DIS AI": "{:.0f}", "Días >85% VMax": "{:.0f}"
                     })
+                    .format_index(escape="html", axis=1)
                     .background_gradient(subset=['WELLNESS'], cmap='Reds', vmin=5, vmax=35)
                     .background_gradient(subset=['RPE'], cmap='Reds', vmin=1, vmax=10)
                     .background_gradient(subset=['MIN', 'DIS', 'DIS AI'], cmap='Blues')
@@ -1146,17 +1156,19 @@ elif vista_ent_sel == vistas_ent[3]:
                             col_card, c_b1, c_b2, c_b3, c_b4, c_b5 = st.columns([3.2, 1, 1, 1, 1, 1])
                             
                             with col_card:
+                                tipo_str_esc = esc_html(tipo_str)
+                                sub_esc = esc_html(sub)
                                 if es_partido:
                                     gf_s = sesion.get("goles_favor")
                                     gc_s = sesion.get("goles_contra")
-                                    cond_s = "CASA" if sesion.get("condicion", "Casa") == "Casa" else "FUERA"
+                                    cond_s = esc_html("CASA" if sesion.get("condicion", "Casa") == "Casa" else "FUERA")
                                     tiene_marcador = gf_s is not None and gc_s is not None and (sesion.get("estadisticas_partido") or sesion.get("fecha", "9999") < str(date.today()))
                                     score_pill = f"<span class='font-mono-hud' style='background:#111318; border:1px solid rgba(197,160,89,0.35); padding:2px 6px; border-radius:4px; color:#f8fafc; font-size:0.78rem; font-weight:800;'>{int(safe_float(gf_s))}:{int(safe_float(gc_s))}</span>" if tiene_marcador else f"<span style='font-size:0.62rem; color:#C5A059; font-weight:800;'>{cond_s}</span>"
-                                    card_s_html = f"<div style='background: linear-gradient(90deg, rgba(220,38,38,0.12) 0%, #0b0e14 60%); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid {color_borde}; border-radius: 6px; padding: 4px 8px; height: 48px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); margin-bottom: 8px;'><div style='overflow:hidden;'><strong class='font-mono-hud' style='color: #f8fafc; font-size: 0.85rem; line-height: 1; display:block;'>{tipo_str}</strong><span style='color: #cbd5e1; font-size: 0.68rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display:block; margin-top: 2px;'>vs {sub}</span></div>{score_pill}</div>"
+                                    card_s_html = f"<div style='background: linear-gradient(90deg, rgba(220,38,38,0.12) 0%, #0b0e14 60%); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid {color_borde}; border-radius: 6px; padding: 4px 8px; height: 48px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); margin-bottom: 8px;'><div style='overflow:hidden;'><strong class='font-mono-hud' style='color: #f8fafc; font-size: 0.85rem; line-height: 1; display:block;'>{tipo_str_esc}</strong><span style='color: #cbd5e1; font-size: 0.68rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display:block; margin-top: 2px;'>vs {sub_esc}</span></div>{score_pill}</div>"
                                 else:
                                     clima_s = sesion.get("clima") or {}
                                     temp_pill = f"<span class='font-mono-hud' style='font-size:0.65rem; color:#94a3b8;'>{clima_s.get('temp'):.0f}°C</span>" if isinstance(clima_s, dict) and clima_s.get("temp") is not None else ""
-                                    card_s_html = f"<div style='background: linear-gradient(90deg, rgba(16,185,129,0.10) 0%, #0b0e14 60%); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid {color_borde}; border-radius: 6px; padding: 4px 8px; height: 48px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); margin-bottom: 8px;'><div><strong class='font-mono-hud' style='color: #f8fafc; font-size: 0.85rem; line-height: 1; display:block;'>{tipo_str}</strong><span class='status-pill pill-green' style='margin-top:3px; padding:1px 6px; font-size:0.6rem;'>{sub}</span></div>{temp_pill}</div>"
+                                    card_s_html = f"<div style='background: linear-gradient(90deg, rgba(16,185,129,0.10) 0%, #0b0e14 60%); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid {color_borde}; border-radius: 6px; padding: 4px 8px; height: 48px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); margin-bottom: 8px;'><div><strong class='font-mono-hud' style='color: #f8fafc; font-size: 0.85rem; line-height: 1; display:block;'>{tipo_str_esc}</strong><span class='status-pill pill-green' style='margin-top:3px; padding:1px 6px; font-size:0.6rem;'>{sub_esc}</span></div>{temp_pill}</div>"
                                 st.markdown(card_s_html, unsafe_allow_html=True)
                                 
                             if c_b1.button(":material/local_hospital:", key=f"bd_{idx_real}", help="Disponibilidad", use_container_width=True): toggle_view(idx_real, "disp"); st.rerun()
@@ -1187,7 +1199,7 @@ elif vista_ent_sel == vistas_ent[3]:
                 else:
                     turno_h = str(sesion.get("competicion") or "").strip()
                     sub_h = f"{sesion.get('descripcion', 'TD')} · {turno_h}" if turno_h else sesion.get('descripcion', 'TD')
-                st.markdown(f"<h4 style='margin-top: 5px; color: #f8fafc;'>Gestión: {nom_h} ({sub_h}) | {sesion['fecha']}</h4>", unsafe_allow_html=True)
+                st.markdown(f"<h4 style='margin-top: 5px; color: #f8fafc;'>Gestión: {esc_html(nom_h)} ({esc_html(sub_h)}) | {esc_html(sesion['fecha'])}</h4>", unsafe_allow_html=True)
 
             st.markdown("---")
             
@@ -1734,11 +1746,11 @@ elif vista_ent_sel == vistas_ent[3]:
                             
                             def fmt_estado_pill(val):
                                 v = str(val)
-                                if v in ["Disponible", "Titular"]: return f"<span class='status-pill pill-green'>{v}</span>"
-                                if v == "Suplente": return f"<span class='status-pill pill-blue'>{v}</span>"
+                                if v in ["Disponible", "Titular"]: return f"<span class='status-pill pill-green'>{esc_html(v)}</span>"
+                                if v == "Suplente": return f"<span class='status-pill pill-blue'>{esc_html(v)}</span>"
                                 if "Recuperación" in v: return f"<span class='status-pill pill-purple'>Recup. Post</span>"
                                 if v == "Readaptación": return f"<span class='status-pill pill-amber'>RTP</span>"
-                                return f"<span class='status-pill pill-red'>{v}</span>"
+                                return f"<span class='status-pill pill-red'>{esc_html(v)}</span>"
 
                             cols_ac_fmt = ['A/C INT', 'A/C HSR', 'A/C ACC', 'A/C DCC'] + (['A/C SPR'] if tiene_spr_tab else [])
                             fmt_dict_ci = {"ESTADO": fmt_estado_pill, "MIN": "{:.0f}'", "RPE": "{:.0f}", "CARGA": "{:.0f}", "EWMA AGUDA": "{:.0f}", "EWMA CRÓNICA": "{:.0f}"}
@@ -1746,7 +1758,9 @@ elif vista_ent_sel == vistas_ent[3]:
                                 fmt_dict_ci[c_ac] = "{:.2f}"
 
                             estilo_ci = (df_tabla_riesgo.style.hide(axis="index")
+                                         .format(escape="html")
                                          .format(fmt_dict_ci)
+                                         .format_index(escape="html", axis=1)
                                          .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=cols_ac_fmt)
                                          .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_ci.to_html(), unsafe_allow_html=True)
@@ -2006,7 +2020,9 @@ elif vista_ent_sel == vistas_ent[3]:
                                 return f"<div style='display:flex; align-items:center; gap:6px; justify-content:center;'><span style='min-width:42px;'>{v:.1f}%</span><div style='width:45px; height:5px; background:#1c1f26; border-radius:3px; overflow:hidden;'><div style='width:{w:.0f}%; height:100%; background:{col};'></div></div></div>"
 
                             estilo_ce = (df_tabla_ce[cols_ver_ce].style.hide(axis="index")
+                                         .format(escape="html")
                                          .format({"DIS": "{:.2f}", "% DIS (Part)": "{:.1f}%", "DIS AI": "{:.0f}", "% HSR (Part)": "{:.1f}%", "ACC": "{:.0f}", "DCC": "{:.0f}", "DCC:ACC": "{:.2f}", "VMAX": "{:.2f}", "% VMAX": fmt_barra_vmax})
+                                         .format_index(escape="html", axis=1)
                                          .map(lambda x: "color: #ef4444; font-weight: bold;" if isinstance(x, (int, float)) and x > 1.3 else "", subset=['DCC:ACC'])
                                          .set_table_attributes('class="modern-dark-table"'))
                             st.markdown(css_dark_table + estilo_ce.to_html(), unsafe_allow_html=True)
@@ -2076,11 +2092,13 @@ elif vista_ent_sel == vistas_ent[3]:
                                         st.success(":material/bolt: Todos los suplentes con GPS real superaron la densidad mecánica media de los titulares.")
 
                                     estilo_pac = (df_rev_res.style.hide(axis="index")
+                                        .format(escape="html")
                                         .format({
                                             "Minutos": "{:.0f}'", "ACC/min (Sup)": "{:.2f}", "ACC/min (Tit)": "{:.2f}", "Δ% ACC/min": "{:+.1f}%",
                                             "MEC/min (Sup)": "{:.2f}", "MEC/min (Tit)": "{:.2f}", "Δ% MEC/min": "{:+.1f}%",
                                             "m/min (Sup)": "{:.1f}", "Δ% m/min": "{:+.1f}%"
                                         })
+                                        .format_index(escape="html", axis=1)
                                         .map(lambda x: "color: #ef4444; font-weight: 800;" if isinstance(x, (int, float)) and x < 0 else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and x >= 10 else "color: #f59e0b; font-weight: 800;"), subset=["Δ% ACC/min", "Δ% MEC/min"])
                                         .set_table_attributes('class="modern-dark-table"'))
                                     st.markdown(css_dark_table + estilo_pac.to_html(), unsafe_allow_html=True)
@@ -2289,7 +2307,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                             st.markdown(f"""
                                             <div style="background: #111318; border: 1px solid #1c1f26; border-left: 4px solid #C5A059; padding: 12px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
                                                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                                                    <strong style="color: #f8fafc; font-size: 1.1rem;">{c['JUGADOR']} <span style="font-size: 0.8rem; color: #94a3b8;">({c['POS']})</span></strong>
+                                                    <strong style="color: #f8fafc; font-size: 1.1rem;">{esc_html(c['JUGADOR'])} <span style="font-size: 0.8rem; color: #94a3b8;">({esc_html(c['POS'])})</span></strong>
                                                     <span style="color: #10b981; font-weight: 800; font-size: 0.9rem;">Eq. Partido: ~{min_comp_real:.0f} / {c['Min_Obj_Real']:.0f} min {target_90_html}</span>
                                                 </div>
                                                 <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px;">
@@ -3210,7 +3228,9 @@ elif vista_ent_sel == vistas_ent[4]:
                 fmt_sim["A/C SPR (Post)"] = "{:.2f}"
 
             estilo_sim = (df_sim_table.style.hide(axis="index")
+                .format(escape="html")
                 .format(fmt_sim)
+                .format_index(escape="html", axis=1)
                 .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=cols_post_sim)
                 .set_table_attributes('class="modern-dark-table"'))
             st.markdown(css_dark_table + estilo_sim.to_html(), unsafe_allow_html=True)

@@ -8,8 +8,10 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.pdf_generator import *
 from database.db_manager import *
+from database.db_manager import resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
 if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
@@ -94,22 +96,29 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
                         
                         if jug.get("foto"):
                             try:
-                                img_src = jug["foto"] if str(jug["foto"]).startswith("http") else f"data:image/jpeg;base64,{jug['foto']}"
-                                img_html = f'<img src="{img_src}" style="border-color: {est_col};">'
-                            except:
+                                img_src = resolver_url_media(jug["foto"])
+                                if img_src:
+                                    img_html = f'<img src="{esc_html(img_src)}" style="border-color: {est_col};">'
+                                else:
+                                    img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
+                            except Exception:
                                 img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
                         else:
                             img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
                         
+                        nombre_esc = esc_html(nombre)
+                        dorsal_esc = esc_html(dorsal)
+                        est_txt_esc = esc_html(est_txt)
+                        pos_esp_esc = esc_html(pos_esp)
                         tarjeta_html = f"""
                         <div class="card-elite">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px;">
-                                <span class="font-mono-hud" style="font-size: 0.78rem; font-weight: 800; color: #C5A059;">#{dorsal}</span>
-                                <span style="font-size: 0.6rem; font-weight: 800; color: {est_col}; background: {est_col}18; border: 1px solid {est_col}40; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.4px;">{est_txt}</span>
+                                <span class="font-mono-hud" style="font-size: 0.78rem; font-weight: 800; color: #C5A059;">#{dorsal_esc}</span>
+                                <span style="font-size: 0.6rem; font-weight: 800; color: {est_col}; background: {est_col}18; border: 1px solid {est_col}40; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.4px;">{est_txt_esc}</span>
                             </div>
                             {img_html}
-                            <h4 title="{nombre}">{nombre}</h4>
-                            <span style="font-size: 0.68rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; display: block; margin-bottom: 6px;">{pos_esp}</span>
+                            <h4 title="{nombre_esc}">{nombre_esc}</h4>
+                            <span style="font-size: 0.68rem; color: #94a3b8; font-weight: 700; text-transform: uppercase; display: block; margin-bottom: 6px;">{pos_esp_esc}</span>
                             <div style="background: #0b0e14; border-radius: 4px; padding: 3px 6px; border: 1px solid rgba(255,255,255,0.04);">
                                 <div style="display: flex; justify-content: space-between; font-size: 0.6rem; color: #94a3b8; font-weight: 700; margin-bottom: 2px;">
                                     <span>READINESS</span>
@@ -250,9 +259,12 @@ else:
     with col_i1:
             if jugador.get("foto"):
                 try:
-                    img_src = jugador["foto"] if str(jugador["foto"]).startswith("http") else f"data:image/jpeg;base64,{jugador['foto']}"
-                    st.markdown(f'<img src="{img_src}" style="width:100%; max-width:200px; border-radius:10px;">', unsafe_allow_html=True)
-                except:
+                    img_src = resolver_url_media(jugador["foto"])
+                    if img_src:
+                        st.markdown(f'<img src="{esc_html(img_src)}" style="width:100%; max-width:200px; border-radius:10px;">', unsafe_allow_html=True)
+                    else:
+                        st.markdown(":material/person: (Sin foto)")
+                except Exception:
                     st.markdown(":material/person:")
             else:
                 st.markdown(":material/person: (Sin foto)")

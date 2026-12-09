@@ -5,7 +5,9 @@ import plotly.graph_objects as go
 
 # Importar las herramientas visuales
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from database.db_manager import *
+from database.db_manager import resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD ---
 if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
@@ -389,13 +391,13 @@ with tab_pizarra:
         est_e = disp_ent_piz.get(jc, "Disponible")
         
         if jc in les_act_piz or est_g == "Lesionado" or est_e == "Lesionado":
-            no_aptos_info.append(f"🔴 **{j_nom}** (Lesionado)")
+            no_aptos_info.append(f"🔴 <strong>{esc_html(j_nom)}</strong> (Lesionado)")
             continue
         if est_e == "Readaptación":
-            no_aptos_info.append(f"🟡 **{j_nom}** (En Readaptación RTP)")
+            no_aptos_info.append(f"🟡 <strong>{esc_html(j_nom)}</strong> (En Readaptación RTP)")
             continue
         if jc in sancionados_set:
-            no_aptos_info.append(f"🟥 **{j_nom}** (Sancionado)")
+            no_aptos_info.append(f"🟥 <strong>{esc_html(j_nom)}</strong> (Sancionado)")
             continue
 
         rd_score = ult_rd_map.get(jc, 78.0)
@@ -526,8 +528,8 @@ with tab_pizarra:
             st.markdown(f"""
             <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-left: 4px solid #C5A059; padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
                 <div>
-                    <strong style="color: #f8fafc; font-size: 0.92rem;">#{s_j['dorsal']} {s_j['JUGADOR']}</strong>
-                    <span style="color: #94a3b8; font-size: 0.75rem; display: block;">{s_j['pos_1']} ({s_j['lat']}) | ACWR: {s_j['ACWR']} | RD: {s_j['Readiness']:.0f}%</span>
+                    <strong style="color: #f8fafc; font-size: 0.92rem;">#{esc_html(s_j['dorsal'])} {esc_html(s_j['JUGADOR'])}</strong>
+                    <span style="color: #94a3b8; font-size: 0.75rem; display: block;">{esc_html(s_j['pos_1'])} ({esc_html(s_j['lat'])}) | ACWR: {esc_html(s_j['ACWR'])} | RD: {s_j['Readiness']:.0f}%</span>
                 </div>
                 <span class="font-mono-hud" style="background: rgba(197,160,89,0.15); color: #C5A059; font-weight: 800; padding: 4px 8px; border-radius: 6px; font-size: 0.85rem;">{s_j['Score']:.1f} pts</span>
             </div>
@@ -754,7 +756,7 @@ with tab_jugadores:
         st.markdown("#### :material/workspace_premium: Destacados")
         
         def render_tarjeta_top3(titulo_categoria, df_sub, columna_valor, sufijo=""):
-            st.markdown(f"<strong style='color:#f8fafc;'>{titulo_categoria}</strong>", unsafe_allow_html=True)
+            st.markdown(f"<strong style='color:#f8fafc;'>{esc_html(titulo_categoria)}</strong>", unsafe_allow_html=True)
             if not df_sub.empty:
                 for idx, row in df_sub.reset_index(drop=True).iterrows():
                     val = row[columna_valor]
@@ -762,9 +764,9 @@ with tab_jugadores:
                     nombre_jugador = row['JUGADOR']
                     
                     foto_b64 = fotos_plantilla.get(nombre_jugador.strip().lower(), "")
-                    if foto_b64:
-                        img_src = foto_b64 if str(foto_b64).startswith("http") else f"data:image/jpeg;base64,{foto_b64}"
-                        avatar_html = f'<img src="{img_src}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; margin-right: 10px; border: 1px solid #1c1f26;">'
+                    img_src = resolver_url_media(foto_b64) if foto_b64 else ""
+                    if img_src:
+                        avatar_html = f'<img src="{esc_html(img_src)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; margin-right: 10px; border: 1px solid #1c1f26;">'
                     else:
                         avatar_html = '<span class="material-symbols-rounded" style="font-size: 20px; color: #64748b; margin-right: 10px; vertical-align: middle;">person</span>'
 
@@ -773,8 +775,8 @@ with tab_jugadores:
                         <div style="background-color: #111318; padding: 8px 12px; border-radius: 6px; margin-bottom: 6px; border: 1px solid #1c1f26; border-left: 4px solid #C5A059; display: flex; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.15);">
                             {avatar_html}
                             <div style="overflow: hidden; width: 100%;">
-                                <strong style="font-size: 0.85em; color: #94a3b8; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">{nombre_jugador}</strong>
-                                <span style="color: #f8fafc; font-weight: 800; font-size: 1.1em;">{val_str}</span>
+                                <strong style="font-size: 0.85em; color: #94a3b8; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase;">{esc_html(nombre_jugador)}</strong>
+                                <span style="color: #f8fafc; font-weight: 800; font-size: 1.1em;">{esc_html(val_str)}</span>
                             </div>
                         </div>
                         """,

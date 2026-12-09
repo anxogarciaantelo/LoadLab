@@ -6,6 +6,7 @@ import streamlit as st
 
 from database.db_manager import *
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 
 if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
     st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo.")
@@ -149,7 +150,7 @@ if not df_disp.empty:
                 badges_mot = "".join(
                     f'<span style="display:inline-block; background:{"rgba(239,68,68,0.16)" if b["lvl"]=="rojo" else "rgba(245,158,11,0.16)"}; '
                     f'color:{"#fca5a5" if b["lvl"]=="rojo" else "#fde68a"}; border:1px solid {"#ef444455" if b["lvl"]=="rojo" else "#f59e0b55"}; '
-                    f'font-size:0.70rem; font-weight:700; padding:2px 7px; border-radius:999px; margin:2px 4px 2px 0;">{b["motivo"]}</span>'
+                    f'font-size:0.70rem; font-weight:700; padding:2px 7px; border-radius:999px; margin:2px 4px 2px 0;">{esc_html(b["motivo"])}</span>'
                     for b in row["Detalle_Banderas"]
                     if b["lvl"] in ("rojo", "amarillo")
                 )
@@ -159,8 +160,8 @@ if not df_disp.empty:
                     f'border: 1px solid rgba(255,255,255,0.08); border-left: 4px solid {col_al}; padding: 12px 14px; border-radius: 10px; margin-bottom: 10px;">'
                     f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">'
                     f'<div>'
-                    f'<strong style="color:#f8fafc; font-size:0.98rem;">{jug_al}</strong>'
-                    f'<div style="color:{col_al}; font-size:0.72rem; font-weight:800; text-transform:uppercase;">{sem} • {row["Banderas_Txt"]}</div>'
+                    f'<strong style="color:#f8fafc; font-size:0.98rem;">{esc_html(jug_al)}</strong>'
+                    f'<div style="color:{col_al}; font-size:0.72rem; font-weight:800; text-transform:uppercase;">{esc_html(sem)} • {esc_html(row["Banderas_Txt"])}</div>'
                     f'</div>'
                     f'<div style="text-align:right;">'
                     f'<span class="font-mono-hud" style="color:{col_al}; font-size:1.15rem; font-weight:800;">{idx_val}/100</span>'
@@ -254,10 +255,10 @@ if not df_disp.empty:
             cols_b[col_offset].markdown(
                 f'<div style="background:#111318; border:1px solid #1c1f26; border-left:4px solid {b_col}; border-radius:8px; padding:12px; margin-bottom:10px; height:100%;">'
                 f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">'
-                f'<strong style="color:#f8fafc; font-size:0.85rem;">{b_ico} {b_item["nombre"]}</strong>'
+                f'<strong style="color:#f8fafc; font-size:0.85rem;">{b_ico} {esc_html(b_item["nombre"])}</strong>'
                 f'<span class="font-mono-hud" style="color:{b_col}; font-size:0.78rem; font-weight:800;">+{b_item["pts"]} pts</span>'
                 f'</div>'
-                f'<p style="color:#94a3b8; font-size:0.8rem; margin:0; line-height:1.35;">{b_item["motivo"]}</p>'
+                f'<p style="color:#94a3b8; font-size:0.8rem; margin:0; line-height:1.35;">{esc_html(b_item["motivo"])}</p>'
                 f'</div>',
                 unsafe_allow_html=True,
             )

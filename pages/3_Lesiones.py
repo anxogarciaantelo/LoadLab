@@ -8,6 +8,7 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.load_engine import safe_bool
 from utils.pdf_generator import *
 from database.db_manager import *
@@ -129,15 +130,15 @@ else:
 
                 # Definimos la tarjeta con el diseño de Valoraciones (incluyendo Tooltip interactivo)
                 def tarjeta_kpi_lesiones(titulo, valor, subtitulo="", tooltip="", color_borde="#C5A059"):
-                    tt_html = f" title='{tooltip}'" if tooltip else ""
+                    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
                     icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.1rem; color: #94a3b8; opacity: 0.9;'>info</span>" if tooltip else ""
                     cursor = "help" if tooltip else "default"
                     
                     st.markdown(f"""
                     <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid {color_borde}; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor};">
-                        <p style="color: #f8fafc; font-size: 0.8rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{titulo}{icon}</p>
-                        <h2 style="color: #f8fafc; font-size: 1.6rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{valor}</h2>
-                        {f"<p style='color: {color_borde}; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{subtitulo}</p>" if subtitulo else ""}
+                        <p style="color: #f8fafc; font-size: 0.8rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
+                        <h2 style="color: #f8fafc; font-size: 1.6rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>
+                        {f"<p style='color: {color_borde}; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""}
                     </div>
                     """, unsafe_allow_html=True)
                 
@@ -197,7 +198,7 @@ else:
                         f'</svg>'
                         f'<div style="display:flex; flex-direction:column; gap:6px; min-width:130px;">'
                         + "".join([
-                            f'<div style="display:flex; justify-content:space-between; align-items:center; background:#0b0e14; padding:4px 8px; border-radius:6px; border-left:3px solid {color_zona_svg(z_k)[0]};"><span style="font-size:0.72rem; color:#cbd5e1; font-weight:700;">{z_k}</span><span class="font-mono-hud" style="font-size:0.78rem; color:#f8fafc; font-weight:800;">{z_v}</span></div>'
+                            f'<div style="display:flex; justify-content:space-between; align-items:center; background:#0b0e14; padding:4px 8px; border-radius:6px; border-left:3px solid {color_zona_svg(z_k)[0]};"><span style="font-size:0.72rem; color:#cbd5e1; font-weight:700;">{esc_html(z_k)}</span><span class="font-mono-hud" style="font-size:0.78rem; color:#f8fafc; font-weight:800;">{esc_html(z_v)}</span></div>'
                             for z_k, z_v in sorted(conteo_z.items(), key=lambda item: item[1], reverse=True)
                         ])
                         + f'</div></div>'
@@ -349,8 +350,8 @@ else:
                     ]
                     ctx_html = "".join(
                         f'<div style="display:flex; justify-content:space-between; align-items:center; background:#111318; border:1px solid #1c1f26; border-left:3px solid {col_c}; border-radius:8px; padding:9px 12px; margin-bottom:8px;">'
-                        f'<span style="color:#cbd5e1; font-size:0.82rem; font-weight:700;">{lbl_c}</span>'
-                        f'<span class="font-mono-hud" style="color:#f8fafc; font-size:0.9rem; font-weight:800;">{val_c}</span>'
+                        f'<span style="color:#cbd5e1; font-size:0.82rem; font-weight:700;">{esc_html(lbl_c)}</span>'
+                        f'<span class="font-mono-hud" style="color:#f8fafc; font-size:0.9rem; font-weight:800;">{esc_html(val_c)}</span>'
                         f'</div>'
                         for lbl_c, val_c, col_c in ctx_items
                     )
@@ -747,15 +748,15 @@ else:
                         estado = "<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>check_circle</span> COMPLETADO"
                     elif idx == fase_actual: 
                         bg, border = "#111318", "#C5A059" # En curso
-                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>sync</span> EN CURSO ({comp_txt}/{req_txt})"
+                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>sync</span> EN CURSO ({esc_html(comp_txt)}/{esc_html(req_txt)})"
                     else: 
                         bg, border = "#0b0e14", "#1c1f26" # Pendiente
-                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>hourglass_empty</span> PENDIENTE (0/{req_txt})"
+                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>hourglass_empty</span> PENDIENTE (0/{esc_html(req_txt)})"
                         
                     col.markdown(f"""
                     <div style="background-color: {bg}; border: 1px solid {border}; border-top: 4px solid {border}; padding: 10px; border-radius: 8px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.2);">
-                        <p style="color: #f8fafc; font-size: 0.85rem; font-weight: 800; margin: 0 0 5px 0; text-transform: uppercase;">{titulo}</p>
-                        <p style="color: #94a3b8; font-size: 0.7rem; margin: 0 0 10px 0;">{desc}</p>
+                        <p style="color: #f8fafc; font-size: 0.85rem; font-weight: 800; margin: 0 0 5px 0; text-transform: uppercase;">{esc_html(titulo)}</p>
+                        <p style="color: #94a3b8; font-size: 0.7rem; margin: 0 0 10px 0;">{esc_html(desc)}</p>
                         <div style="background-color: rgba(0,0,0,0.2); padding: 4px; border-radius: 4px; text-align: center; font-size: 0.75rem; font-weight: 800; color: {border};">{estado}</div>
                     </div>
                     """, unsafe_allow_html=True)
@@ -913,8 +914,8 @@ else:
                     <div style="background-color: {bg}; border-left: 4px solid {color}; padding: 12px; margin-bottom: 8px; border-radius: 6px; display: flex; align-items: center;">
                         <span class="material-symbols-rounded" style="font-size: 1.5rem; margin-right: 12px; color: {color};">{icon}</span>
                         <div>
-                            <strong style="color: #f8fafc; font-size: 0.9rem; display: block;">{titulo}</strong>
-                            <span style="color: #94a3b8; font-size: 0.8rem;">{detalle}</span>
+                            <strong style="color: #f8fafc; font-size: 0.9rem; display: block;">{esc_html(titulo)}</strong>
+                            <span style="color: #94a3b8; font-size: 0.8rem;">{esc_html(detalle)}</span>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)

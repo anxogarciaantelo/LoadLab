@@ -8,6 +8,7 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.pdf_generator import *
 from database.db_manager import *
 
@@ -459,11 +460,11 @@ else:
             def kpi_gps_card(titulo, val_abs, lbl_abs, val_rel, lbl_rel, color="#C5A059"):
                 return f"""
                 <div style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid {color}; border-radius: 10px; padding: 15px; display: flex; flex-direction: column; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
-                    <span style="color: #94a3b8; font-size: 0.85rem; font-weight: 800; text-transform: uppercase; margin-bottom: 5px;">{titulo}</span>
-                    <span style="color: #f8fafc; font-size: 1.8rem; font-weight: 800; line-height: 1;">{val_abs} <span style="font-size: 0.9rem; color: #94a3b8;">{lbl_abs}</span></span>
+                    <span style="color: #94a3b8; font-size: 0.85rem; font-weight: 800; text-transform: uppercase; margin-bottom: 5px;">{esc_html(titulo)}</span>
+                    <span style="color: #f8fafc; font-size: 1.8rem; font-weight: 800; line-height: 1;">{esc_html(val_abs)} <span style="font-size: 0.9rem; color: #94a3b8;">{esc_html(lbl_abs)}</span></span>
                     <div style="margin-top: auto; padding-top: 10px; border-top: 1px solid #1c1f26; display: flex; justify-content: space-between; align-items: center;">
                         <span style="color: #cbd5e1; font-size: 0.75rem; font-weight: 700; text-transform: uppercase;">Densidad</span>
-                        <span style="color: {color}; font-size: 0.95rem; font-weight: 800;">{val_rel} <span style="font-size: 0.75rem;">{lbl_rel}</span></span>
+                        <span style="color: {color}; font-size: 0.95rem; font-weight: 800;">{esc_html(val_rel)} <span style="font-size: 0.75rem;">{esc_html(lbl_rel)}</span></span>
                     </div>
                 </div>
                 """
@@ -528,7 +529,9 @@ else:
             
             estilo_gps = (df_tabla[cols_tabla].style
                 .hide(axis="index")
+                .format(escape="html")
                 .format({"MIN": "{:.0f}'", "DIS": "{:.2f}", "m/min": "{:.1f}", "DIS AI": "{:.0f}", "Nº SPR": "{:.1f}", "ACC": "{:.0f}", "DCC": "{:.0f}", "DCC:ACC": "{:.2f}", "VMAX": "{:.1f}", "% VMAX": "{:.1f}"})
+                .format_index(escape="html", axis=1)
                 .background_gradient(subset=['DIS', 'm/min'], cmap='Blues', text_color_threshold=0.6)
                 .background_gradient(subset=['DIS AI'], cmap='YlOrBr', text_color_threshold=0.6)
                 .background_gradient(subset=['Nº SPR'], cmap='Reds', text_color_threshold=0.6)
@@ -550,7 +553,7 @@ else:
         with st.expander(":material/tune: Configurar Perfiles a Comparar", expanded=False):
             
             def render_columna_filtro_comparador(prefijo, titulo, color_hex):
-                st.markdown(f"**<span style='color:{color_hex}'>■</span> {titulo}**", unsafe_allow_html=True)
+                st.markdown(f"**<span style='color:{color_hex}'>■</span> {esc_html(titulo)}**", unsafe_allow_html=True)
                 
                 t_tiempo = st.selectbox("1. Periodo:", ["Promedio total", "Promedio de microciclo", "Sesión"], key=f"c_{prefijo}_tiempo")
                 t_tipo = st.selectbox("2. Evento:", ["Todas", "Entrenamiento", "Partido Oficial", "Partido Amistoso"], key=f"c_{prefijo}_tipo")
@@ -717,7 +720,9 @@ else:
             
             estilo_comp = (df_comp_final.style
                 .hide(axis="index")
+                .format(escape="html")
                 .format(fmt_dict)
+                .format_index(escape="html", axis=1)
                 .map(lambda x: "color: #10b981; font-weight: 800;" if "▲" in str(x) else ("color: #ef4444; font-weight: 800;" if "▼" in str(x) else "color: #94a3b8; font-weight: 800;"), subset=columnas_estilo)
                 .set_table_attributes('class="modern-dark-table"')
             )

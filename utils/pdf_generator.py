@@ -6,6 +6,45 @@ import pandas as pd
 from datetime import datetime
 import re
 
+
+def _cargar_imagen_a_temporal(valor, suffix=".jpg"):
+    """Descarga o decodifica una imagen (URL firmada/pública, ruta `loadlab_media:` o base64) a un archivo temporal."""
+    if not valor:
+        return None
+    tmp_path = None
+    try:
+        origen = str(valor).strip()
+        try:
+            from database.db_manager import resolver_url_media
+            origen = resolver_url_media(origen) or origen
+        except Exception:
+            pass
+        if not origen:
+            return None
+
+        tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+        tmp_path = tmp_file.name
+        if origen.startswith(("http://", "https://")):
+            import requests
+            r = requests.get(origen, timeout=10)
+            if not r.ok or not r.content:
+                tmp_file.close()
+                os.unlink(tmp_path)
+                return None
+            tmp_file.write(r.content)
+        else:
+            b64_payload = origen.split(",", 1)[1] if "," in origen else origen
+            tmp_file.write(base64.b64decode(b64_payload))
+        tmp_file.close()
+        return tmp_path
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except Exception:
+                pass
+        return None
+
 def generar_pdf_completo(sesion, df_para_medias, df_graficos, alertas_multi, alertas_rec, alertas_car, dict_figs, escudo_b64=None):
     pdf = FPDF(orientation='L', unit='mm', format='A4') 
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -24,15 +63,9 @@ def generar_pdf_completo(sesion, df_para_medias, df_graficos, alertas_multi, ale
 
     img_paths = {}
     if escudo_b64:
-        tmp_esc = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        if str(escudo_b64).startswith("http"):
-            import requests
-            r = requests.get(escudo_b64)
-            tmp_esc.write(r.content)
-        else:
-            tmp_esc.write(base64.b64decode(escudo_b64.split(",")[1] if "," in escudo_b64 else escudo_b64))
-        tmp_esc.close()
-        img_paths['escudo'] = tmp_esc.name
+        esc_path = _cargar_imagen_a_temporal(escudo_b64)
+        if esc_path:
+            img_paths['escudo'] = esc_path
 
     # --- INYECTOR DE FORMATO PARA PDF (Fuerza color negro y previene cortes) ---
     def adaptar_grafico_para_pdf(fig, title_text):
@@ -316,15 +349,9 @@ def generar_pdf_microciclo(nombre_micro, df_diario, df_indiv, kpis_globales, dic
 
     img_paths = {}
     if escudo_b64:
-        tmp_esc = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        if str(escudo_b64).startswith("http"):
-            import requests
-            r = requests.get(escudo_b64)
-            tmp_esc.write(r.content)
-        else:
-            tmp_esc.write(base64.b64decode(escudo_b64.split(",")[1] if "," in escudo_b64 else escudo_b64))
-        tmp_esc.close()
-        img_paths['escudo'] = tmp_esc.name
+        esc_path = _cargar_imagen_a_temporal(escudo_b64)
+        if esc_path:
+            img_paths['escudo'] = esc_path
 
     def adaptar_grafico_para_pdf(fig, title_text):
         if fig is None: return None
@@ -524,32 +551,14 @@ def generar_pdf_antropometria_jugador(jugador_nombre, jugador_info, fecha_pesaje
     img_paths = {}
     
     if escudo_b64:
-        try:
-            tmp_esc = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-            if str(escudo_b64).startswith("http"):
-                import requests
-                r = requests.get(escudo_b64)
-                tmp_esc.write(r.content)
-            else:
-                tmp_esc.write(base64.b64decode(escudo_b64.split(",")[1] if "," in str(escudo_b64) else escudo_b64))
-            tmp_esc.close()
-            img_paths['escudo'] = tmp_esc.name
-        except Exception:
-            pass
+        esc_path = _cargar_imagen_a_temporal(escudo_b64)
+        if esc_path:
+            img_paths['escudo'] = esc_path
         
     if foto_b64:
-        try:
-            tmp_foto = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-            if str(foto_b64).startswith("http"):
-                import requests
-                r = requests.get(foto_b64)
-                tmp_foto.write(r.content)
-            else:
-                tmp_foto.write(base64.b64decode(foto_b64.split(",")[1] if "," in str(foto_b64) else foto_b64))
-            tmp_foto.close()
-            img_paths['foto'] = tmp_foto.name
-        except Exception:
-            pass
+        foto_path = _cargar_imagen_a_temporal(foto_b64)
+        if foto_path:
+            img_paths['foto'] = foto_path
 
     titulos_graficos = {
         'peso': 'Evolución Peso (kg)',
@@ -831,17 +840,10 @@ def generar_pdf_valoracion_jugador(jug_masivo, jug_datos, v_latest, v_ref, peso_
     pdf.cell(200, 10, clean_txt(jug_masivo.upper()), ln=False)
     
     if jug_datos and jug_datos.get("foto"):
-        tmp_foto = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        fb64 = jug_datos["foto"]
-        if str(fb64).startswith("http"):
-            import requests
-            r = requests.get(fb64)
-            tmp_foto.write(r.content)
-        else:
-            tmp_foto.write(base64.b64decode(fb64.split(',')[1] if ',' in fb64 else fb64))
-        tmp_foto.close()
-        pdf.image(tmp_foto.name, x=260, y=8, w=22)
-        os.unlink(tmp_foto.name)
+        tmp_foto_path = _cargar_imagen_a_temporal(jug_datos["foto"])
+        if tmp_foto_path:
+            pdf.image(tmp_foto_path, x=260, y=8, w=22)
+            os.unlink(tmp_foto_path)
     
     pdf.ln(12)
     
@@ -1096,28 +1098,16 @@ def generar_pdf_gps_individual(jugador_nombre, sesion_nombre, kpis_abs, kpis_rel
     img_files_to_delete = []
     
     if escudo_b64:
-        tmp_esc = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        if str(escudo_b64).startswith("http"):
-            import requests
-            r = requests.get(escudo_b64)
-            tmp_esc.write(r.content)
-        else:
-            tmp_esc.write(base64.b64decode(escudo_b64.split(",")[1] if "," in escudo_b64 else escudo_b64))
-        tmp_esc.close()
-        img_paths['escudo'] = tmp_esc.name
-        img_files_to_delete.append(tmp_esc.name)
+        esc_path = _cargar_imagen_a_temporal(escudo_b64)
+        if esc_path:
+            img_paths['escudo'] = esc_path
+            img_files_to_delete.append(esc_path)
         
     if foto_b64:
-        tmp_foto = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-        if str(foto_b64).startswith("http"):
-            import requests
-            r = requests.get(foto_b64)
-            tmp_foto.write(r.content)
-        else:
-            tmp_foto.write(base64.b64decode(foto_b64.split(',')[1] if ',' in foto_b64 else foto_b64))
-        tmp_foto.close()
-        img_paths['foto'] = tmp_foto.name
-        img_files_to_delete.append(tmp_foto.name)
+        foto_path = _cargar_imagen_a_temporal(foto_b64)
+        if foto_path:
+            img_paths['foto'] = foto_path
+            img_files_to_delete.append(foto_path)
 
     def draw_header(title, subtitle):
         pdf.set_fill_color(*C_DARK)
