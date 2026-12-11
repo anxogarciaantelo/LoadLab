@@ -8,7 +8,7 @@ def render_panel_principal():
     
     # --- COLUMNA 1: GESTIÓN DEL EQUIPO ---
     with col_gestion:
-        st.markdown(f"#### 🛡️ Gestión del Equipo")
+        st.markdown("#### :material/shield: Gestión del Equipo")
         with st.expander(":material/settings: Modificar Configuración y Datos", expanded=True):
             with st.form("form_modificar_cuenta"):
                 nuevo_nombre = st.text_input("Nombre del Equipo", value=st.session_state.get("nombre_equipo", ""))
@@ -43,13 +43,13 @@ def render_panel_principal():
                 
                 if sesiones_modificadas > 0:
                     guardar_datos(modulo="sesiones")
-                    st.success(f"✅ ¡{sesiones_modificadas} sesiones recalculadas y protegidas con la etiqueta GPS_VIRTUAL!")
+                    st.success(f":material/check_circle: ¡{sesiones_modificadas} sesiones recalculadas y protegidas con la etiqueta GPS_VIRTUAL!")
                     st.rerun()
                 else:
                     st.info("No hay sesiones con datos para sincronizar.")
     # --- COLUMNA 2: MAPEADOR DE EXCEL ---
     with col_mapeo:
-        st.markdown("#### 🔄 Mapeador (Excel / CSV)")
+        st.markdown("#### :material/sync: Mapeador (Excel / CSV)")
         default_cfg = get_default_config_mapeo()
         if "config_mapeo" not in st.session_state or not st.session_state.config_mapeo:
             st.session_state.config_mapeo = default_cfg
@@ -142,12 +142,12 @@ def render_panel_principal():
                         }
                     }
                     guardar_datos(modulo="configuracion")
-                    st.success("✅ Mapeo actualizado.")
+                    st.success(":material/check_circle: Mapeo actualizado.")
                     st.rerun()
 
     # --- COLUMNA 3: MANTENIMIENTO DEL CLIMA ---
     with col_clima:
-        st.markdown("#### 🌦️ Sincronizar Clima")
+        st.markdown("#### :material/partly_cloudy_day: Sincronizar Clima")
         with st.expander(":material/cloud_download: Descargar Histórico (Meteo)", expanded=True):
             st.caption("Añade el clima a sesiones pasadas.")
             if st.button(":material/sync: Sincronizar Clima", use_container_width=True):
@@ -178,7 +178,7 @@ def render_panel_principal():
                                     
                     if sesiones_actualizadas > 0:
                         guardar_datos(modulo="sesiones")
-                        st.success(f"✅ ¡{sesiones_actualizadas} sesiones actualizadas!")
+                        st.success(f":material/check_circle: ¡{sesiones_actualizadas} sesiones actualizadas!")
                     else:
                         st.error("No se actualizaron sesiones.")
                         if errores:

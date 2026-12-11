@@ -1,17 +1,38 @@
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,1,0&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap');
 
+:root {
+    --ll-bg: #0b0e14;
+    --ll-surface: #111318;
+    --ll-surface-2: #161922;
+    --ll-border: rgba(255, 255, 255, 0.07);
+    --ll-border-gold: rgba(197, 160, 89, 0.28);
+    --ll-gold: #C5A059;
+    --ll-green: #10b981;
+    --ll-amber: #f59e0b;
+    --ll-red: #ef4444;
+    --ll-blue: #0ea5e9;
+    --ll-purple: #8b5cf6;
+    --ll-text: #f8fafc;
+    --ll-text-muted: #94a3b8;
+}
+
+.material-symbols-outlined,
 .material-symbols-rounded {
-    font-family: 'Material Symbols Rounded' !important;
+    font-family: 'Material Symbols Outlined' !important;
     font-weight: normal !important;
     font-style: normal !important;
-    font-size: 1.2rem;
+    font-size: 1.15rem;
     line-height: 1 !important;
     letter-spacing: normal !important;
     text-transform: none !important; /* CRÍTICO: Evita que se rompan por las mayúsculas */
-    display: inline-block !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    vertical-align: middle !important;
     white-space: nowrap !important;
     word-wrap: normal !important;
     direction: ltr !important;
+    font-feature-settings: 'liga' !important;
     -webkit-font-feature-settings: 'liga' !important;
     -webkit-font-smoothing: antialiased !important;
 }
@@ -421,4 +442,298 @@ a.header-anchor {
     display: none !important;
     opacity: 0 !important;
     pointer-events: none !important;
+}
+
+/* --- SELECTORES HORIZONTALES UNIFICADOS (stRadio horizontal -> Performance Pills) --- */
+div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] {
+    background: rgba(17, 19, 24, 0.85) !important;
+    border: 1px solid rgba(197, 160, 89, 0.2) !important;
+    border-radius: 10px !important;
+    padding: 4px 6px !important;
+    gap: 6px !important;
+    width: fit-content !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] label {
+    border-radius: 7px !important;
+    padding: 4px 10px !important;
+    margin: 0 !important;
+    transition: background-color 0.2s ease !important;
+}
+div[data-testid="stRadio"] > div[role="radiogroup"][aria-orientation="horizontal"] label:hover {
+    background: rgba(255, 255, 255, 0.05) !important;
+}
+
+/* --- COMPONENTES UNIFICADOS LOADLAB (utils/ui_components.py) --- */
+.ll-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 10px 0 12px 0;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--ll-border);
+}
+.ll-section-header--compact {
+    margin: 4px 0 8px 0;
+    padding-bottom: 4px;
+}
+.ll-section-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ll-text);
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    margin: 0;
+}
+.ll-section-sub {
+    color: var(--ll-text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.ll-kpi-card {
+    background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.10) 0%, var(--ll-surface) 70%);
+    border: 1px solid var(--ll-border);
+    border-top: 2px solid var(--ll-gold);
+    padding: 12px 11px;
+    border-radius: 10px;
+    box-shadow: 0 8px 18px -4px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    height: 100%;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+    animation: fadeInSlide 0.35s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+.ll-kpi-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--ll-border-gold);
+}
+.ll-kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.ll-kpi-title {
+    color: var(--ll-text-muted);
+    font-size: 0.74rem;
+    font-weight: 800;
+    margin: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    line-height: 1.15;
+    word-break: break-word;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+.ll-kpi-value {
+    color: var(--ll-text);
+    font-size: 1.45rem;
+    font-weight: 800;
+    margin: 0;
+    line-height: 1.05;
+    text-align: center;
+}
+.ll-kpi-sub {
+    font-size: 0.7rem;
+    font-weight: 700;
+    margin: 6px 0 0 0;
+    text-align: center;
+    line-height: 1.25;
+}
+.ll-kpi-trend {
+    font-size: 0.76rem;
+    font-weight: 700;
+    margin-top: 7px;
+    line-height: 1.2;
+    text-align: center;
+}
+
+.ll-alert-card {
+    background: var(--ll-surface);
+    border: 1px solid var(--ll-border);
+    border-left: 4px solid var(--ll-gold);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    animation: fadeInSlide 0.3s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+}
+.ll-alert-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+.ll-alert-player {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ll-text);
+    font-size: 0.96rem;
+    font-weight: 800;
+}
+.ll-alert-badge {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+.ll-alert-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.ll-alert-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+}
+.ll-alert-desc {
+    color: var(--ll-text);
+    font-size: 0.84rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+.ll-alert-metric {
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--ll-text-muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.ll-alert-summary {
+    background: rgba(245, 158, 11, 0.07);
+    border: 1px solid rgba(245, 158, 11, 0.22);
+    border-radius: 9px;
+    padding: 9px 13px;
+    margin-top: 6px;
+    color: #cbd5e1;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ll-empty-state {
+    background-color: var(--ll-surface);
+    border: 2px dashed #1c1f26;
+    border-radius: 12px;
+    padding: 44px 20px;
+    text-align: center;
+    margin: 18px 0;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+.ll-empty-icon {
+    margin-bottom: 12px;
+    opacity: 0.92;
+    display: flex;
+    justify-content: center;
+}
+.ll-empty-title {
+    color: var(--ll-text);
+    font-weight: 800;
+    font-size: 1.2rem;
+    margin: 0 0 8px 0;
+    text-transform: uppercase;
+}
+.ll-empty-desc {
+    color: var(--ll-text-muted);
+    font-size: 0.92rem;
+    max-width: 500px;
+    margin: 0 auto;
+    line-height: 1.5;
+}
+.ll-empty-action {
+    color: var(--ll-gold);
+    font-weight: 800;
+    font-size: 0.82rem;
+    margin-top: 16px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.ll-progress-card {
+    background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.08) 0%, var(--ll-surface) 75%);
+    border: 1px solid var(--ll-border);
+    border-top: 2px solid var(--ll-border-gold);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+.ll-progress-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    gap: 8px;
+}
+.ll-progress-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ll-text);
+    font-size: 0.86rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+.ll-progress-pct {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.05rem;
+    font-weight: 800;
+}
+.ll-progress-track {
+    position: relative;
+    height: 10px;
+    width: 100%;
+    background: #0b0e14;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 7px;
+}
+.ll-progress-target-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: rgba(16, 185, 129, 0.16);
+    border-left: 1px dashed rgba(16, 185, 129, 0.55);
+    border-right: 1px dashed rgba(16, 185, 129, 0.55);
+    z-index: 1;
+}
+.ll-progress-fill {
+    position: relative;
+    height: 100%;
+    border-radius: 999px;
+    z-index: 2;
+    transition: width 0.35s ease;
+}
+.ll-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    color: var(--ll-text-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
 }

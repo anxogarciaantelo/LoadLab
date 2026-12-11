@@ -14,6 +14,7 @@ from PIL import Image
 import requests
 from geopy.geocoders import Nominatim
 from utils.load_engine import SENTINEL_STRINGS, limpiar_nombre, safe_float
+from utils.ui_components import material_icon, render_empty_state, render_kpi_card
 
 DEFAULT_CONFIG_MAPEO = {
     "wellness": {
@@ -555,7 +556,7 @@ def obtener_clima(ciudad, fecha_str):
             
             if t_max is not None:
                 temp_real = float(t_max)
-                estado = "🌧️ Lluvia" if lluvia and lluvia > 1.0 else "☀️ Despejado"
+                estado = "Lluvia" if lluvia and lluvia > 1.0 else "Despejado"
                 return {"temp": temp_real, "estado": estado}
     except Exception as e:
         print(f"Error clima: {e}")
@@ -668,7 +669,7 @@ def aplicar_color_sidebar():
                 st.markdown(f"""
                     <div style='text-align: center; margin-bottom: 30px; margin-top: 10px;'>
                         <div style='display: flex; justify-content: center; align-items: center; height: 95px; width: 95px; margin: 0 auto; border-radius: 50%; border: 2px solid #C5A059; background: #111318;'>
-                            <span class='material-symbols-rounded' style='font-size: 45px; color: #C5A059;'>shield</span>
+                            <span class='material-symbols-outlined' style='font-size: 45px; color: #C5A059;'>shield</span>
                         </div>
                         <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre_esc}</h3>
                     </div>
@@ -746,17 +747,7 @@ def aplicar_color_sidebar():
                                
 def render_estado_vacio(icono, titulo, descripcion, accion_sugerida=None):
     """Renderiza una tarjeta moderna Dark Mode para pantallas sin datos (Onboarding)"""
-    html_accion = f'<p style="color: #C5A059; font-weight: 800; font-size: 0.85rem; margin-top: 20px; text-transform: uppercase; letter-spacing: 0.05em;">↳ {esc_html(accion_sugerida)}</p>' if accion_sugerida else ''
-    
-    html = f"""
-    <div style="background-color: #111318; border: 2px dashed #1c1f26; border-radius: 12px; padding: 50px 20px; text-align: center; margin: 20px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);">
-        <div style="font-size: 3.5rem; margin-bottom: 15px; opacity: 0.9;">{esc_html(icono)}</div>
-        <h3 style="color: #f8fafc; font-weight: 800; font-size: 1.3rem; margin-bottom: 10px; text-transform: uppercase;">{esc_html(titulo)}</h3>
-        <p style="color: #94a3b8; font-size: 0.95rem; max-width: 500px; margin: 0 auto; line-height: 1.5;">{esc_html(descripcion)}</p>
-        {html_accion}
-    </div>
-    """
-    st.markdown(html, unsafe_allow_html=True)
+    render_empty_state(icono=icono, titulo=titulo, descripcion=descripcion, accion_sugerida=accion_sugerida)
 
 def validar_columnas_excel(df, nombre_archivo, columnas_esperadas):
     """
@@ -775,44 +766,24 @@ def validar_columnas_excel(df, nombre_archivo, columnas_esperadas):
             faltantes.append(f"'{esc_html(col_esperada)}'")
             
     if faltantes:
-        msg = f"<b>🚨 Error de formato en {nom_safe}:</b> No se han encontrado las columnas {', '.join(faltantes)}. <br><br><span style='font-size: 0.85rem; color: #475569;'><i>Solución: Revisa que el encabezado del Excel coincida exactamente con lo que espera el sistema o ajusta los nombres en el 'Mapeador Dinámico' de la configuración. Cuidado con los espacios en blanco invisibles.</i></span>"
+        ico_err = material_icon("error", size="1rem", color="#ef4444")
+        msg = f"<b>{ico_err} Error de formato en {nom_safe}:</b> No se han encontrado las columnas {', '.join(faltantes)}. <br><br><span style='font-size: 0.85rem; color: #475569;'><i>Solución: Revisa que el encabezado del Excel coincida exactamente con lo que espera el sistema o ajusta los nombres en el 'Mapeador Dinámico' de la configuración. Cuidado con los espacios en blanco invisibles.</i></span>"
         return False, msg
         
     return True, "OK"
-def render_kpi_elite(titulo, valor, subtitulo="", icono="", color_borde="#C5A059", tendencia=None):
+def render_kpi_elite(titulo, valor, subtitulo="", icono="", color_borde="#C5A059", tendencia=None, tooltip=""):
     """
     Tarjeta KPI Spotlight con iluminación cenital y tipografía técnica tabular (JetBrains Mono).
     """
-    tendencia_html = ""
-    if tendencia is not None:
-        val_t = tendencia.get('valor', 0)
-        inverso = tendencia.get('inverso', False)
-        texto_personalizado = tendencia.get('texto', 'vs Sem. Ant.')
-        
-        if val_t > 0.5:
-            color = "#ef4444" if inverso else "#10b981"
-            flecha = "▲"
-        elif val_t < -0.5:
-            color = "#10b981" if inverso else "#ef4444"
-            flecha = "▼"
-        else:
-            color = "#94a3b8"
-            flecha = "▬"
-            if "semana" in texto_personalizado:
-                texto_personalizado = "igual esta semana"
-            
-        tendencia_html = f"<div class='font-mono-hud' style='color: {color}; font-size: 0.78rem; font-weight: 700; margin-top: 8px; line-height: 1.2; text-align: center;'>{flecha} {abs(val_t):.1f}% <span style='font-family: Plus Jakarta Sans, sans-serif;'>{esc_html(texto_personalizado)}</span></div>"
-
-    subtitulo_html = f"<p style='color: {color_borde}; font-size: 0.68rem; font-weight: 700; margin: 6px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""
-    html = (
-        f'<div style="background: radial-gradient(120% 100% at 50% 0%, {color_borde}18 0%, #111318 70%); border: 1px solid rgba(255,255,255,0.07); border-top: 2px solid {color_borde}; padding: 11px 9px; border-radius: 10px; box-shadow: 0 8px 18px -4px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08); display: flex; flex-direction: column; justify-content: center; height: 100%;">'
-        f'<p style="color: #94a3b8; font-size: 0.75rem; font-weight: 800; margin: 0 0 6px 0; text-transform: uppercase; letter-spacing: 0.6px; line-height: 1.1; word-wrap: break-word; text-align: left;">{esc_html(titulo)} {esc_html(icono)}</p>'
-        f'<h2 class="font-mono-hud" style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>'
-        f'{tendencia_html}'
-        f'{subtitulo_html}'
-        f'</div>'
+    render_kpi_card(
+        titulo=titulo,
+        valor=valor,
+        subtitulo=subtitulo,
+        icono=icono,
+        color_borde=color_borde,
+        tendencia=tendencia,
+        tooltip=tooltip,
     )
-    st.markdown(html, unsafe_allow_html=True)
 def _limpiar_gps_virtual(reg, min_jug):
     """Revierte métricas virtuales previamente imputadas cuando el jugador ya no es elegible."""
     reg["MIN_GPS"] = min_jug

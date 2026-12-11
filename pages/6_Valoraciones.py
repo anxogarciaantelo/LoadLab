@@ -13,6 +13,7 @@ import zipfile
 from utils.auth_guard import verificar_acceso_pagina
 from utils.load_engine import limpiar_nombre, safe_float
 from utils.math_helpers import emparejar_nombre, esc_html, leer_archivo_tabular, mostrar_tabla_moderna
+from utils.ui_components import render_kpi_card, render_kpi_dual_card
 from utils.pdf_generator import generar_pdf_valoracion_jugador
 from database.db_manager import guardar_datos
 
@@ -122,16 +123,16 @@ def analizar_perfil_vbt_sentadilla(pesos, vels, peso_corp, rm_guardado=0.0):
             f_rel_sq = round(rm_est / peso_c, 2) if peso_c > 0 else 0.0
 
             if f_rel_sq >= F_REL_SQ_UMBRAL and v0 >= V0_UMBRAL_VBT:
-                cuad = "🟢 Perfil Carga-Velocidad (VBT) Equilibrado"
+                cuad = "Perfil Carga-Velocidad (VBT) Equilibrado"
                 pauta = "Mantenimiento general y microdosis de fuerza máxima y velocidad."
             elif f_rel_sq < F_REL_SQ_UMBRAL and v0 >= V0_UMBRAL_VBT:
-                cuad = "🔴 Déficit de Fuerza Máxima (VBT)"
+                cuad = "Déficit de Fuerza Máxima (VBT)"
                 pauta = "Priorizar cargas altas (>80% 1RM / <0.65 m/s) para elevar la fuerza máxima."
             elif f_rel_sq >= F_REL_SQ_UMBRAL and v0 < V0_UMBRAL_VBT:
-                cuad = "🟡 Déficit de Velocidad / Potencia (VBT)"
+                cuad = "Déficit de Velocidad / Potencia (VBT)"
                 pauta = "Priorizar velocidad de ejecución (>0.85 m/s), balísticos y pliometría."
             else:
-                cuad = "🔴 Déficit Global (Fuerza y Velocidad)"
+                cuad = "Déficit Global (Fuerza y Velocidad)"
                 pauta = "Requiere mejora integral: base de fuerza máxima y transferencia a alta velocidad."
 
             res.update({
@@ -172,7 +173,7 @@ def analizar_perfil_vbt_sentadilla(pesos, vels, peso_corp, rm_guardado=0.0):
                 "f0_kg_barra": f0_barra,
                 "metodo": "metodo_2",
                 "motivo_m2": motivo_txt,
-                "cuadrante": "⚪ 1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
+                "cuadrante": "1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
                 "pauta_vbt": f"Método 1 no extrapolable ({motivo_txt}). Curva normativa ajustada al levantamiento más pesado ({kg_max:.1f} kg a {v_max_kg:.2f} m/s).",
             })
     elif len(validas) == 1:
@@ -187,7 +188,7 @@ def analizar_perfil_vbt_sentadilla(pesos, vels, peso_corp, rm_guardado=0.0):
             "vels": np.array([v_unica], dtype=float),
             "metodo": "metodo_2",
             "motivo_m2": "serie única",
-            "cuadrante": "⚪ 1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
+            "cuadrante": "1RM Normativo (Sánchez-Medina 2017 · Sentadilla profunda)",
             "pauta_vbt": f"Serie única ({kg_unico:.1f} kg a {v_unica:.2f} m/s). Se aplica curva normativa de sentadilla profunda.",
         })
     elif res["rm_sq"] > 0 and peso_c > 0:
@@ -321,43 +322,22 @@ def _construir_fig_tornado(v_obj):
     return fig_tor
 
 def tarjeta_kpi(titulo, valor, subtitulo="", tooltip=""):
-    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
-    icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.2rem; color: #C5A059;'>info</span>" if tooltip else ""
-    cursor = "help" if tooltip else "default"
-    st.markdown(f"""
-    <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid #C5A059; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor}; margin-bottom: 15px;">
-        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
-        <h2 style="color: #f8fafc; font-size: 1.8rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>
-        {f"<p style='color: #C5A059; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""}
-    </div>
-    """, unsafe_allow_html=True)
+    render_kpi_card(titulo=titulo, valor=valor, subtitulo=subtitulo, tooltip=tooltip)
 
 def tarjeta_kpi_doble(titulo, val_d, val_i, lbl_d="Der", lbl_i="Izq", tooltip=""):
-    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
-    icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.2rem; color: #C5A059;'>info</span>" if tooltip else ""
-    cursor = "help" if tooltip else "default"
-    st.markdown(f"""
-    <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid #C5A059; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor}; margin-bottom: 15px;">
-        <p style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
-        <div style='display: flex; justify-content: space-evenly; align-items: center;'>
-            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{esc_html(lbl_d)}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{esc_html(val_d)}</span></div>
-            <div style='width: 1px; height: 30px; background-color: #1c1f26;'></div>
-            <div style='text-align: center;'><span style='font-size: 0.75rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>{esc_html(lbl_i)}</span><br><span style='font-size: 1.6rem; font-weight: 800; color: #f8fafc;'>{esc_html(val_i)}</span></div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_kpi_dual_card(titulo=titulo, val_d=val_d, val_i=val_i, lbl_d=lbl_d, lbl_i=lbl_i, tooltip=tooltip)
 
 def badge_asi_detallado(val, der, izq):
     if val is None or pd.isna(val):
         return "-"
     if val < 10: 
-        return f"🟢 {val:.1f}% (Óptimo)"
+        return f"{val:.1f}% (Óptimo)"
     else:
         pierna_debil = "Derecha" if safe_float(der) < safe_float(izq) else ("Izquierda" if safe_float(izq) < safe_float(der) else "Ninguna")
         if val <= 15: 
-            return f"🟡 {val:.1f}% (Precaución | Débil: {pierna_debil})"
+            return f"{val:.1f}% (Precaución | Débil: {pierna_debil})"
         else: 
-            return f"🔴 {val:.1f}% (Riesgo | Débil: {pierna_debil})"
+            return f"{val:.1f}% (Riesgo | Débil: {pierna_debil})"
 
 def badge_rom_clinico(der, izq, min_abs, opt_abs, unidad="°", dif_prec=5.0, dif_riesgo=8.0):
     """Evalua ROM combinando minimos absolutos bilaterales, diferencia absoluta y % asimetria."""
@@ -370,26 +350,26 @@ def badge_rom_clinico(der, izq, min_abs, opt_abs, unidad="°", dif_prec=5.0, dif
     dif_abs = abs(d - i)
     lado_debil = "Derecha" if d < i else ("Izquierda" if i < d else "Simétrica")
     if d < min_abs and i < min_abs:
-        return f"🔴 Rigidez bilateral (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+        return f"Rigidez bilateral (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
     if d < min_abs or i < min_abs:
-        return f"🔴 Déficit {lado_debil} (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+        return f"Déficit {lado_debil} (< {min_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
     if d < opt_abs or i < opt_abs:
-        return f"🟡 Rango límite (< {opt_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+        return f"Rango límite (< {opt_abs:g}{unidad}) | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
     if asi > 15 or dif_abs >= dif_riesgo:
-        return f"🔴 Asimetría elevada | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+        return f"Asimetría elevada | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
     if asi >= 10 or dif_abs >= dif_prec:
-        return f"🟡 Precaución | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
-    return f"🟢 Óptimo | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+        return f"Precaución | Débil: {lado_debil} · Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
+    return f"Óptimo | Dif: {dif_abs:.1f}{unidad} ({asi:.1f}%)"
 
-def badge_hq(val): return f"🟢 {val:.2f}" if val >= 0.6 else f"🔴 {val:.2f} (Déficit)"
-def badge_nkg_ext(val): return f"🟢 {val:.1f} N/kg" if val >= 4.5 else f"🔴 {val:.1f} N/kg (Débil)"
-def badge_nkg_flx(val): return f"🟢 {val:.1f} N/kg" if val >= 3.5 else f"🔴 {val:.1f} N/kg (Débil)"
+def badge_hq(val): return f"{val:.2f} (Óptimo)" if val >= 0.6 else f"{val:.2f} (Déficit)"
+def badge_nkg_ext(val): return f"{val:.1f} N/kg" if val >= 4.5 else f"{val:.1f} N/kg (Débil)"
+def badge_nkg_flx(val): return f"{val:.1f} N/kg" if val >= 3.5 else f"{val:.1f} N/kg (Débil)"
 
 # ==========================================
 # PESTAÑA 1: INFORMES DE VALORACIONES
 # ==========================================
 with tab_informes:
-    st.markdown("### 📈 Informes de Valoraciones y Perfil Individual")
+    st.markdown("### :material/trending_up: Informes de Valoraciones y Perfil Individual")
     
     if not jugadores or not valoraciones:
         st.info(":material/info: No hay datos suficientes para mostrar informes.")
@@ -465,21 +445,23 @@ with tab_informes:
             dbl = round(100 * (cmj_bi / cmj_uni_sum) - 100, 1) if (cmj_uni_sum > 0 and cmj_bi > 0) else None
             
             if dbl is None: dbl_txt = "Datos insuficientes"
-            elif dbl < -15: dbl_txt = "🔴 Déficit Bilateral Alto (Priorizar fuerza Bi)"
-            elif -15 <= dbl < 0: dbl_txt = "🟢 Índice Bilateral Óptimo"
-            else: dbl_txt = "🟡 Facilitación Bilateral"
+            elif dbl < -15: dbl_txt = "Déficit Bilateral Alto (Priorizar fuerza Bi)"
+            elif -15 <= dbl < 0: dbl_txt = "Índice Bilateral Óptimo"
+            else: dbl_txt = "Facilitación Bilateral"
             
             ratio_vectores = round(sh_bi / cmj_bi, 2) if (sh_bi > 0 and cmj_bi > 0) else 0
-            if ratio_vectores > 6.0: perfil_vector = "🏃 Dominancia Horizontal (Acelerador)"
-            elif 5.0 <= ratio_vectores <= 6.0: perfil_vector = "⚖️ Perfil Equilibrado"
-            elif 0 < ratio_vectores < 5.0: perfil_vector = "🚀 Dominancia Vertical (Velocidad Punta)"
+            if ratio_vectores > 6.0: perfil_vector = "Dominancia Horizontal (Acelerador)"
+            elif 5.0 <= ratio_vectores <= 6.0: perfil_vector = "Perfil Equilibrado"
+            elif 0 < ratio_vectores < 5.0: perfil_vector = "Dominancia Vertical (Velocidad Punta)"
             else: perfil_vector = "Datos insuficientes"
 
             ca1, ca2, ca3, ca4 = st.columns(4)
             asi_cmj_val = f"{asi_cmj:.1f}%" if asi_cmj is not None and not pd.isna(asi_cmj) else "-"
-            asi_cmj_sub = badge_asi_detallado(asi_cmj, cmj_d, cmj_i).split(' ', 1)[1] if asi_cmj is not None and not pd.isna(asi_cmj) else ""
+            asi_cmj_full = badge_asi_detallado(asi_cmj, cmj_d, cmj_i)
+            asi_cmj_sub = asi_cmj_full.split(" ", 1)[1].strip("()") if " " in asi_cmj_full else ""
             asi_sh_val = f"{asi_sh:.1f}%" if asi_sh is not None and not pd.isna(asi_sh) else "-"
-            asi_sh_sub = badge_asi_detallado(asi_sh, sh_d, sh_i).split(' ', 1)[1] if asi_sh is not None and not pd.isna(asi_sh) else ""
+            asi_sh_full = badge_asi_detallado(asi_sh, sh_d, sh_i)
+            asi_sh_sub = asi_sh_full.split(" ", 1)[1].strip("()") if " " in asi_sh_full else ""
             with ca1: tarjeta_kpi("Asimetría Vertical", asi_cmj_val, asi_cmj_sub)
             with ca2: tarjeta_kpi("Asimetría Horizontal", asi_sh_val, asi_sh_sub)
             with ca3: tarjeta_kpi("Déficit Bilateral (BLD)", f"{dbl}%" if dbl is not None else "-", dbl_txt, tooltip="Óptimo: -15% a 0% | Déficit Alto: < -15% | Facilitación (Falta fuerza Uni): > 0%")
@@ -515,8 +497,8 @@ with tab_informes:
             
             st.markdown("**Ratios Clínicos de Equilibrio y Fuerza Relativa (N/kg)**")
             cr1, cr2, cf_rel1, cf_rel2 = st.columns(4)
-            with cr1: tarjeta_kpi("Isq/Cuád (D)", badge_hq(ratio_hq_d).split(' ', 1)[0], badge_hq(ratio_hq_d).split(' ', 1)[1], tooltip="Ref. orientativa: >= 0.60")
-            with cr2: tarjeta_kpi("Isq/Cuád (I)", badge_hq(ratio_hq_i).split(' ', 1)[0], badge_hq(ratio_hq_i).split(' ', 1)[1], tooltip="Ref. orientativa: >= 0.60")
+            with cr1: tarjeta_kpi("Isq/Cuád (D)", f"{ratio_hq_d:.2f}", "Óptimo" if ratio_hq_d >= 0.6 else "Déficit", tooltip="Ref. orientativa: >= 0.60")
+            with cr2: tarjeta_kpi("Isq/Cuád (I)", f"{ratio_hq_i:.2f}", "Óptimo" if ratio_hq_i >= 0.6 else "Déficit", tooltip="Ref. orientativa: >= 0.60")
             with cf_rel1: tarjeta_kpi("Cuádriceps (D/I)", f"{f_rel_ext_d:.1f} | {f_rel_ext_i:.1f} N/kg", tooltip="Ref. orientativa (~4.5 N/kg); depende de protocolo, dinamómetro y ángulo articular.")
             with cf_rel2: tarjeta_kpi("Isquiosural (D/I)", f"{f_rel_flx_d:.1f} | {f_rel_flx_i:.1f} N/kg", tooltip="Ref. orientativa (~3.5 N/kg); depende de protocolo, dinamómetro y ángulo articular.")
             if abd_d > 0 or abd_i > 0:
@@ -524,10 +506,10 @@ with tab_informes:
                 ratio_add_abd_i = round(safe_float(add_i) / abd_i, 2) if abd_i > 0 else 0.0
                 ca_b1, ca_b2 = st.columns(2)
                 with ca_b1:
-                    badge_ab_d = f"🟢 {ratio_add_abd_d:.2f}" if ratio_add_abd_d >= 0.80 else f"🔴 {ratio_add_abd_d:.2f} (Déficit ADD)"
+                    badge_ab_d = f"{ratio_add_abd_d:.2f} (Óptimo)" if ratio_add_abd_d >= 0.80 else f"{ratio_add_abd_d:.2f} (Déficit ADD)"
                     tarjeta_kpi("Ratio ADD/ABD (D)", badge_ab_d, tooltip="Ref. orientativa >= 0.80 para prevención inguinal")
                 with ca_b2:
-                    badge_ab_i = f"🟢 {ratio_add_abd_i:.2f}" if ratio_add_abd_i >= 0.80 else f"🔴 {ratio_add_abd_i:.2f} (Déficit ADD)"
+                    badge_ab_i = f"{ratio_add_abd_i:.2f} (Óptimo)" if ratio_add_abd_i >= 0.80 else f"{ratio_add_abd_i:.2f} (Déficit ADD)"
                     tarjeta_kpi("Ratio ADD/ABD (I)", badge_ab_i, tooltip="Ref. orientativa >= 0.80 para prevención inguinal")
             st.caption("Nota: Los umbrales en N/kg son orientativos y dependen del protocolo de fijación, tipo de dinamómetro y ángulo articular utilizado.")
 
@@ -554,9 +536,9 @@ with tab_informes:
             with crm2: tarjeta_kpi("Fuerza Relativa Sentadilla", f"{f_rel_sq}x Peso" if f_rel_sq > 0 else "-", tooltip="Ref. orientativa fútbol: >= 1.60x | Óptimo: >= 1.80x | Élite: >= 2.0x")
             with crm3:
                 ratio_fuerza_salto = round(cmj_bi / f_rel_sq, 1) if (f_rel_sq > 0 and cmj_bi > 0) else 0
-                if ratio_fuerza_salto > 25: diag_ratio = "🔴 Déficit de Fuerza"
-                elif ratio_fuerza_salto > 0 and ratio_fuerza_salto < 18: diag_ratio = "🟡 Déficit de Potencia"
-                elif ratio_fuerza_salto >= 18 and ratio_fuerza_salto <= 25: diag_ratio = "🟢 Transferencia Óptima"
+                if ratio_fuerza_salto > 25: diag_ratio = "Déficit de Fuerza"
+                elif ratio_fuerza_salto > 0 and ratio_fuerza_salto < 18: diag_ratio = "Déficit de Potencia"
+                elif ratio_fuerza_salto >= 18 and ratio_fuerza_salto <= 25: diag_ratio = "Transferencia Óptima"
                 else: diag_ratio = "Sin datos"
                 tarjeta_kpi("Ratio Fuerza-Salto", str(ratio_fuerza_salto) if ratio_fuerza_salto > 0 else "-", diag_ratio, tooltip="Déficit de Potencia: < 18 | Óptimo: 18 - 25 | Déficit de Fuerza: > 25")
 
@@ -566,7 +548,7 @@ with tab_informes:
                 with c_fig1:
                     st.plotly_chart(fig_sq, use_container_width=True)
                 with c_fig2:
-                    fiabilidad_sq = "🟢 Excelente" if r2 >= 0.95 else ("🟡 Aceptable" if r2 >= 0.80 else "🔴 Baja (< 0.80)")
+                    fiabilidad_sq = "Excelente" if r2 >= 0.95 else ("Aceptable" if r2 >= 0.80 else "Baja (< 0.80)")
                     v0_txt = f"{round(v0, 2)} m/s (corte >= {V0_UMBRAL_VBT:.2f} m/s)" if v0 > 0 else "No extrapolable"
                     f0_txt = f"{round(f0_kg_barra, 1)} kg en barra" if f0_kg_barra > 0 else "No extrapolable"
                     r2_txt = f"{round(r2, 3)} ({fiabilidad_sq})" if len(perfil_vbt["kgs_barra"]) >= 2 else "N/A (serie única)"
@@ -719,7 +701,7 @@ with tab_informes:
 
             # --- BOTÓN DESCARGA MASIVA (ZIP REFACTORIZADO) ---
             st.markdown("---")
-            st.markdown("#### 🗂️ Descarga Masiva (Toda la Plantilla)")
+            st.markdown("#### :material/folder_zip: Descarga Masiva (Toda la Plantilla)")
             
             if st.button(":material/folder_zip: Generar ZIP con valoraciones de todo el equipo", use_container_width=True):
                 with st.status("Generando informes PDF maquetados...", expanded=True) as status:
@@ -822,7 +804,7 @@ with tab_informes:
                         use_container_width=True
                     )
                 with c_z2:
-                    if st.button("🗑️ Descartar ZIP", use_container_width=True):
+                    if st.button(":material/delete: Descartar ZIP", use_container_width=True):
                         del st.session_state["zip_val_all"]
                         st.rerun()
 # ==========================================
@@ -914,7 +896,7 @@ with tab_nuevo:
 
         else:
             st.markdown("#### :material/folder_zip: Importación Masiva (Excel / CSV)")
-            st.info("⚠️ El archivo (.xlsx o .csv) debe tener la Fila 1 de encabezados. El sistema lee por encabezado o, como respaldo, en **este orden clásico** (33 columnas):\n\nJugador | Fecha | Lesión (Sí/No) | Peso | Rot. Ext D | Rot. Ext I | Rot. Int D | Rot. Int I | Dorsiflexión D | Dorsiflexión I | Salto Horiz. Bi | CMJ Bi | CMJ Uni D | CMJ Uni I | Salto Horiz. D | Salto Horiz. I | Iso Ext D | Iso Ext I | Iso Flx D | Iso Flx I | Iso Add D | Iso Add I | S1(kg) | S1(m/s) | S2(kg) | S2(m/s) | S3(kg) | S3(m/s) | S4(kg) | S4(m/s) | S5(kg) | S5(m/s) | Comentarios")
+            st.info(":material/warning: El archivo (.xlsx o .csv) debe tener la Fila 1 de encabezados. El sistema lee por encabezado o, como respaldo, en **este orden clásico** (33 columnas):\n\nJugador | Fecha | Lesión (Sí/No) | Peso | Rot. Ext D | Rot. Ext I | Rot. Int D | Rot. Int I | Dorsiflexión D | Dorsiflexión I | Salto Horiz. Bi | CMJ Bi | CMJ Uni D | CMJ Uni I | Salto Horiz. D | Salto Horiz. I | Iso Ext D | Iso Ext I | Iso Flx D | Iso Flx I | Iso Add D | Iso Add I | S1(kg) | S1(m/s) | S2(kg) | S2(m/s) | S3(kg) | S3(m/s) | S4(kg) | S4(m/s) | S5(kg) | S5(m/s) | Comentarios")
 
             archivo = st.file_uploader("Sube tu plantilla Excel o CSV (.xlsx / .csv)", type=["xlsx", "csv"])
             
