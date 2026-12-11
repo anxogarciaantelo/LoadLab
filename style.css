@@ -297,6 +297,45 @@ div[data-testid="stMetric"] div[data-testid="stMetricDelta"] {
 }
 .modern-table tbody tr:hover td { background-color: rgba(197, 160, 89, 0.08); }
 
+/* --- TABLA OSCURA DE TELEMETRÍA Y HEATMAP --- */
+.modern-dark-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: sans-serif;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4);
+    background-color: #111318;
+    color: #f8fafc;
+    margin-bottom: 20px;
+}
+.modern-dark-table thead tr {
+    background-color: #0b0e14;
+    color: #C5A059;
+}
+.modern-dark-table th {
+    padding: 12px 15px;
+    font-weight: 800;
+    text-transform: uppercase;
+    font-size: 0.8rem;
+    text-align: center !important;
+    border-bottom: 2px solid #1c1f26;
+}
+.modern-dark-table td {
+    padding: 10px 15px;
+    text-align: center !important;
+    border-bottom: 1px solid #1c1f26;
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+.modern-dark-table tbody tr:hover td {
+    filter: brightness(1.2);
+}
+.alerta-excentrica {
+    color: #ef4444;
+    font-weight: 900;
+}
+
 /* --- CROMOS 3D DE PLANTILLA CON TELEMETRÍA EN VIVO --- */
 .card-elite {
     background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.12) 0%, #111318 65%);

@@ -4,15 +4,11 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from database.db_manager import *
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import evaluar_panel_banderas_riesgo
+from utils.math_helpers import esc_html, render_estado_vacio, render_kpi_elite
 
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo.")
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 st.title(":material/flag: Panel de Banderas Explicables (Riesgo Relativo)")
 st.caption(

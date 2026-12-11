@@ -11,8 +11,9 @@ import streamlit as st
 import base64
 import io
 from PIL import Image
-from utils.load_engine import *
-from utils.load_engine import SENTINEL_STRINGS, safe_float, safe_bool, limpiar_nombre
+import requests
+from geopy.geocoders import Nominatim
+from utils.load_engine import SENTINEL_STRINGS, limpiar_nombre, safe_float
 
 DEFAULT_CONFIG_MAPEO = {
     "wellness": {
@@ -442,6 +443,19 @@ def mostrar_tabla_moderna(styler_obj):
         html_tabla = df_temp.to_html(index=False, classes="modern-table", escape=True, border=0)
         st.markdown(html_tabla, unsafe_allow_html=True)
     
+def obtener_firma_datos_sesion():
+    """Firma ligera por usuario y equipo para memorización segura en st.session_state."""
+    return (
+        st.session_state.get("usuario_id"),
+        st.session_state.get("equipo_id"),
+        int(st.session_state.get("_data_version", 0)),
+        len(st.session_state.get("sesiones", [])),
+        len(st.session_state.get("plantilla", [])),
+        len(st.session_state.get("lesiones", [])),
+        len(st.session_state.get("antropometria", [])),
+    )
+
+
 def set_login_background():
     css = """
     <style>
@@ -461,52 +475,6 @@ def set_login_background():
         background: transparent !important;
     }
 
-    /* --- FONDO ANIMADO DE PARTÍCULAS (LOGIN) --- */
-    .stApp {
-        background-color: #0b0e14 !important;
-        background-image: 
-            radial-gradient(circle at 15% 50%, rgba(197, 160, 89, 0.08), transparent 30%), 
-            radial-gradient(circle at 85% 30%, rgba(226, 232, 240, 0.05), transparent 25%) !important;
-    }
-
-    /* Malla / Grid base */
-    .stApp::before {
-        content: "";
-        position: fixed;
-        top: 0; left: 0; width: 100vw; height: 100vh;
-        background-image: 
-            linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-        background-size: 50px 50px;
-        pointer-events: none;
-        z-index: 0;
-    }
-
-    /* Partículas Doradas y Plateadas en movimiento continuo */
-    .stApp::after {
-        content: "";
-        position: fixed;
-        top: -50%; left: -50%; width: 200%; height: 200%;
-        background-image: 
-            radial-gradient(2px 2px at 20px 30px, #C5A059, rgba(0,0,0,0)),
-            radial-gradient(2px 2px at 40px 70px, #E2E8F0, rgba(0,0,0,0)),
-            radial-gradient(2.5px 2.5px at 90px 40px, #C5A059, rgba(0,0,0,0)),
-            radial-gradient(2px 2px at 160px 120px, #E2E8F0, rgba(0,0,0,0)),
-            radial-gradient(2.5px 2.5px at 200px 50px, #C5A059, rgba(0,0,0,0));
-        background-size: 250px 250px;
-        animation: particleDrift 40s linear infinite;
-        pointer-events: none;
-        z-index: 0;
-        opacity: 0.7; /* Opacidad forzada para que las veas claramente */
-    }
-
-    @keyframes particleDrift {
-        0% { transform: translateY(0) translateX(0); }
-        100% { transform: translateY(-250px) translateX(-250px); }
-    }
-
-    header[data-testid="stHeader"] { background: transparent !important; }
-    [data-testid="stToolbar"] { display: none !important; }
     [data-testid="InputInstructions"] { display: none !important; }
     
     /* --- TARJETA DE LOGIN OSCURA --- */
@@ -530,12 +498,7 @@ def set_login_background():
     div[data-testid="stCheckbox"] label span { color: #94a3b8 !important; font-size: 0.85rem !important; }
     </style>
     """
-    import streamlit as st
     st.markdown(css, unsafe_allow_html=True)
-
-import requests
-from geopy.geocoders import Nominatim
-import streamlit as st
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def obtener_coordenadas(ciudad):
@@ -678,8 +641,6 @@ def aplicar_color_sidebar():
         }
     </style>
     """
-    import streamlit as st
-    
     # 1. Inyectar CSS dinámico del sidebar
     st.markdown(css_dinamico, unsafe_allow_html=True)
     
@@ -762,6 +723,7 @@ def aplicar_color_sidebar():
             """, unsafe_allow_html=True)
 
             if st.button(":material/swap_horiz: Cambiar Equipo", use_container_width=True, key="btn_cambiar_eq_sb"):
+                st.session_state.pop("_cache_equipos_usuario", None)
                 st.session_state.equipo_seleccionado = False
                 st.rerun()
             if st.button(":material/logout: Cerrar Sesión", use_container_width=True, key="btn_cerrar_ses_sb"):
@@ -850,7 +812,6 @@ def render_kpi_elite(titulo, valor, subtitulo="", icono="", color_borde="#C5A059
         f'{subtitulo_html}'
         f'</div>'
     )
-    import streamlit as st
     st.markdown(html, unsafe_allow_html=True)
 def _limpiar_gps_virtual(reg, min_jug):
     """Revierte métricas virtuales previamente imputadas cuando el jugador ya no es elegible."""
@@ -881,7 +842,6 @@ def aplicar_imputacion_gps_global(registros, sesion_actual, plantilla_global):
     Traspasa TODAS las métricas GPS (incluidos MIN_GPS) aislando por Estado y Posición.
     Añade la bandera GPS_VIRTUAL = True para proteger los perfiles de rendimiento individual.
     """
-    import pandas as pd
     es_partido_flag = "Partido" in sesion_actual.get("tipo", "")
     disp_dict = {limpiar_nombre(k): v for k, v in sesion_actual.get("disponibilidad", {}).items()}
     default_estado = "No convocado" if es_partido_flag else "Disponible"

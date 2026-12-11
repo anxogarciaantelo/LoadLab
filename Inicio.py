@@ -2,33 +2,49 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from datetime import date, datetime, timedelta
-import json
 import os
-import re
-from collections import Counter
 import plotly.express as px
 import plotly.graph_objects as go
-import base64
-from PIL import Image
-import io
+import plotly.io as pio
 from urllib.parse import urlsplit
-from fpdf import FPDF
-import tempfile
 import extra_streamlit_components as stx
 import streamlit.components.v1 as components
 # --- NUESTRAS LIBRERÍAS LOCALES ---
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from utils.pdf_generator import *
-from database.db_manager import *
-from database.db_manager import resolver_url_media
+from utils.load_engine import (
+    VENTANA_EXPIRACION_EFICIENCIA_DIAS,
+    VENTANA_EXPIRACION_WELLNESS_DIAS,
+    calcular_monotonia_7d,
+    calcular_readiness,
+    calcular_zscore_wellness,
+    calcular_zscores_eficiencia,
+    clasificar_disponibilidad_actual,
+    evaluar_alertas_carga,
+    evaluar_alertas_eficiencia,
+    evaluar_alertas_readiness,
+    limpiar_nombre,
+    obtener_ewma_fecha,
+    safe_float,
+)
+from utils.math_helpers import (
+    aplicar_color_sidebar,
+    cargar_css_global,
+    cargar_imagen_base64,
+    esc_html,
+    obtener_clima,
+    set_login_background,
+    sincronizar_plantilla_sesiones,
+    validar_estructuras_memoria,
+)
+from database.db_manager import (
+    asegurar_sesion_supabase,
+    cargar_datos_equipo,
+    get_supabase_client,
+    resolver_url_media,
+)
 from views.team_settings import render_panel_principal
 
 # Configuración inicial de la página
 st.set_page_config(page_title="LoadLab", page_icon="assets/logo_icono.png", layout="wide", initial_sidebar_state="expanded")
-
-import plotly.io as pio
-import plotly.graph_objects as go
 
 pio.templates["loadlab_elite_dark"] = go.layout.Template(
     layout=go.Layout(
@@ -96,7 +112,6 @@ if "color_sidebar" not in st.session_state:
     st.session_state.color_sidebar = "#f1f5f9"
 
 # --- GESTOR DE COOKIES ---
-import extra_streamlit_components as stx
 cookie_manager = stx.CookieManager(key="loadlab_cookies")
 
 # Si venimos de hacer clic en "Cerrar Sesión", borramos las cookies desde la raíz
@@ -223,7 +238,13 @@ if (
 # ==========================================
 # 0. CARGA DE CSS GLOBAL
 # ==========================================
-st.markdown(cargar_css_global(), unsafe_allow_html=True)
+# Cuando hay equipo seleccionado, aplicar_color_sidebar() ya inyecta cargar_css_global() una única vez.
+if (
+    st.session_state.get("modo_recuperacion_password", False)
+    or not st.session_state.get("autenticado", False)
+    or not st.session_state.get("equipo_seleccionado", False)
+):
+    st.markdown(cargar_css_global(), unsafe_allow_html=True)
 
 # ==========================================
 # 1. LANDING PAGE COMERCIAL Y PANTALLA DE LOGIN / REGISTRO
@@ -319,7 +340,6 @@ if not st.session_state.autenticado:
     if "mostrar_login_view" not in st.session_state:
         st.session_state.mostrar_login_view = False
 
-    import os
     ruta_logo = os.path.join("assets", "logo_completo.png")
     logo_b64 = cargar_imagen_base64(ruta_logo)
     if logo_b64:
@@ -627,28 +647,9 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 # 2. SELECCIÓN DE EQUIPO
 # ==========================================
 if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
-    # 1. Aplicamos el fondo dinámico de datos (sin imagen local)
+    # 1. Estilos específicos de las tarjetas de equipo (el fondo animado ya vive en style.css)
     css_fondo_equipos = """
     <style>
-    .stApp {
-        background-color: #0b0e14 !important;
-        background-image: 
-            radial-gradient(circle at 15% 50%, rgba(197, 160, 89, 0.08), transparent 30%), 
-            radial-gradient(circle at 85% 30%, rgba(226, 232, 240, 0.05), transparent 25%) !important;
-    }
-    .stApp::before {
-        content: ""; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-        background-image: linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-        background-size: 50px 50px; pointer-events: none; z-index: 0;
-    }
-    .stApp::after {
-        content: ""; position: fixed; top: -50%; left: -50%; width: 200%; height: 200%;
-        background-image: radial-gradient(1.5px 1.5px at 20px 30px, #C5A059, rgba(0,0,0,0)), radial-gradient(1.5px 1.5px at 40px 70px, #E2E8F0, rgba(0,0,0,0)), radial-gradient(2px 2px at 90px 40px, #C5A059, rgba(0,0,0,0));
-        background-size: 250px 250px; animation: particleDrift 70s linear infinite; pointer-events: none; z-index: 0; opacity: 0.35;
-    }
-    header[data-testid="stHeader"] { background: transparent !important; }
-    [data-testid="stToolbar"] { display: none !important; }
-    
     /* Botones de acceder a los equipos */
     div[data-testid="column"] button {
         background-color: #C5A059 !important;
@@ -693,12 +694,24 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
     # Un poco de espacio superior y título rediseñado
     st.markdown("<br><br><br><br><br>", unsafe_allow_html=True)
     st.markdown("<h2 style='text-align: center; color: #ffffff; font-weight: 800; margin-bottom: 40px; font-size: 2.5rem; letter-spacing: -1px; text-shadow: 0px 4px 15px rgba(0,0,0,0.8);'>SELECCIONA TU <span style='color: #C5A059;'>EQUIPO</span></h2>", unsafe_allow_html=True)    
-    # Consulta a Supabase
-    client = asegurar_sesion_supabase()
-    res_equipos = client.table("equipo_usuarios").select("equipo_id, equipos(nombre, categoria, division, escudo_base64)").eq("usuario_id", st.session_state.usuario_id).execute()
+    # Consulta a Supabase memorizada de forma segura por usuario en st.session_state
+    _, c_ref_eq, _ = st.columns([2, 1, 2])
+    with c_ref_eq:
+        if st.button(":material/refresh: Actualizar equipos", key="btn_refrescar_equipos_sel", use_container_width=True):
+            st.session_state.pop("_cache_equipos_usuario", None)
+            st.rerun()
+
+    uid_actual = st.session_state.usuario_id
+    cache_eq = st.session_state.get("_cache_equipos_usuario")
+    if isinstance(cache_eq, dict) and cache_eq.get("uid") == uid_actual and "data" in cache_eq:
+        equipos_lista = cache_eq["data"]
+    else:
+        client = asegurar_sesion_supabase()
+        res_equipos = client.table("equipo_usuarios").select("equipo_id, equipos(nombre, categoria, division, escudo_base64)").eq("usuario_id", uid_actual).execute()
+        equipos_lista = res_equipos.data or []
+        st.session_state["_cache_equipos_usuario"] = {"uid": uid_actual, "data": equipos_lista}
     
-    if res_equipos.data:
-        equipos_lista = res_equipos.data
+    if equipos_lista:
         
         # Generar las tarjetas en una cuadrícula de 3 columnas
         for i in range(0, len(equipos_lista), 3):
@@ -793,6 +806,7 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                     
                     validar_estructuras_memoria()
                     sincronizar_plantilla_sesiones()
+                    st.session_state.pop("_cache_equipos_usuario", None)
                     
                     st.success("Equipo creado.")
                     st.rerun()
@@ -945,7 +959,6 @@ if st.session_state.get("equipo_seleccionado", False):
         elif dias_diff == 4: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>psychology</span> MD - 4"
         else: md_text = f"<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>calendar_month</span> MD - {dias_diff}"
 
-    from utils.math_helpers import obtener_clima
     ciudad_club = st.session_state.get("ubicacion_local", "Santiago de Compostela")
     clima_hoy = obtener_clima(ciudad_club, hoy_str)
     clima_str = f"{clima_hoy['temp']}°C | {clima_hoy['estado']}" if clima_hoy else "Desconocido"
