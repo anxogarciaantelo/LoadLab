@@ -8,8 +8,10 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.pdf_generator import *
 from database.db_manager import *
+from database.db_manager import resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
 if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
@@ -87,7 +89,7 @@ def render_kpi_perimetro_doble(titulo, val_d, val_i):
     
     html = f"""
     <div style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid #8b5cf6; padding: 10px 6px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.15); display: flex; flex-direction: column; justify-content: space-between; height: 100%;">
-        <p style="color: #f8fafc; font-size: 0.75rem; font-weight: 800; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.1; text-align: left;">{titulo}</p>
+        <p style="color: #f8fafc; font-size: 0.75rem; font-weight: 800; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.1; text-align: left;">{esc_html(titulo)}</p>
         <div style='display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; padding: 0 5px;'>
             <div style='text-align: center;'><span style='font-size: 0.65rem; color: #94a3b8; font-weight: 700; text-transform: uppercase;'>Der</span><br><span style='font-size: 1.15rem; font-weight: 800; color: #f8fafc;'>{d_str}</span></div>
             <div style='width: 1px; height: 20px; background-color: #1c1f26;'></div>
@@ -347,14 +349,17 @@ with tab_antro_jug:
         with col_img:
             if jugador_datos and jugador_datos.get("foto"):
                 try:
-                    img_src = jugador_datos["foto"] if str(jugador_datos["foto"]).startswith("http") else f"data:image/jpeg;base64,{jugador_datos['foto']}"
-                    st.markdown(f'<img src="{img_src}" style="width:100%; max-width:130px; border-radius:12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
-                except:
+                    img_src = resolver_url_media(jugador_datos["foto"])
+                    if img_src:
+                        st.markdown(f'<img src="{esc_html(img_src)}" style="width:100%; max-width:130px; border-radius:12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
+                    else:
+                        st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                except Exception:
                     st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
             else:
                 st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
         with col_info:
-            st.markdown(f"<h2 style='margin-bottom: 0px;'>{jugador_seleccionado}</h2>", unsafe_allow_html=True)
+            st.markdown(f"<h2 style='margin-bottom: 0px;'>{esc_html(jugador_seleccionado)}</h2>", unsafe_allow_html=True)
             if jugador_datos:
                 st.caption(f"**{jugador_datos.get('pos_1', jugador_datos.get('POS', ''))}** | Edad: {jugador_datos.get('edad', '-')} | Altura: {jugador_datos.get('altura', '-')} cm")
         
@@ -455,8 +460,8 @@ with tab_antro_jug:
                 def render_recomendacion(titulo, v_min, v_max, unidad, estado_html):
                     return f"""
                     <div style="background: #111318; border: 1px solid #1c1f26; border-left: 4px solid #C5A059; padding: 10px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center;">
-                        <span style="color: #94a3b8; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin-bottom: 4px;">{titulo}</span>
-                        <span style="color: #f8fafc; font-size: 1.1rem; font-weight: 800;">{v_min:.1f} - {v_max:.1f} {unidad}</span>
+                        <span style="color: #94a3b8; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin-bottom: 4px;">{esc_html(titulo)}</span>
+                        <span style="color: #f8fafc; font-size: 1.1rem; font-weight: 800;">{v_min:.1f} - {v_max:.1f} {esc_html(unidad)}</span>
                         <div style="margin-top: 4px; font-size: 0.8rem; font-weight: 800;">{estado_html}</div>
                     </div>
                     """
@@ -610,7 +615,9 @@ with tab_antro_jug:
             css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
             
             estilo_historial = (df_historial.style.hide(axis="index")
+                                .format(escape="html")
                                 .format(format_dict)
+                                .format_index(escape="html", axis=1)
                                 .set_table_attributes('class="modern-dark-table"'))
             st.markdown(css_dark_table + estilo_historial.to_html(), unsafe_allow_html=True)
 

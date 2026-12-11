@@ -11,4 +11,5 @@ showErrorDetails = false
 showSidebarNavigation = false
 
 [server]
-enableCORS = false
+enableCORS = true
+enableXsrfProtection = true

@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
+import html
 import re
 import unicodedata
 import csv
@@ -408,20 +409,21 @@ def get_base64_of_bin_file(bin_file):
 
 meses_esp = {1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto", 9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"}
 
+def esc_html(val):
+    """Escapa texto dinámico para inyección segura en HTML (prevención XSS)."""
+    if val is None:
+        return ""
+    return html.escape(str(val), quote=True)
+
+
 def mostrar_tabla_moderna(styler_obj):
     if hasattr(styler_obj, 'data'):
         df_base = styler_obj.data
-        format_dict = {}
-        for col in df_base.columns:
-            if pd.api.types.is_numeric_dtype(df_base[col]):
-                col_lower = col.lower()
-                if any(m in col_lower for m in ['wellness', 'tqr', 'rpe', 'ratio', 'dis (km)', 'dis ai', 'vmax', 'v_max', '%']):
-                    format_dict[col] = "{:.1f}"
-                elif any(m in col_lower for m in ['min', 'carga', 'sprint', 'acc', 'dcc', 'z1', 'z2', 'z3', 'z4', 'z5', 'z6', 'pj', 'conv']):
-                    format_dict[col] = "{:.0f}"
-                else:
-                    format_dict[col] = "{:.2f}"
+        cols_texto = [c for c in df_base.columns if not pd.api.types.is_numeric_dtype(df_base[c])]
         styler_obj = styler_obj.hide(axis="index").set_table_attributes('class="modern-table"')
+        if cols_texto:
+            styler_obj = styler_obj.format(escape="html", subset=cols_texto)
+        styler_obj = styler_obj.format_index(escape="html", axis=1)
         html_tabla = styler_obj.to_html()
         st.markdown(html_tabla, unsafe_allow_html=True)
     else:
@@ -437,7 +439,7 @@ def mostrar_tabla_moderna(styler_obj):
                     df_temp[col] = df_temp[col].round(0)
                 else:
                     df_temp[col] = df_temp[col].round(2)
-        html_tabla = df_temp.to_html(index=False, classes="modern-table", escape=False, border=0)
+        html_tabla = df_temp.to_html(index=False, classes="modern-table", escape=True, border=0)
         st.markdown(html_tabla, unsafe_allow_html=True)
     
 def set_login_background():
@@ -687,16 +689,18 @@ def aplicar_color_sidebar():
     # Modifica la sección de inyección de imagen y nombre en la barra lateral en math_helpers.py
     if st.session_state.get("equipo_seleccionado", False):
         with st.sidebar:
+            from database.db_manager import resolver_url_media
             nombre = st.session_state.get("nombre_equipo", "EQUIPO")
+            nombre_esc = esc_html(nombre)
             escudo = st.session_state.get("escudo_equipo")
-            
+            img_src = resolver_url_media(escudo) if escudo else ""
+
             # 1. ESCUDO Y NOMBRE DEL EQUIPO ARRIBA DE TODO
-            if escudo:
-                img_src = escudo if str(escudo).startswith("http") else f"data:image/jpeg;base64,{escudo}"
+            if img_src:
                 st.markdown(f"""
                     <div style='text-align: center; margin-bottom: 30px; margin-top: 10px;'>
-                        <img src='{img_src}' style='width: 95px; height: 95px; border-radius: 50%; object-fit: cover; border: 2px solid #C5A059; box-shadow: 0 4px 15px rgba(197, 160, 89, 0.2);'>
-                        <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre}</h3>
+                        <img src='{esc_html(img_src)}' style='width: 95px; height: 95px; border-radius: 50%; object-fit: cover; border: 2px solid #C5A059; box-shadow: 0 4px 15px rgba(197, 160, 89, 0.2);'>
+                        <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre_esc}</h3>
                     </div>
                 """, unsafe_allow_html=True)
             else:
@@ -705,7 +709,7 @@ def aplicar_color_sidebar():
                         <div style='display: flex; justify-content: center; align-items: center; height: 95px; width: 95px; margin: 0 auto; border-radius: 50%; border: 2px solid #C5A059; background: #111318;'>
                             <span class='material-symbols-rounded' style='font-size: 45px; color: #C5A059;'>shield</span>
                         </div>
-                        <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre}</h3>
+                        <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre_esc}</h3>
                     </div>
                 """, unsafe_allow_html=True)
             
@@ -780,13 +784,13 @@ def aplicar_color_sidebar():
                                
 def render_estado_vacio(icono, titulo, descripcion, accion_sugerida=None):
     """Renderiza una tarjeta moderna Dark Mode para pantallas sin datos (Onboarding)"""
-    html_accion = f'<p style="color: #C5A059; font-weight: 800; font-size: 0.85rem; margin-top: 20px; text-transform: uppercase; letter-spacing: 0.05em;">↳ {accion_sugerida}</p>' if accion_sugerida else ''
+    html_accion = f'<p style="color: #C5A059; font-weight: 800; font-size: 0.85rem; margin-top: 20px; text-transform: uppercase; letter-spacing: 0.05em;">↳ {esc_html(accion_sugerida)}</p>' if accion_sugerida else ''
     
     html = f"""
     <div style="background-color: #111318; border: 2px dashed #1c1f26; border-radius: 12px; padding: 50px 20px; text-align: center; margin: 20px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);">
-        <div style="font-size: 3.5rem; margin-bottom: 15px; opacity: 0.9;">{icono}</div>
-        <h3 style="color: #f8fafc; font-weight: 800; font-size: 1.3rem; margin-bottom: 10px; text-transform: uppercase;">{titulo}</h3>
-        <p style="color: #94a3b8; font-size: 0.95rem; max-width: 500px; margin: 0 auto; line-height: 1.5;">{descripcion}</p>
+        <div style="font-size: 3.5rem; margin-bottom: 15px; opacity: 0.9;">{esc_html(icono)}</div>
+        <h3 style="color: #f8fafc; font-weight: 800; font-size: 1.3rem; margin-bottom: 10px; text-transform: uppercase;">{esc_html(titulo)}</h3>
+        <p style="color: #94a3b8; font-size: 0.95rem; max-width: 500px; margin: 0 auto; line-height: 1.5;">{esc_html(descripcion)}</p>
         {html_accion}
     </div>
     """
@@ -797,18 +801,19 @@ def validar_columnas_excel(df, nombre_archivo, columnas_esperadas):
     Analiza un DataFrame recién subido. Si le faltan columnas críticas,
     devuelve un mensaje de error descriptivo para el usuario en lugar de un colapso.
     """
+    nom_safe = esc_html(nombre_archivo)
     if df.empty:
-        return False, f"El archivo <b>{nombre_archivo}</b> está vacío o corrupto."
+        return False, f"El archivo <b>{nom_safe}</b> está vacío o corrupto."
         
     columnas_reales = [str(c).strip().lower() for c in df.columns]
     faltantes = []
     
     for col_esperada in columnas_esperadas:
         if str(col_esperada).strip().lower() not in columnas_reales:
-            faltantes.append(f"'{col_esperada}'")
+            faltantes.append(f"'{esc_html(col_esperada)}'")
             
     if faltantes:
-        msg = f"<b>🚨 Error de formato en {nombre_archivo}:</b> No se han encontrado las columnas {', '.join(faltantes)}. <br><br><span style='font-size: 0.85rem; color: #475569;'><i>Solución: Revisa que el encabezado del Excel coincida exactamente con lo que espera el sistema o ajusta los nombres en el 'Mapeador Dinámico' de la configuración. Cuidado con los espacios en blanco invisibles.</i></span>"
+        msg = f"<b>🚨 Error de formato en {nom_safe}:</b> No se han encontrado las columnas {', '.join(faltantes)}. <br><br><span style='font-size: 0.85rem; color: #475569;'><i>Solución: Revisa que el encabezado del Excel coincida exactamente con lo que espera el sistema o ajusta los nombres en el 'Mapeador Dinámico' de la configuración. Cuidado con los espacios en blanco invisibles.</i></span>"
         return False, msg
         
     return True, "OK"
@@ -834,13 +839,13 @@ def render_kpi_elite(titulo, valor, subtitulo="", icono="", color_borde="#C5A059
             if "semana" in texto_personalizado:
                 texto_personalizado = "igual esta semana"
             
-        tendencia_html = f"<div class='font-mono-hud' style='color: {color}; font-size: 0.78rem; font-weight: 700; margin-top: 8px; line-height: 1.2; text-align: center;'>{flecha} {abs(val_t):.1f}% <span style='font-family: Plus Jakarta Sans, sans-serif;'>{texto_personalizado}</span></div>"
+        tendencia_html = f"<div class='font-mono-hud' style='color: {color}; font-size: 0.78rem; font-weight: 700; margin-top: 8px; line-height: 1.2; text-align: center;'>{flecha} {abs(val_t):.1f}% <span style='font-family: Plus Jakarta Sans, sans-serif;'>{esc_html(texto_personalizado)}</span></div>"
 
-    subtitulo_html = f"<p style='color: {color_borde}; font-size: 0.68rem; font-weight: 700; margin: 6px 0 0 0; text-align: center;'>{subtitulo}</p>" if subtitulo else ""
+    subtitulo_html = f"<p style='color: {color_borde}; font-size: 0.68rem; font-weight: 700; margin: 6px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""
     html = (
         f'<div style="background: radial-gradient(120% 100% at 50% 0%, {color_borde}18 0%, #111318 70%); border: 1px solid rgba(255,255,255,0.07); border-top: 2px solid {color_borde}; padding: 11px 9px; border-radius: 10px; box-shadow: 0 8px 18px -4px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08); display: flex; flex-direction: column; justify-content: center; height: 100%;">'
-        f'<p style="color: #94a3b8; font-size: 0.75rem; font-weight: 800; margin: 0 0 6px 0; text-transform: uppercase; letter-spacing: 0.6px; line-height: 1.1; word-wrap: break-word; text-align: left;">{titulo} {icono}</p>'
-        f'<h2 class="font-mono-hud" style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{valor}</h2>'
+        f'<p style="color: #94a3b8; font-size: 0.75rem; font-weight: 800; margin: 0 0 6px 0; text-transform: uppercase; letter-spacing: 0.6px; line-height: 1.1; word-wrap: break-word; text-align: left;">{esc_html(titulo)} {esc_html(icono)}</p>'
+        f'<h2 class="font-mono-hud" style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>'
         f'{tendencia_html}'
         f'{subtitulo_html}'
         f'</div>'

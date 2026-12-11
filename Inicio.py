@@ -11,13 +11,17 @@ import plotly.graph_objects as go
 import base64
 from PIL import Image
 import io
+from urllib.parse import urlsplit
 from fpdf import FPDF
 import tempfile
-import extra_streamlit_components as stx 
+import extra_streamlit_components as stx
+import streamlit.components.v1 as components
 # --- NUESTRAS LIBRERÍAS LOCALES ---
 from utils.math_helpers import *
+from utils.math_helpers import esc_html
 from utils.pdf_generator import *
 from database.db_manager import *
+from database.db_manager import resolver_url_media
 from views.team_settings import render_panel_principal
 
 # Configuración inicial de la página
@@ -104,9 +108,95 @@ if st.session_state.get("borrar_cookies", False):
             pass
     st.session_state.borrar_cookies = False
 
+
+def _obtener_redirect_url_app():
+    """Obtiene la URL pública base de la app para redirecciones de Supabase Auth."""
+    try:
+        app_url = st.secrets.get("APP_URL", "")
+        if app_url and str(app_url).strip():
+            return str(app_url).strip().rstrip("/")
+    except Exception:
+        pass
+    try:
+        ctx_url = getattr(st.context, "url", None)
+        if ctx_url:
+            parts = urlsplit(str(ctx_url))
+            if parts.scheme and parts.netloc:
+                return f"{parts.scheme}://{parts.netloc}"
+    except Exception:
+        pass
+    return None
+
+
+# --- DETECCIÓN DE ENLACE DE RECUPERACIÓN DE CONTRASEÑA (SUPABASE AUTH) ---
+_qp_token_hash = st.query_params.get("token_hash")
+_qp_type = st.query_params.get("type")
+_qp_access = st.query_params.get("access_token")
+_qp_refresh = st.query_params.get("refresh_token")
+_qp_code = st.query_params.get("code")
+_qp_err = st.query_params.get("error_description") or st.query_params.get("error")
+
+if _qp_err:
+    st.session_state["recovery_error_msg"] = "El enlace de recuperación no es válido o ha caducado. Solicita un nuevo correo."
+    st.session_state["mostrar_login_view"] = True
+    st.query_params.clear()
+    st.rerun()
+elif _qp_token_hash and _qp_type == "recovery":
+    try:
+        _client_rec = get_supabase_client()
+        _res_rec = _client_rec.auth.verify_otp({"token_hash": str(_qp_token_hash), "type": "recovery"})
+        if _res_rec and _res_rec.session:
+            st.session_state["_recovery_access_token"] = _res_rec.session.access_token
+            st.session_state["_recovery_refresh_token"] = _res_rec.session.refresh_token
+            st.session_state["modo_recuperacion_password"] = True
+            st.session_state["autenticado"] = False
+            st.query_params.clear()
+            st.rerun()
+    except Exception:
+        st.session_state["recovery_error_msg"] = "El enlace de recuperación ha caducado o ya fue utilizado. Solicita uno nuevo."
+        st.session_state["mostrar_login_view"] = True
+        st.query_params.clear()
+        st.rerun()
+elif _qp_access and _qp_refresh and _qp_type == "recovery":
+    try:
+        _client_rec = get_supabase_client()
+        _res_rec = _client_rec.auth.set_session(str(_qp_access), str(_qp_refresh))
+        _rec_sess = _res_rec.session if _res_rec and _res_rec.session else None
+        st.session_state["_recovery_access_token"] = _rec_sess.access_token if _rec_sess else str(_qp_access)
+        st.session_state["_recovery_refresh_token"] = _rec_sess.refresh_token if _rec_sess else str(_qp_refresh)
+        st.session_state["modo_recuperacion_password"] = True
+        st.session_state["autenticado"] = False
+        st.query_params.clear()
+        st.rerun()
+    except Exception:
+        st.session_state["recovery_error_msg"] = "No se pudo validar el enlace de recuperación o ya ha caducado. Solicita uno nuevo."
+        st.session_state["mostrar_login_view"] = True
+        st.query_params.clear()
+        st.rerun()
+elif _qp_code:
+    try:
+        _client_rec = get_supabase_client()
+        _res_rec = _client_rec.auth.exchange_code_for_session({"auth_code": str(_qp_code)})
+        if _res_rec and _res_rec.session:
+            st.session_state["_recovery_access_token"] = _res_rec.session.access_token
+            st.session_state["_recovery_refresh_token"] = _res_rec.session.refresh_token
+            st.session_state["modo_recuperacion_password"] = True
+            st.session_state["autenticado"] = False
+            st.query_params.clear()
+            st.rerun()
+    except Exception:
+        st.session_state["recovery_error_msg"] = "El enlace de recuperación ha caducado o se abrió en una sesión distinta. Solicita un nuevo correo desde '¿Has olvidado tu contraseña?'."
+        st.session_state["mostrar_login_view"] = True
+        st.query_params.clear()
+        st.rerun()
+
 # --- RECUPERACIÓN DE SESIÓN (RECUÉRDAME) ---
 # Si no estamos autenticados y no acabamos de darle al botón de cerrar sesión
-if not st.session_state.get("autenticado", False) and not st.session_state.get("logout_intent", False):
+if (
+    not st.session_state.get("autenticado", False)
+    and not st.session_state.get("logout_intent", False)
+    and not st.session_state.get("modo_recuperacion_password", False)
+):
     token = cookie_manager.get("loadlab_access")
     refresh = cookie_manager.get("loadlab_refresh")
     uid = cookie_manager.get("loadlab_uid")
@@ -138,8 +228,93 @@ st.markdown(cargar_css_global(), unsafe_allow_html=True)
 # ==========================================
 # 1. LANDING PAGE COMERCIAL Y PANTALLA DE LOGIN / REGISTRO
 # ==========================================
+if st.session_state.get("modo_recuperacion_password", False):
+    set_login_background()
+    ruta_logo_rec = os.path.join("assets", "logo_completo.png")
+    logo_b64_rec = cargar_imagen_base64(ruta_logo_rec)
+    if logo_b64_rec:
+        logo_html_rec = f'<img src="data:image/png;base64,{logo_b64_rec}" style="width: 240px; margin-bottom: 12px;">'
+    else:
+        logo_html_rec = '<h2 style="font-size: 2rem; font-weight: 900; color: #f8fafc;">LOAD<span style="color: #C5A059;">LAB</span></h2>'
+
+    _, col_rec_cen, _ = st.columns([1.2, 1.4, 1.2])
+    with col_rec_cen:
+        st.markdown(f"<div style='text-align:center; margin-top: 4vh;'>{logo_html_rec}</div>", unsafe_allow_html=True)
+        st.markdown(
+            "<div style='background: rgba(11, 16, 26, 0.9); border: 1px solid rgba(197, 160, 89, 0.25); "
+            "border-top: 3px solid #C5A059; border-radius: 16px; padding: 26px 28px; margin-bottom: 14px;'>"
+            "<h3 style='color: #f8fafc; font-weight: 800; margin: 0 0 6px 0;'>Restablecer contraseña</h3>"
+            "<p style='color: #94a3b8; font-size: 0.92rem; margin: 0;'>Introduce tu nueva contraseña para completar la recuperación de tu cuenta.</p>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        with st.form("form_nueva_password"):
+            nueva_pass = st.text_input("Nueva contraseña", type="password", placeholder="Mínimo 6 caracteres", key="rec_new_pass")
+            confirm_pass = st.text_input("Confirmar nueva contraseña", type="password", placeholder="Repite la nueva contraseña", key="rec_conf_pass")
+            btn_guardar_pass = st.form_submit_button("Guardar nueva contraseña", use_container_width=True)
+            if btn_guardar_pass:
+                if len(nueva_pass) < 6:
+                    st.warning("La contraseña debe tener al menos 6 caracteres.")
+                elif nueva_pass != confirm_pass:
+                    st.warning("Las contraseñas no coinciden.")
+                else:
+                    try:
+                        client = get_supabase_client()
+                        rec_acc = st.session_state.get("_recovery_access_token")
+                        rec_ref = st.session_state.get("_recovery_refresh_token")
+                        if rec_acc and rec_ref:
+                            try:
+                                client.auth.set_session(rec_acc, rec_ref)
+                            except Exception:
+                                pass
+                        client.auth.update_user({"password": nueva_pass})
+                        try:
+                            client.auth.sign_out()
+                        except Exception:
+                            pass
+                        st.session_state.pop("_recovery_access_token", None)
+                        st.session_state.pop("_recovery_refresh_token", None)
+                        st.session_state["modo_recuperacion_password"] = False
+                        st.session_state["autenticado"] = False
+                        st.session_state["logout_intent"] = True
+                        st.session_state["borrar_cookies"] = True
+                        st.session_state["mostrar_login_view"] = True
+                        st.session_state["password_actualizada_ok"] = True
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"No se pudo actualizar la contraseña. El enlace puede haber caducado; solicita uno nuevo. ({e})")
+
+        if st.button(":material/arrow_back: Volver al inicio de sesión", key="btn_cancel_recovery", use_container_width=True):
+            st.session_state.pop("_recovery_access_token", None)
+            st.session_state.pop("_recovery_refresh_token", None)
+            st.session_state["modo_recuperacion_password"] = False
+            st.session_state["mostrar_login_view"] = True
+            st.rerun()
+    st.stop()
+
 if not st.session_state.autenticado:
     set_login_background()
+    components.html(
+        """
+        <script>
+        (function() {
+            try {
+                var h = window.parent.location.hash || "";
+                if (h.indexOf("type=recovery") !== -1 && (h.indexOf("access_token=") !== -1 || h.indexOf("token_hash=") !== -1)) {
+                    var q = h.replace(/^#/, "");
+                    var base = window.parent.location.pathname || "/";
+                    window.parent.location.replace(base + "?" + q);
+                } else if (h.indexOf("error=") !== -1 && h.indexOf("error_description=") !== -1) {
+                    var qe = h.replace(/^#/, "");
+                    var baseE = window.parent.location.pathname || "/";
+                    window.parent.location.replace(baseE + "?" + qe);
+                }
+            } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+    )
     
     if "mostrar_login_view" not in st.session_state:
         st.session_state.mostrar_login_view = False
@@ -352,17 +527,19 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
         with tab_login:
             st.markdown("<h3 style='color: #f8fafc; font-weight: 800; font-size: 1.6rem; margin-bottom: 5px; margin-top: 10px;'>Bienvenido de nuevo</h3>", unsafe_allow_html=True)
             st.markdown("<p style='color: #94a3b8; font-size: 0.95rem; margin-bottom: 25px;'>Accede a tu cuenta para continuar.</p>", unsafe_allow_html=True)
-            
+
+            if st.session_state.pop("password_actualizada_ok", False):
+                st.success("✅ Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva contraseña.")
+            err_rec_msg = st.session_state.pop("recovery_error_msg", None)
+            if err_rec_msg:
+                st.warning(err_rec_msg)
+
             with st.form(key="login_form"):
                 email = st.text_input("Correo electrónico", key="log_email", placeholder="tu@email.com")
                 password = st.text_input("Contraseña", type="password", key="log_pass", placeholder="••••••••")
                 
                 # --- NUEVO: Checkbox de recordar ---
-                c_chk, c_link = st.columns([1, 1])
-                with c_chk:
-                    recordarme = st.checkbox("Mantenerme conectado", value=True)
-                with c_link:
-                    st.markdown("<div style='text-align: right; margin-top: 5px;'><a href='#' style='color: #C5A059; font-size: 0.8rem; text-decoration: none; font-weight: 600;'>¿Has olvidado tu contraseña?</a></div>", unsafe_allow_html=True)
+                recordarme = st.checkbox("Mantenerme conectado", value=True)
                 
                 submit_btn = st.form_submit_button("Iniciar Sesión", use_container_width=True)
                 if submit_btn:
@@ -383,7 +560,6 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                             cookie_manager.set("loadlab_uid", res.user.id, expires_at=exp_date, key="set_3")
                             
                             st.success("✅ Autenticado. Guardando credenciales de forma segura...")
-                            import streamlit.components.v1 as components
                             components.html("<script>setTimeout(function(){ window.parent.location.reload(); }, 1500);</script>", height=0)
                         else:
                             st.session_state.autenticado = True
@@ -391,6 +567,30 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                             
                     except Exception as e:
                         st.error(f"Credenciales incorrectas o error de conexión. Detalle técnico: {e}")
+
+            with st.expander(":material/lock_reset: ¿Has olvidado tu contraseña?", expanded=False):
+                with st.form(key="form_reset_password"):
+                    reset_email = st.text_input("Correo electrónico de tu cuenta", key="reset_email_input", placeholder="tu@email.com")
+                    submit_reset = st.form_submit_button("Enviar enlace de recuperación", use_container_width=True)
+                    if submit_reset:
+                        email_limpio = (reset_email or "").strip()
+                        if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
+                            st.warning("Introduce un correo electrónico válido.")
+                        else:
+                            try:
+                                client = get_supabase_client()
+                                redirect_url = _obtener_redirect_url_app()
+                                if redirect_url:
+                                    client.auth.reset_password_for_email(email_limpio, options={"redirect_to": redirect_url})
+                                else:
+                                    client.auth.reset_password_for_email(email_limpio)
+                                st.info("Si existe una cuenta asociada a ese correo, recibirás en unos minutos un enlace para restablecer tu contraseña. Revisa también tu carpeta de spam.")
+                            except Exception as reset_err:
+                                err_txt = str(reset_err).lower()
+                                if any(k in err_txt for k in ("429", "rate", "limit", "too many", "security purposes", "seconds")):
+                                    st.warning("Se han enviado demasiadas solicitudes en poco tiempo. Espera unos minutos antes de volver a intentarlo.")
+                                else:
+                                    st.error("No se pudo procesar la solicitud en este momento. Comprueba tu conexión e inténtalo de nuevo.")
                         
         with tab_reg:
             st.markdown("<h3 style='color: #f8fafc; font-weight: 800; font-size: 1.6rem; margin-bottom: 5px; margin-top: 10px;'>Crear cuenta</h3>", unsafe_allow_html=True)
@@ -511,15 +711,15 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                     
                     with cols[j]:
                         escudo = eq_info.get("escudo_base64")
-                        if escudo:
-                            img_src = escudo if str(escudo).startswith("http") else f"data:image/jpeg;base64,{escudo}"
-                            img_html = f'<img src="{img_src}" style="width:90px; height:90px; object-fit: cover; border-radius:50%; margin-bottom: 15px; box-shadow: 0 6px 12px rgba(0,0,0,0.15); border: 2px solid #e4e4e7;">'
+                        img_src = resolver_url_media(escudo) if escudo else ""
+                        if img_src:
+                            img_html = f'<img src="{esc_html(img_src)}" style="width:90px; height:90px; object-fit: cover; border-radius:50%; margin-bottom: 15px; box-shadow: 0 6px 12px rgba(0,0,0,0.15); border: 2px solid #e4e4e7;">'
                         else:
                             img_html = '<div style="display: flex; justify-content: center; align-items: center; height: 90px; margin-bottom: 15px;"><span class="material-symbols-rounded" style="font-size: 50px; color: #C5A059;">shield</span></div>'
                             
-                        nombre = eq_info.get('nombre', 'Equipo')
-                        division = eq_info.get('division') or "Sin división"
-                        categoria = eq_info.get('categoria') or ""
+                        nombre = esc_html(eq_info.get('nombre', 'Equipo'))
+                        division = esc_html(eq_info.get('division') or "Sin división")
+                        categoria = esc_html(eq_info.get('categoria') or "")
                         
                         tarjeta_html = f"""
                         <div style="background-color: rgba(17, 19, 24, 0.85); padding: 30px 20px 20px 20px; border-radius: 12px; border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; box-shadow: 0 20px 40px rgba(0,0,0,0.6); text-align: center; margin-bottom: 15px; backdrop-filter: blur(10px);">
@@ -607,9 +807,9 @@ aplicar_color_sidebar()
 
 if st.session_state.get("equipo_seleccionado", False):
     escudo = st.session_state.get("escudo_equipo")
-    if escudo:
-        img_src = escudo if str(escudo).startswith("http") else f"data:image/jpeg;base64,{escudo}"
-        img_html = f'<img src="{img_src}" style="width:68px; height:68px; object-fit:cover; border-radius:50%; border:2px solid #C5A059; box-shadow:0 4px 15px rgba(197,160,89,0.3); flex-shrink:0;">'
+    img_src = resolver_url_media(escudo) if escudo else ""
+    if img_src:
+        img_html = f'<img src="{esc_html(img_src)}" style="width:68px; height:68px; object-fit:cover; border-radius:50%; border:2px solid #C5A059; box-shadow:0 4px 15px rgba(197,160,89,0.3); flex-shrink:0;">'
     else:
         img_html = '<div style="width:68px; height:68px; border-radius:50%; border:2px solid #C5A059; display:flex; align-items:center; justify-content:center; background:#0b0e14; flex-shrink:0;"><span class="material-symbols-rounded" style="font-size:36px; color:#C5A059;">shield</span></div>'
 
@@ -630,10 +830,10 @@ if st.session_state.get("equipo_seleccionado", False):
                 rd_vals_b.append(rd_val_b)
     rd_medio_b = f"{np.mean(rd_vals_b):.0f}%" if rd_vals_b else "S/D"
 
-    nom_eq_b = st.session_state.get("nombre_equipo", "CLUB DEPORTIVO")
-    cat_eq_b = st.session_state.get("categoria_equipo", "Élite")
-    div_eq_b = st.session_state.get("division_equipo", "1ª División")
-    temp_eq_b = st.session_state.get("temporada_equipo", "2026/2027")
+    nom_eq_b = esc_html(st.session_state.get("nombre_equipo", "CLUB DEPORTIVO"))
+    cat_eq_b = esc_html(st.session_state.get("categoria_equipo", "Élite"))
+    div_eq_b = esc_html(st.session_state.get("division_equipo", "1ª División"))
+    temp_eq_b = esc_html(st.session_state.get("temporada_equipo", "2026/2027"))
 
     banner_html = (
         f'<div style="background: radial-gradient(120% 140% at 0% 0%, rgba(197, 160, 89, 0.16) 0%, #111318 65%); border: 1px solid rgba(197, 160, 89, 0.25); border-left: 4px solid #C5A059; border-radius: 14px; padding: 16px 24px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.45);">'
@@ -716,7 +916,8 @@ if st.session_state.get("equipo_seleccionado", False):
                 texto_badge = f"A{num_rel} vs {sub}"
                 color_badge = "#dc2626"
             
-            contenido_extra += f"<div style='background-color: {color_badge}; color: white; font-size: 0.75rem; font-weight: 800; padding: 4px 6px; border-radius: 4px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 4px rgba(0,0,0,0.2);' title='{texto_badge}'>{texto_badge}</div>"
+            texto_badge_esc = esc_html(texto_badge)
+            contenido_extra += f"<div style='background-color: {color_badge}; color: white; font-size: 0.75rem; font-weight: 800; padding: 4px 6px; border-radius: 4px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 4px rgba(0,0,0,0.2);' title='{texto_badge_esc}'>{texto_badge_esc}</div>"
             
         html_cal += f"<div style='background-color: {bg_color}; {es_hoy} padding: 10px 5px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.15);'><span style='color: #94a3b8; font-size: 0.8rem; font-weight: 800; text-transform: uppercase;'>{nombres_dias[i]}</span><span style='color: #f8fafc; font-weight: 800; font-size: 1.15rem; margin-bottom: 2px;'>{d.day}</span>{contenido_extra}</div>"
     html_cal += "</div>"
@@ -896,8 +1097,9 @@ if st.session_state.get("equipo_seleccionado", False):
         for p in st.session_state.get("plantilla", []):
             if limpiar_nombre(p["JUGADOR"]) == limpiar_nombre(jugador_nombre):
                 if p.get("foto"):
-                    img_src = p["foto"] if str(p["foto"]).startswith("http") else f"data:image/jpeg;base64,{p['foto']}"
-                    return f"<img src='{img_src}' style='width:24px; height:24px; border-radius:50%; object-fit: cover; margin-right: 8px; border: 1px solid #111318;'>"
+                    img_src = resolver_url_media(p["foto"])
+                    if img_src:
+                        return f"<img src='{esc_html(img_src)}' style='width:24px; height:24px; border-radius:50%; object-fit: cover; margin-right: 8px; border: 1px solid #111318;'>"
                 break
         return "<span class='material-symbols-rounded' style='font-size: 20px; margin-right: 8px; vertical-align: middle;'>person</span>"
 
@@ -917,7 +1119,7 @@ if st.session_state.get("equipo_seleccionado", False):
             bg = "rgba(239, 68, 68, 0.1)" if nivel == "rojo" else ("rgba(245, 158, 11, 0.1)" if nivel == "amarillo" else "rgba(16, 185, 129, 0.1)")
             avatar = get_avatar_html(a["jug"])
             
-            html += f"<div style='background: {bg}; border: 1px solid {color}40; border-left: 4px solid {color}; padding: 12px 14px; border-radius: 8px; display: flex; flex-direction: column; box-shadow: 0 2px 6px rgba(0,0,0,0.15);'><div style='display: flex; align-items: center; margin-bottom: 6px;'>{avatar}<span style='color: #f8fafc; font-size: 0.95rem; font-weight: 800;'>{a['jug']}</span></div><span style='color: {color}; font-size: 0.85rem; font-weight: 800; line-height: 1.3;'>{a['txt']}</span></div>"
+            html += f"<div style='background: {bg}; border: 1px solid {color}40; border-left: 4px solid {color}; padding: 12px 14px; border-radius: 8px; display: flex; flex-direction: column; box-shadow: 0 2px 6px rgba(0,0,0,0.15);'><div style='display: flex; align-items: center; margin-bottom: 6px;'>{avatar}<span style='color: #f8fafc; font-size: 0.95rem; font-weight: 800;'>{esc_html(a['jug'])}</span></div><span style='color: {color}; font-size: 0.85rem; font-weight: 800; line-height: 1.3;'>{esc_html(a['txt'])}</span></div>"
             
         html += "</div>"
         return html
@@ -929,9 +1131,9 @@ if st.session_state.get("equipo_seleccionado", False):
         html_ctx = f"""
 <div style="background: linear-gradient(135deg, #111318, #16191f); border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; border-radius: 8px; padding: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.4); height: 100%; display: flex; flex-direction: column; justify-content: center; text-align: center;">
 <h2 style="color: #f8fafc; font-size: 1.5rem; font-weight: 800; margin: 0 0 10px 0;">{md_text}</h2>
-<div style="color: #f8fafc; font-size: 1.1rem; font-weight: 800; margin-bottom: 2px;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1.2rem; margin-right: 6px;">sports_score</span> {rival_text}</div>
-<div style="color: #94a3b8; font-size: 0.8rem; font-weight: 600; margin-bottom: 12px;">{fecha_partido_text}</div>
-<div style="color: #C5A059; font-size: 0.8rem; font-weight: 800; margin-top: auto; padding-top: 10px; border-top: 1px solid #111318;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">location_on</span> {ciudad_club} | {clima_str}</div>
+<div style="color: #f8fafc; font-size: 1.1rem; font-weight: 800; margin-bottom: 2px;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1.2rem; margin-right: 6px;">sports_score</span> {esc_html(rival_text)}</div>
+<div style="color: #94a3b8; font-size: 0.8rem; font-weight: 600; margin-bottom: 12px;">{esc_html(fecha_partido_text)}</div>
+<div style="color: #C5A059; font-size: 0.8rem; font-weight: 800; margin-top: auto; padding-top: 10px; border-top: 1px solid #111318;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">location_on</span> {esc_html(ciudad_club)} | {esc_html(clima_str)}</div>
 </div>
 """
         st.markdown(html_ctx, unsafe_allow_html=True)
@@ -946,9 +1148,9 @@ if st.session_state.get("equipo_seleccionado", False):
             for p in ultimos_5:
                 gf = int(safe_float(p.get("goles_favor", 0)))
                 gc = int(safe_float(p.get("goles_contra", 0)))
-                rival = p.get("rival", "Rival")
-                cond_p = "CASA" if p.get("condicion", "Casa") == "Casa" else "FUERA"
-                comp_p = p.get("competicion", "AMIS")[:4].upper() if p.get("tipo") == "Partido Oficial" else "AMIS"
+                rival = esc_html(p.get("rival", "Rival"))
+                cond_p = esc_html("CASA" if p.get("condicion", "Casa") == "Casa" else "FUERA")
+                comp_p = esc_html(p.get("competicion", "AMIS")[:4].upper() if p.get("tipo") == "Partido Oficial" else "AMIS")
                 
                 if gf > gc: color_res, letra = "#10b981", "V"
                 elif gf < gc: color_res, letra = "#ef4444", "D"
