@@ -7,21 +7,20 @@ import plotly.graph_objects as go
 from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from utils.load_engine import safe_bool
-from utils.pdf_generator import *
-from database.db_manager import *
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import (
+    calcular_dias_baja_lesion,
+    evaluar_regresion_carga_rtp,
+    limpiar_nombre,
+    obtener_ewma_fecha,
+    safe_bool,
+    safe_float,
+)
+from utils.math_helpers import categorizar_duracion, esc_html, meses_esp, mostrar_tabla_moderna
+from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo. Por favor, vuelve a iniciar sesión.")
-    if st.button("Ir al Login principal"):
-        st.session_state.clear()
-        st.rerun()
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 st.subheader(":material/healing: Lesiones")
 tab_les_res, tab_gest_med, tab_les_list, tab_rtp = st.tabs([

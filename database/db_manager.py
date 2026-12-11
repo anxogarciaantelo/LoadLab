@@ -9,8 +9,8 @@ from datetime import date
 from urllib.parse import unquote
 import numpy as np
 import pandas as pd
-from utils.math_helpers import get_default_config_mapeo, limpiar_nombre
-from utils.load_engine import construir_motor_ewma
+from utils.load_engine import construir_motor_ewma, limpiar_nombre
+from utils.math_helpers import get_default_config_mapeo
 
 MEDIA_BUCKET = "loadlab_media"
 MEDIA_PREFIX = "loadlab_media:"
@@ -831,3 +831,4 @@ def reconstruir_dataframes_globales():
     else:
         st.session_state.ewma_diario_cache = {}
         st.session_state.df_master_informes = pd.DataFrame()
+    st.session_state["_data_version"] = int(st.session_state.get("_data_version", 0)) + 1

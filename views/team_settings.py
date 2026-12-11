@@ -28,6 +28,7 @@ def render_panel_principal():
                     if nuevo_escudo_up:
                         st.session_state.escudo_equipo = get_base64_of_bin_file(nuevo_escudo_up)
                     guardar_datos(modulo="configuracion")
+                    st.session_state.pop("_cache_equipos_usuario", None)
                     st.success("¡Datos actualizados!")
                     st.rerun()
         with st.expander(":material/sync: Sincronización Retrospectiva de GPS"):

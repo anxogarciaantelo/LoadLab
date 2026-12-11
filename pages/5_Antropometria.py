@@ -7,21 +7,14 @@ import plotly.graph_objects as go
 from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from utils.pdf_generator import *
-from database.db_manager import *
-from database.db_manager import resolver_url_media
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import limpiar_nombre, safe_float
+from utils.math_helpers import emparejar_nombre, esc_html, leer_archivo_tabular, render_kpi_elite
+from utils.pdf_generator import generar_pdf_antropometria_jugador
+from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo. Por favor, vuelve a iniciar sesión.")
-    if st.button("Ir al Login principal"):
-        st.session_state.clear()
-        st.rerun()
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 st.subheader(":material/scale: Antropometría y Composición Corporal")
 
@@ -612,14 +605,12 @@ with tab_antro_jug:
             for c in ['Peso magro', 'Σ pliegues'] + cols_perimetros:
                 format_dict[c] = formater_0_dec
                 
-            css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); }</style>"
-            
             estilo_historial = (df_historial.style.hide(axis="index")
                                 .format(escape="html")
                                 .format(format_dict)
                                 .format_index(escape="html", axis=1)
                                 .set_table_attributes('class="modern-dark-table"'))
-            st.markdown(css_dark_table + estilo_historial.to_html(), unsafe_allow_html=True)
+            st.markdown(estilo_historial.to_html(), unsafe_allow_html=True)
 
             # --- PREPARACIÓN DE DICCIONARIOS PARA EL PDF ---
             prom_muslo_jug = (ultimo_valido['Per_Muslo_D'] + ultimo_valido['Per_Muslo_I']) / 2 if (ultimo_valido['Per_Muslo_D']>0 and ultimo_valido['Per_Muslo_I']>0) else ultimo_valido['Per_Muslo_D'] or ultimo_valido['Per_Muslo_I']

@@ -7,21 +7,25 @@ import plotly.graph_objects as go
 from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from utils.pdf_generator import *
-from database.db_manager import *
-from database.db_manager import resolver_url_media
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import (
+    calcular_dias_baja_lesion,
+    calcular_monotonia_7d,
+    calcular_readiness,
+    calcular_zscore_wellness,
+    clasificar_disponibilidad_actual,
+    color_readiness,
+    evaluar_alertas_carga,
+    evaluar_alertas_readiness,
+    limpiar_nombre,
+    obtener_ewma_fecha,
+    safe_float,
+)
+from utils.math_helpers import esc_html, get_base64_of_bin_file, mostrar_tabla_moderna, render_estado_vacio
+from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo. Por favor, vuelve a iniciar sesión.")
-    if st.button("Ir al Login principal"):
-        st.session_state.clear()
-        st.rerun()
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 if "vista_plantilla" not in st.session_state:
     st.session_state.vista_plantilla = ":material/groups: Plantilla"
@@ -146,7 +150,7 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
         
 elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantilla":
     if st.button(":material/arrow_back: Volver a la Plantilla", key="btn_volver_mod"):
-        st.session_state.vista_plantilla = "📋 Plantilla"
+        st.session_state.vista_plantilla = ":material/groups: Plantilla"
         st.rerun()
         
     with st.expander(":material/person_add: Añadir Jugador"):
@@ -246,13 +250,13 @@ else:
     
     # Salvavidas: Si el jugador no existe o hubo un error de estado, devolvemos a la vista general
     if jugador is None:
-        st.session_state.vista_plantilla = "📋 Plantilla"
+        st.session_state.vista_plantilla = ":material/groups: Plantilla"
         st.rerun()
         
     i = st.session_state.plantilla.index(jugador)
     
     if st.button(":material/arrow_back: Volver a la Plantilla", key="btn_volver_plantilla"):
-        st.session_state.vista_plantilla = "📋 Plantilla"
+        st.session_state.vista_plantilla = ":material/groups: Plantilla"
         st.rerun()
         
     col_i1, col_i2 = st.columns([1, 4])
@@ -300,25 +304,32 @@ else:
                         st.rerun()
 
     with col_i2:
-            sub_tabs = st.tabs([
-                ":material/psychology: Bienestar", 
-                ":material/local_fire_department: Carga Interna", 
-                ":material/satellite_alt: Perfil GPS", 
-                ":material/healing: Historial Médico", 
-                ":material/scale: Composición Corporal", 
-                ":material/fitness_center: Valoraciones"
-            ])
-            
-            # --- NUEVO MOTOR OPTIMIZADO ---
-            if "df_master_informes" in st.session_state and not st.session_state.df_master_informes.empty:
-                # Filtramos instantáneamente el DataFrame global por el nombre del jugador
-                df_j = st.session_state.df_master_informes[st.session_state.df_master_informes['JUGADOR'] == jugador["JUGADOR"]].copy()
-                # Renombrar columna TIPO_SESION a TIPO para que los gráficos funcionen igual
-                df_j = df_j.rename(columns={"TIPO_SESION": "TIPO"})
-            else:
-                df_j = pd.DataFrame()
-            
-            with sub_tabs[0]:
+            vistas_perfil_jug = [
+                ":material/psychology: Bienestar",
+                ":material/local_fire_department: Carga Interna",
+                ":material/satellite_alt: Perfil GPS",
+                ":material/healing: Historial Médico",
+                ":material/scale: Composición Corporal",
+                ":material/fitness_center: Valoraciones",
+            ]
+            vista_perfil_sel = st.segmented_control(
+                "Sección del perfil",
+                vistas_perfil_jug,
+                default=vistas_perfil_jug[0],
+                selection_mode="single",
+                required=True,
+                label_visibility="collapsed",
+                width="stretch",
+                key=f"perfil_jug_vista_{i}",
+            ) or vistas_perfil_jug[0]
+
+            df_j = pd.DataFrame()
+            if vista_perfil_sel in vistas_perfil_jug[:4]:
+                if "df_master_informes" in st.session_state and not st.session_state.df_master_informes.empty:
+                    df_j = st.session_state.df_master_informes[st.session_state.df_master_informes['JUGADOR'] == jugador["JUGADOR"]].copy()
+                    df_j = df_j.rename(columns={"TIPO_SESION": "TIPO"})
+
+            if vista_perfil_sel == vistas_perfil_jug[0]:
                     if df_j.empty or 'TQR' not in df_j.columns:
                         st.info("No hay datos de bienestar registrados para este jugador.")
                     else:
@@ -394,7 +405,7 @@ else:
                             })
                             mostrar_tabla_moderna(df_w_show.style.hide(axis="index").format(precision=0))
 
-            with sub_tabs[1]:
+            elif vista_perfil_sel == vistas_perfil_jug[1]:
                     if df_j.empty or 'CARGA' not in df_j.columns:
                         st.info("No hay datos de carga para este jugador.")
                     else:
@@ -464,7 +475,7 @@ else:
                         df_ultimos_ci_indiv = df_tabla_ci[cols_ver_ci_indiv].sort_values("FECHA", ascending=False).head(5)
                         mostrar_tabla_moderna(df_ultimos_ci_indiv.style.hide(axis="index").format(precision=2))
                 
-            with sub_tabs[2]:
+            elif vista_perfil_sel == vistas_perfil_jug[2]:
                 if df_j.empty or df_j['DIS'].sum() == 0:
                     st.info("No hay datos de GPS validados para este jugador.")
                 else:
@@ -531,7 +542,7 @@ else:
                             fig_z_ind.update_layout(showlegend=False, height=290, xaxis_title="Metros (m)", yaxis_title="", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
                             st.plotly_chart(fig_z_ind, use_container_width=True, key=f"jug_zonas_{i}")
                         
-            with sub_tabs[3]:
+            elif vista_perfil_sel == vistas_perfil_jug[3]:
                     jug_clean_med = limpiar_nombre(jugador['JUGADOR'])
                     les_jug = [l for l in st.session_state.lesiones if limpiar_nombre(l.get('jugador')) == jug_clean_med]
                     if not les_jug:
@@ -582,7 +593,7 @@ else:
                         })
                         mostrar_tabla_moderna(df_mostrar_med.style.hide(axis="index"))
 
-            with sub_tabs[4]:
+            elif vista_perfil_sel == vistas_perfil_jug[4]:
                 ant_jug = [a for a in st.session_state.antropometria if a['jugador'] == jugador['JUGADOR']]
                 if not ant_jug:
                     st.info("No hay datos antropométricos registrados.")
@@ -625,7 +636,7 @@ else:
                     )
                     st.plotly_chart(fig_evo_jug, use_container_width=True, key=f"jug_antro_{i}")
 
-            with sub_tabs[5]:
+            elif vista_perfil_sel == vistas_perfil_jug[5]:
                 vals_jug = [v for v in st.session_state.get('val_rom', []) if v.get('jugador') == jugador['JUGADOR']]
                 if not vals_jug:
                     st.info("No hay valoraciones físicas registradas para este jugador.")

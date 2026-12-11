@@ -7,20 +7,13 @@ import plotly.graph_objects as go
 from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from utils.pdf_generator import *
-from database.db_manager import *
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import limpiar_nombre
+from utils.math_helpers import esc_html, obtener_firma_datos_sesion, obtener_numero_semana, obtener_rango_fechas_semana
+from utils.pdf_generator import generar_pdf_gps_individual
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo. Por favor, vuelve a iniciar sesión.")
-    if st.button("Ir al Login principal"):
-        st.session_state.clear()
-        st.rerun()
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 def _obtener_min_efectivo_gps(df):
     """Devuelve minutos efectivos fila a fila: MIN_GPS cuando > 0, con fallback consistente a MIN."""
@@ -116,50 +109,65 @@ def generar_radar_comparador(dict_medias, usar_C, modo="Densidad"):
 
 st.subheader(":material/satellite_alt: GPS")
 
-lista_micro_map = []
-for s in st.session_state.sesiones:
-    if s.get("informe_generado"):
-        num_sem = obtener_numero_semana(s["fecha"])
-        _, _, lunes, domingo = obtener_rango_fechas_semana(s["fecha"])
-        lista_micro_map.append({"num_semana": num_sem, "lunes_dt": lunes})
-        
-mapa_micros = {}
-if lista_micro_map:
-    df_m_map = pd.DataFrame(lista_micro_map).drop_duplicates(subset=["num_semana"]).sort_values("lunes_dt", ascending=True).reset_index(drop=True)
-    mapa_micros = {row["num_semana"]: i + 1 for i, row in df_m_map.iterrows()}
 
-# Mapa dinámico de posiciones específicas
-dict_pos_esp = {limpiar_nombre(p["JUGADOR"]): p.get("pos_1", p.get("POS", "")) for p in st.session_state.get("plantilla", [])}
+def _construir_df_gps_sesion():
+    """Construye y enriquece df_gps memorizado de forma segura por sesión/equipo."""
+    firma_gps = obtener_firma_datos_sesion()
+    cache_gps = st.session_state.get("_cache_df_gps")
+    if isinstance(cache_gps, dict) and cache_gps.get("firma") == firma_gps:
+        return cache_gps["df"]
 
-# --- NUEVO MOTOR OPTIMIZADO ---
-if "df_master_informes" in st.session_state and not st.session_state.df_master_informes.empty:
-    # 1. Copiamos el master de la RAM
-    df_gps = st.session_state.df_master_informes.copy()
-    
-    # 2. Nos quedamos solo con los que llevaron GPS (Distancia > 0)
-    if 'GPS_VIRTUAL' not in df_gps.columns:
-        df_gps['GPS_VIRTUAL'] = False
-    # Filtro Crítico: Excluir los datos imputados virtualmente para no contaminar perfiles
-    df_gps = df_gps[(df_gps['DIS'] > 0) & (df_gps['GPS_VIRTUAL'] != True)]
-    
-    # 3. Recreamos las columnas específicas que necesita esta vista (Microciclo, Nombre Sesión, POS_ESP)
-    df_gps['Microciclo'] = df_gps['FECHA'].apply(lambda f: f"Microciclo {mapa_micros.get(obtener_numero_semana(f), obtener_numero_semana(f))}")
-    
-    # Creamos un string para el rival (solo si existe, añadimos "vs Rival")
-    if 'RIVAL' not in df_gps.columns: df_gps['RIVAL'] = ""
-    df_gps['Rival_Str'] = np.where(df_gps['RIVAL'].astype(str).str.strip() != "", " vs " + df_gps['RIVAL'].astype(str), "")
-    
-    # Construimos el nombre final: Fecha | Tipo vs Rival (MD)
-    df_gps['Nombre_Sesion'] = df_gps['FECHA'] + " | " + df_gps['TIPO_SESION'] + df_gps['Rival_Str'] + " (" + df_gps['MD'] + ")"
-    
-    # Diccionarios rápidos para cruzar las posiciones específicas
-    dict_pos_esp = {limpiar_nombre(p["JUGADOR"]): p.get("pos_1", p.get("POS", "")) for p in st.session_state.get("plantilla", [])}
-    df_gps['POS_ESP'] = df_gps['JUGADOR'].apply(lambda x: dict_pos_esp.get(limpiar_nombre(x), "Desconocida"))
-    
-    # Renombrar para compatibilidad con el resto del código de GPS
-    df_gps = df_gps.rename(columns={"TIPO_SESION": "TIPO"})
-else:
-    df_gps = pd.DataFrame()
+    lista_micro_map = []
+    for s in st.session_state.sesiones:
+        if s.get("informe_generado"):
+            num_sem = obtener_numero_semana(s["fecha"])
+            _, _, lunes, _ = obtener_rango_fechas_semana(s["fecha"])
+            lista_micro_map.append({"num_semana": num_sem, "lunes_dt": lunes})
+
+    mapa_micros = {}
+    if lista_micro_map:
+        df_m_map = pd.DataFrame(lista_micro_map).drop_duplicates(subset=["num_semana"]).sort_values("lunes_dt", ascending=True).reset_index(drop=True)
+        mapa_micros = {row["num_semana"]: i + 1 for i, row in df_m_map.iterrows()}
+
+    df_master_src = st.session_state.get("df_master_informes", pd.DataFrame())
+    if df_master_src is not None and not df_master_src.empty:
+        df_res = df_master_src.copy()
+        if 'GPS_VIRTUAL' not in df_res.columns:
+            df_res['GPS_VIRTUAL'] = False
+        df_res = df_res[(df_res['DIS'] > 0) & (df_res['GPS_VIRTUAL'] != True)].copy()
+
+        if not df_res.empty:
+            df_res['Microciclo'] = df_res['FECHA'].apply(lambda f: f"Microciclo {mapa_micros.get(obtener_numero_semana(f), obtener_numero_semana(f))}")
+            if 'RIVAL' not in df_res.columns:
+                df_res['RIVAL'] = ""
+            df_res['Rival_Str'] = np.where(df_res['RIVAL'].astype(str).str.strip() != "", " vs " + df_res['RIVAL'].astype(str), "")
+            df_res['Nombre_Sesion'] = df_res['FECHA'] + " | " + df_res['TIPO_SESION'] + df_res['Rival_Str'] + " (" + df_res['MD'] + ")"
+
+            dict_pos_esp = {limpiar_nombre(p["JUGADOR"]): p.get("pos_1", p.get("POS", "")) for p in st.session_state.get("plantilla", [])}
+            df_res['POS_ESP'] = df_res['JUGADOR'].apply(lambda x: dict_pos_esp.get(limpiar_nombre(x), "Desconocida"))
+            df_res = df_res.rename(columns={"TIPO_SESION": "TIPO"})
+
+            cols_dinamicas = ['DIS', 'DIS AI', 'ACC', 'DCC', 'Nº SPR', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6']
+            df_res['MIN_EFECTIVO'] = _obtener_min_efectivo_gps(df_res)
+            min_efectivo = df_res['MIN_EFECTIVO'].to_numpy()
+            for c in cols_dinamicas:
+                multiplicador = 1000.0 if c == 'DIS' else 1.0
+                df_res[f'{c}/min'] = np.where(min_efectivo > 0, (df_res[c] * multiplicador) / min_efectivo, 0.0)
+
+            df_master_real = df_master_src.copy()
+            if 'GPS_VIRTUAL' in df_master_real.columns:
+                df_master_real = df_master_real[df_master_real['GPS_VIRTUAL'] != True]
+            vmax_historica = df_master_real.groupby('JUGADOR')['VMAX'].max().to_dict()
+            df_res['VMAX_HIST'] = df_res['JUGADOR'].map(vmax_historica).fillna(0)
+            df_res['% VMAX'] = np.where(df_res['VMAX_HIST'] > 0, (df_res['VMAX'] / df_res['VMAX_HIST']) * 100, 0.0)
+    else:
+        df_res = pd.DataFrame()
+
+    st.session_state["_cache_df_gps"] = {"firma": firma_gps, "df": df_res}
+    return df_res
+
+
+df_gps = _construir_df_gps_sesion()
 
 tab_gps_perf, tab_gps_comp, tab_gps_inf = st.tabs([
     ":material/insights: Perfil de Rendimiento", 
@@ -170,23 +178,6 @@ tab_gps_perf, tab_gps_comp, tab_gps_inf = st.tabs([
 if df_gps.empty:
     st.info(":material/info: No hay datos de GPS registrados todavía. Procesa datos en alguna sesión para visualizarlos aquí.")
 else:
-    cols_dinamicas = ['DIS', 'DIS AI', 'ACC', 'DCC', 'Nº SPR', 'Z1', 'Z2', 'Z3', 'Z4', 'Z5', 'Z6']
-    df_gps['MIN_EFECTIVO'] = _obtener_min_efectivo_gps(df_gps)
-    min_efectivo = df_gps['MIN_EFECTIVO'].to_numpy()
-    for c in cols_dinamicas:
-        multiplicador = 1000.0 if c == 'DIS' else 1.0
-        df_gps[f'{c}/min'] = np.where(min_efectivo > 0, (df_gps[c] * multiplicador) / min_efectivo, 0.0)
-
-    # --- NUEVO CÁLCULO DE % VMAX HISTÓRICA ---
-    # Cogemos el máximo histórico de VMAX aislando los datos imputados (virtuales)
-    df_master_real = st.session_state.df_master_informes.copy()
-    if 'GPS_VIRTUAL' in df_master_real.columns:
-        df_master_real = df_master_real[df_master_real['GPS_VIRTUAL'] != True]
-        
-    vmax_historica = df_master_real.groupby('JUGADOR')['VMAX'].max().to_dict()
-    df_gps['VMAX_HIST'] = df_gps['JUGADOR'].map(vmax_historica).fillna(0)
-    df_gps['% VMAX'] = np.where(df_gps['VMAX_HIST'] > 0, (df_gps['VMAX'] / df_gps['VMAX_HIST']) * 100, 0.0)
-    # ------------------------------------------
 
     lista_jugs = sorted(df_gps['JUGADOR'].unique())
     lista_pos = ["POR", "DEF", "MED", "ATA"]
@@ -226,7 +217,8 @@ else:
 
         return res
 
-    with tab_gps_perf:
+    @st.fragment
+    def _render_gps_perfil_fragment():
         # --- FILTROS PLEGABLES DE UNA SOLA FILA ---
         with st.expander(":material/filter_list: FILTROS DE RENDIMIENTO", expanded=True):
             # Usamos 6 columnas compactas para una lectura de izquierda a derecha
@@ -523,8 +515,6 @@ else:
             
             df_tabla['DCC:ACC'] = (df_tabla['DCC'] / df_tabla['ACC'].replace(0, np.nan)).fillna(0)
             
-            css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); } .alerta-excentrica { color: #ef4444; font-weight: 900; }</style>"
-            
             cols_tabla = ['JUGADOR', 'POS', 'MIN', 'DIS', 'm/min', 'DIS AI', 'Nº SPR', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
             
             estilo_gps = (df_tabla[cols_tabla].style
@@ -543,12 +533,16 @@ else:
                 .set_table_attributes('class="modern-dark-table"')
             )
             
-            st.markdown(css_dark_table + estilo_gps.to_html(), unsafe_allow_html=True)
+            st.markdown(estilo_gps.to_html(), unsafe_allow_html=True)
+
+    with tab_gps_perf:
+        _render_gps_perfil_fragment()
 
     # ==========================================
     # PESTAÑA 2: COMPARADOR (FILTROS PLEGABLES)
     # ==========================================
-    with tab_gps_comp:
+    @st.fragment
+    def _render_gps_comparador_fragment():
         # --- DESPLEGABLE CON LOS FILTROS DE LOS PERFILES ---
         with st.expander(":material/tune: Configurar Perfiles a Comparar", expanded=False):
             
@@ -727,9 +721,10 @@ else:
                 .set_table_attributes('class="modern-dark-table"')
             )
             
-            css_dark_table = "<style>.modern-dark-table { width: 100%; border-collapse: collapse; font-family: sans-serif; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.4); background-color: #111318; color: #f8fafc; margin-bottom: 20px; } .modern-dark-table thead tr { background-color: #0b0e14; color: #C5A059; } .modern-dark-table th { padding: 12px 15px; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; text-align: center !important; border-bottom: 2px solid #1c1f26; } .modern-dark-table td { padding: 10px 15px; text-align: center !important; border-bottom: 1px solid #1c1f26; font-weight: 700; font-size: 0.95rem; } .modern-dark-table tbody tr:hover td { filter: brightness(1.2); } </style>"
-            
-            st.markdown(css_dark_table + estilo_comp.to_html(), unsafe_allow_html=True)
+            st.markdown(estilo_comp.to_html(), unsafe_allow_html=True)
+
+    with tab_gps_comp:
+        _render_gps_comparador_fragment()
 # ==========================================
     # PESTAÑA 3: INFORME INDIVIDUAL
     # ==========================================
@@ -953,7 +948,6 @@ else:
                             jug_datos = next((p for p in st.session_state.plantilla if p["JUGADOR"] == jug_sel), None)
                             foto_b64 = jug_datos.get("foto") if jug_datos else None
                             
-                            from utils.pdf_generator import generar_pdf_gps_individual
                             pdf_bytes = generar_pdf_gps_individual(
                                 jug_sel, sesion_sel, kpis_abs, kpis_rel, img_paths,
                                 st.session_state.get('escudo_equipo'), foto_b64, pos_jug

@@ -1,24 +1,32 @@
+from datetime import date, datetime, timedelta
+from itertools import combinations
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 
 # Importar las herramientas visuales
-from utils.math_helpers import *
-from utils.math_helpers import esc_html
-from database.db_manager import *
-from database.db_manager import resolver_url_media
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import (
+    ACWR_DANGER,
+    ACWR_LOW,
+    EWMA_METRICAS,
+    VENTANA_EXPIRACION_WELLNESS_DIAS,
+    calcular_readiness,
+    clasificar_disponibilidad_actual,
+    evaluar_alertas_carga,
+    limpiar_nombre,
+    obtener_ewma_fecha,
+    safe_float,
+)
+from utils.math_helpers import esc_html, mostrar_tabla_moderna, obtener_firma_datos_sesion, render_kpi_elite
+from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo. Por favor, vuelve a iniciar sesión.")
-    st.stop()
+verificar_acceso_pagina()
 
 st.title(":material/query_stats: Estadísticas de Rendimiento")
 
-aplicar_color_sidebar()
-
-from datetime import date
 hoy_stats_str = str(date.today())
 partidos_totales = [
     s for s in st.session_state.sesiones 
@@ -42,7 +50,7 @@ def filtrar_partidos(competicion):
 
 tab_equipo, tab_pizarra, tab_jugadores, tab_rivales = st.tabs([
     ":material/shield: Estadísticas de Equipo", 
-    ":material/developer_board: Pizarra Táctica & Sinergias",
+    ":material/traffic: Semáforo MD-1 & Sinergias",
     ":material/groups: Estadísticas de Jugadores", 
     ":material/sports_martial_arts: Estadísticas de Rival"
 ])
@@ -256,29 +264,32 @@ with tab_equipo:
             
     # WIDGETS DE LIGA
     if filtro_competicion_eq == "Liga":
-        comp_id = st.session_state.get("lapreferente_comp_id", "26710")
+        comp_id = str(st.session_state.get("lapreferente_comp_id") or "").strip()
         st.markdown("---")
         st.markdown("### :material/analytics: Jornada y Clasificación en Vivo (Liga)")
-        
-        col_widget1, col_widget2 = st.columns(2)
-        with col_widget1:
-            st.markdown("#### :material/list_alt: Clasificación")
-            url_clasif = f"https://www.lapreferente.com/widgetClasificacion.php?comp={comp_id}&colorFondo=FFFFFF&colorFondoCabecera=&colorTextoCabecera=FFFFFF&anchoEscudos=25&fontSize=12&favorito=&ocultaEvolucion=1&ocultaPosicionAnterior=0"
-            st.components.v1.html(
-                f'<iframe style="border:0px; width:100%;" height="570" src="{url_clasif}"></iframe>', 
-                height=590, scrolling=True
-            )
-        with col_widget2:
-            st.markdown("#### :material/sports_soccer: Resultados y Próxima Jornada")
-            url_res_actual = f"https://www.lapreferente.com/widgetResultados.php?comp={comp_id}&colorFondo=FFFFFF&colorFondoCabecera=FFFFFF&colorTextoCabecera=000000&anchoEscudos=25&fontSize=12&favorito="
-            url_res_prox = f"https://www.lapreferente.com/widgetResultados.php?comp={comp_id}&proximaJornada=1&colorFondo=FFFFFF&colorFondoCabecera=FFFFFF&colorTextoCabecera=000000&anchoEscudos=25&fontSize=12&favorito="
-            
-            st.components.v1.html(f'<iframe style="border:0px; width:100%; margin-bottom: -15px;" height="340" src="{url_res_actual}" scrolling="no"></iframe>', height=345, scrolling=False)
-            st.components.v1.html(f'<iframe style="border:0px; width:100%;" height="340" src="{url_res_prox}" scrolling="no"></iframe>', height=345, scrolling=False)
+
+        if not comp_id:
+            st.info(":material/lightbulb: No hay configurado ningún ID de competición para la Liga. Añádelo abajo en la sección de configuración.")
+        else:
+            col_widget1, col_widget2 = st.columns(2)
+            with col_widget1:
+                st.markdown("#### :material/list_alt: Clasificación")
+                url_clasif = f"https://www.lapreferente.com/widgetClasificacion.php?comp={comp_id}&colorFondo=FFFFFF&colorFondoCabecera=&colorTextoCabecera=FFFFFF&anchoEscudos=25&fontSize=12&favorito=&ocultaEvolucion=1&ocultaPosicionAnterior=0"
+                st.components.v1.html(
+                    f'<iframe style="border:0px; width:100%;" height="570" src="{url_clasif}"></iframe>', 
+                    height=590, scrolling=True
+                )
+            with col_widget2:
+                st.markdown("#### :material/sports_soccer: Resultados y Próxima Jornada")
+                url_res_actual = f"https://www.lapreferente.com/widgetResultados.php?comp={comp_id}&colorFondo=FFFFFF&colorFondoCabecera=FFFFFF&colorTextoCabecera=000000&anchoEscudos=25&fontSize=12&favorito="
+                url_res_prox = f"https://www.lapreferente.com/widgetResultados.php?comp={comp_id}&proximaJornada=1&colorFondo=FFFFFF&colorFondoCabecera=FFFFFF&colorTextoCabecera=000000&anchoEscudos=25&fontSize=12&favorito="
+                
+                st.components.v1.html(f'<iframe style="border:0px; width:100%; margin-bottom: -15px;" height="340" src="{url_res_actual}" scrolling="no"></iframe>', height=345, scrolling=False)
+                st.components.v1.html(f'<iframe style="border:0px; width:100%;" height="340" src="{url_res_prox}" scrolling="no"></iframe>', height=345, scrolling=False)
 
     # WIDGETS DE COPA
     if filtro_competicion_eq == "Copa":
-        copa_comp_id = st.session_state.get("lapreferente_copa_id", "")
+        copa_comp_id = str(st.session_state.get("lapreferente_copa_id") or "").strip()
         st.markdown("---")
         st.markdown("### :material/emoji_events: Información de Copa en Vivo")
         
@@ -300,259 +311,272 @@ with tab_equipo:
         st.markdown("---")
         with st.expander(f":material/settings: Configurar ID de Competición para: {filtro_competicion_eq}"):
             if filtro_competicion_eq == "Liga":
-                comp_id_default = st.session_state.get("lapreferente_comp_id", "26710")
-                nuevo_comp_id = st.text_input("ID de Competición de Liga (LaPreferente):", value=comp_id_default)
+                comp_id_default = str(st.session_state.get("lapreferente_comp_id") or "").strip()
+                nuevo_comp_id = st.text_input(
+                    "ID de Competición de Liga (LaPreferente):",
+                    value=comp_id_default,
+                    placeholder="Ej. ID numérico de tu grupo en LaPreferente (opcional)",
+                ).strip()
                 if nuevo_comp_id != comp_id_default:
                     st.session_state["lapreferente_comp_id"] = nuevo_comp_id
                     guardar_datos(modulo="configuracion")
                     st.success(":material/check_circle: ID de Liga actualizado correctamente.")
             elif filtro_competicion_eq == "Copa":
-                copa_id_default = st.session_state.get("lapreferente_copa_id", "")
-                nuevo_copa_id = st.text_input("ID de Competición de Copa (LaPreferente):", value=copa_id_default)
+                copa_id_default = str(st.session_state.get("lapreferente_copa_id") or "").strip()
+                nuevo_copa_id = st.text_input(
+                    "ID de Competición de Copa (LaPreferente):",
+                    value=copa_id_default,
+                    placeholder="Ej. ID numérico del torneo de Copa en LaPreferente (opcional)",
+                ).strip()
                 if nuevo_copa_id != copa_id_default:
                     st.session_state["lapreferente_copa_id"] = nuevo_copa_id
                     guardar_datos(modulo="configuracion")
                     st.success(":material/check_circle: ID de Copa actualizado correctamente.")
 # ==========================================
-# 📋 PESTAÑA NUEVA: PIZARRA TÁCTICA 2D & SINERGIAS
+# 🚦 PESTAÑA 2: SEMÁFORO MD-1 POR POSICIÓN & SINERGIAS
 # ==========================================
-with tab_pizarra:
-    st.markdown("### :material/developer_board: Pizarra Táctica Inteligente: Once Ideal de la Semana")
-    st.caption("Algoritmo de recomendación semanal: cruza Readiness (35%), Estado de Carga ACWR Sweet Spot (30%) e Impacto Competitivo +/- por 90' (35%), descartando automáticamente lesionados, jugadores en RTP y sancionados.")
+@st.fragment
+def _render_semaforo_y_sinergias_fragment():
+    st.markdown("### :material/traffic: Semáforo de Disponibilidad y Readiness por Posición (Decisión MD-1)")
+    st.caption(
+        "Panel táctico-médico para la convocatoria: cruza estado médico, sanciones, Readiness (con veto por dolor ≥5/7), "
+        "carga aguda/crónica (EWMA) y minutos recientes (14 días) sin promedios ponderados artificiales."
+    )
 
-    c_sis1, c_sis2, c_sis3 = st.columns([1.2, 1.2, 1.6])
-    sistema_elegido = c_sis1.selectbox("1. Sistema Táctico:", ["1-4-3-3", "1-4-2-3-1", "1-4-4-2", "1-3-5-2"], key="sel_sis_tactico")
-    comp_pizarra = c_sis2.selectbox("2. Contexto Competitivo:", ["Liga", "Global", "Copa"], key="sel_comp_pizarra")
-    prioridad_alg = c_sis3.radio("3. Enfoque del Algoritmo:", ["Equilibrado (Élite)", "Máxima Frescura Física", "Máximo Rendimiento (+/-)"], horizontal=True, key="rad_prio_piz")
+    hoy_dt = date.today()
+    fecha_14d_str = (hoy_dt - timedelta(days=13)).strftime("%Y-%m-%d")
+
+    c_sem1, c_sem2, c_sem3 = st.columns([1.2, 1.3, 1.5])
+    comp_pizarra = c_sem1.selectbox("1. Contexto Competitivo:", ["Liga", "Global", "Copa"], key="sel_comp_pizarra")
+    pos_disponibles_f = ["Todas", "Portero", "Central", "Lateral", "Mediocentro", "Mediapunta", "Extremo", "Delantero"]
+    pos_filtro_md1 = c_sem2.selectbox("2. Demarcación:", pos_disponibles_f, key="sel_pos_md1")
+    filtro_semaforo = c_sem3.radio(
+        "3. Filtro Semáforo:",
+        ["Todos", "Solo Aptos", "Solo Precaución y Bajas"],
+        horizontal=True,
+        key="rad_filtro_md1",
+    )
 
     partidos_piz = filtrar_partidos(comp_pizarra)
-    
-    # 1. Identificar bajas médicas, readaptación y sancionados
-    ses_pasadas_piz = sorted([s for s in st.session_state.sesiones if s["fecha"] <= hoy_stats_str], key=lambda x: x["fecha"])
-    entrenos_piz = [s for s in ses_pasadas_piz if s.get("tipo") == "Entrenamiento"]
-    disp_ult_piz = {limpiar_nombre(k): v for k, v in ses_pasadas_piz[-1].get("disponibilidad", {}).items()} if ses_pasadas_piz else {}
-    disp_ent_piz = {limpiar_nombre(k): v for k, v in entrenos_piz[-1].get("disponibilidad", {}).items()} if entrenos_piz else {}
-    les_act_piz = {limpiar_nombre(l["jugador"]) for l in st.session_state.get("lesiones", []) if l.get("estado") == "Activa"}
 
-    # Sancionados en el último partido oficial
+    # 1. Estado médico unificado (respeta regla de alta médica de Readaptación)
+    estado_actual_map = clasificar_disponibilidad_actual(
+        st.session_state.plantilla,
+        st.session_state.sesiones,
+        st.session_state.lesiones,
+        fecha_ref=hoy_dt,
+    )
+
+    # 2. Sancionados y apercibidos en Liga
     partidos_liga_ord = sorted(filtrar_partidos("Liga"), key=lambda x: x.get("fecha", ""))
     stats_ult_liga = partidos_liga_ord[-1].get("estadisticas_partido", {}) if partidos_liga_ord else {}
     acum_ta = {}
     for p_l in partidos_liga_ord:
         for j_k, v_k in p_l.get("estadisticas_partido", {}).items():
-            if isinstance(v_k, dict):
+            if j_k != "_eventos_goles" and isinstance(v_k, dict):
                 acum_ta[limpiar_nombre(j_k)] = acum_ta.get(limpiar_nombre(j_k), 0) + int(safe_float(v_k.get("Amarillas", 0)))
 
-    sancionados_set = set()
+    sancionados_map = {}
+    apercibidos_set = set()
     for j_k, v_k in stats_ult_liga.items():
-        if isinstance(v_k, dict):
-            jc = limpiar_nombre(j_k)
-            if int(safe_float(v_k.get("Rojas", 0))) > 0:
-                sancionados_set.add(jc)
-            elif int(safe_float(v_k.get("Amarillas", 0))) > 0 and acum_ta.get(jc, 0) > 0 and acum_ta.get(jc, 0) % 5 == 0:
-                sancionados_set.add(jc)
+        if j_k == "_eventos_goles" or not isinstance(v_k, dict):
+            continue
+        jc = limpiar_nombre(j_k)
+        if int(safe_float(v_k.get("Rojas", 0))) > 0:
+            sancionados_map[jc] = "Sancionado (Roja)"
+        elif int(safe_float(v_k.get("Amarillas", 0))) > 0 and acum_ta.get(jc, 0) > 0 and acum_ta.get(jc, 0) % 5 == 0:
+            sancionados_map[jc] = f"Sancionado ({acum_ta[jc]} TA)"
+    for jc, n_ta in acum_ta.items():
+        if jc not in sancionados_map and n_ta > 0 and n_ta % 5 == 4:
+            apercibidos_set.add(jc)
 
-    # 2. Extraer Readiness y EWMA actual (Motor único y coherente con hoy_stats_str)
+    # 3. Último Readiness <= hoy con detalle de veto de dolor y antigüedad
+    ses_pasadas_piz = sorted(
+        [s for s in st.session_state.sesiones if s.get("informe_generado") and s.get("fecha", "") <= hoy_stats_str],
+        key=lambda x: x.get("fecha", ""),
+    )
     ult_rd_map = {}
+    min_14d_map = {}
     for s_p in ses_pasadas_piz:
-        if s_p.get("informe_generado") and s_p.get("datos_informe"):
-            for d_p in s_p["datos_informe"]:
-                rd_val_p = calcular_readiness(d_p)
-                if rd_val_p is not None:
-                    ult_rd_map[limpiar_nombre(d_p["JUGADOR"])] = rd_val_p
+        f_s = str(s_p.get("fecha", ""))[:10]
+        for d_p in s_p.get("datos_informe", []):
+            jc = limpiar_nombre(d_p.get("JUGADOR", ""))
+            if not jc:
+                continue
+            if f_s >= fecha_14d_str:
+                min_ef_s = safe_float(d_p.get("MIN_GPS", 0)) or safe_float(d_p.get("MIN", 0))
+                min_14d_map[jc] = min_14d_map.get(jc, 0.0) + min_ef_s
+            rd_det = calcular_readiness(d_p, devolver_detalle=True)
+            if rd_det["readiness"] is not None:
+                ult_rd_map[jc] = {**rd_det, "fecha": f_s}
 
-    ewma_piz_dict = obtener_ewma_fecha(hoy_stats_str, sesiones=st.session_state.sesiones)
+    df_master_md1 = st.session_state.get("df_master_informes", pd.DataFrame())
+    ewma_piz_dict = obtener_ewma_fecha(hoy_stats_str, df_master=df_master_md1, sesiones=st.session_state.sesiones)
     ewma_clean_map = {limpiar_nombre(k): v for k, v in ewma_piz_dict.items()}
 
-    # 3. Impacto competitivo por jugador
-    comp_map = {}
+    # Minutos en contexto competitivo seleccionado
+    min_comp_map = {}
     for p_m in partidos_piz:
-        st_p = p_m.get("estadisticas_partido", {})
-        for j_m, v_m in st_p.items():
-            if j_m == "_eventos_goles" or not isinstance(v_m, dict): continue
-            jm_c = limpiar_nombre(j_m)
-            if jm_c not in comp_map: comp_map[jm_c] = {"min": 0.0, "g": 0, "a": 0, "gf_c": 0, "gc_c": 0}
-            comp_map[jm_c]["min"] += safe_float(v_m.get("Minutos", 0))
-            comp_map[jm_c]["g"] += int(safe_float(v_m.get("Goles", 0)))
-            comp_map[jm_c]["a"] += int(safe_float(v_m.get("Asistencias", 0)))
-            comp_map[jm_c]["gf_c"] += int(safe_float(v_m.get("GF_Campo", 0)))
-            comp_map[jm_c]["gc_c"] += int(safe_float(v_m.get("GC_Campo", 0)))
+        for j_m, v_m in p_m.get("estadisticas_partido", {}).items():
+            if j_m != "_eventos_goles" and isinstance(v_m, dict):
+                jc = limpiar_nombre(j_m)
+                min_comp_map[jc] = min_comp_map.get(jc, 0.0) + safe_float(v_m.get("Minutos", 0))
 
-    max_min_eq = max([v["min"] for v in comp_map.values()], default=90.0)
-    if max_min_eq <= 0: max_min_eq = 90.0
-
-    # 4. Evaluar plantilla disponible
-    candidatos = []
-    no_aptos_info = []
+    filas_md1 = []
     for p in st.session_state.plantilla:
         j_nom = p["JUGADOR"]
         jc = limpiar_nombre(j_nom)
-        est_g = disp_ult_piz.get(jc, "Disponible")
-        est_e = disp_ent_piz.get(jc, "Disponible")
-        
-        if jc in les_act_piz or est_g == "Lesionado" or est_e == "Lesionado":
-            no_aptos_info.append(f"🔴 <strong>{esc_html(j_nom)}</strong> (Lesionado)")
-            continue
-        if est_e == "Readaptación":
-            no_aptos_info.append(f"🟡 <strong>{esc_html(j_nom)}</strong> (En Readaptación RTP)")
-            continue
-        if jc in sancionados_set:
-            no_aptos_info.append(f"🟥 <strong>{esc_html(j_nom)}</strong> (Sancionado)")
-            continue
+        pos_esp = p.get("pos_1", p.get("POS", "Central"))
+        info_est = estado_actual_map.get(jc, {"categoria": "Disponible"})
+        cat_med = info_est["categoria"]
+        motivo_sancion = sancionados_map.get(jc)
 
-        rd_score = ult_rd_map.get(jc, 78.0)
-        ac_ratio = ewma_clean_map.get(jc, {}).get("RATIO A/C", 1.0)
-        if 0.80 <= ac_ratio <= 1.30: ac_score = 100.0
-        elif 1.30 < ac_ratio <= 1.50 or 0.65 <= ac_ratio < 0.80: ac_score = 68.0
-        else: ac_score = 35.0
+        rd_info = ult_rd_map.get(jc)
+        rd_reciente = False
+        rd_val = None
+        w_dolor = 0.0
+        veto_dolor = False
+        if rd_info:
+            dias_rd = (hoy_dt - datetime.strptime(rd_info["fecha"], "%Y-%m-%d").date()).days
+            rd_reciente = dias_rd <= VENTANA_EXPIRACION_WELLNESS_DIAS
+            rd_val = rd_info["readiness"]
+            w_dolor = rd_info["w_dolor"]
+            veto_dolor = rd_info["veto_dolor"]
 
-        c_st = comp_map.get(jc, {"min": 0.0, "g": 0, "a": 0, "gf_c": 0, "gc_c": 0})
-        mins_j = c_st["min"]
-        bal_90 = ((c_st["gf_c"] - c_st["gc_c"]) / mins_j * 90.0) if mins_j > 0 else 0.0
-        ga_90 = ((c_st["g"] + c_st["a"]) / mins_j * 90.0) if mins_j > 0 else 0.0
-        part_pct = min((mins_j / max_min_eq) * 100.0, 100.0)
-        imp_score = min(max(50.0 + (bal_90 * 12.0) + (ga_90 * 18.0) + (part_pct * 0.25), 20.0), 100.0)
+        ew_j = ewma_clean_map.get(jc, {})
+        ac_ratio = safe_float(ew_j.get("RATIO A/C", 1.0)) if ew_j else None
+        ew_ready = bool(ew_j.get("EWMA_READY", False)) if ew_j else False
+        alertas_c = evaluar_alertas_carga(ew_j, incluir_moderado=True, estado_jugador=cat_med) if ew_j else []
+        alertas_rojas = [a["txt"] for a in alertas_c if a["lvl"] == "rojo"]
+        alertas_amb = [a["txt"] for a in alertas_c if a["lvl"] == "amarillo"]
 
-        if prioridad_alg == "Máxima Frescura Física":
-            score_total = (rd_score * 0.50) + (ac_score * 0.35) + (imp_score * 0.15)
-        elif prioridad_alg == "Máximo Rendimiento (+/-)":
-            score_total = (rd_score * 0.20) + (ac_score * 0.20) + (imp_score * 0.60)
+        # Clasificación transparente de Semáforo MD-1
+        motivos = []
+        if cat_med != "Disponible":
+            semaforo = "🔴 NO DISPONIBLE"
+            estado_badge = cat_med
+            motivos.append(cat_med)
+            prio_orden = 3
+        elif motivo_sancion:
+            semaforo = "🔴 NO DISPONIBLE"
+            estado_badge = motivo_sancion
+            motivos.append(motivo_sancion)
+            prio_orden = 3
         else:
-            score_total = (rd_score * 0.35) + (ac_score * 0.30) + (imp_score * 0.35)
+            estado_badge = "Apercibido (4 TA)" if jc in apercibidos_set else "Disponible"
+            if veto_dolor:
+                motivos.append(f"Veto Dolor {w_dolor:.0f}/7")
+            if rd_reciente and rd_val is not None and rd_val < 75.0:
+                motivos.append(f"Readiness {rd_val:.0f}%")
+            if alertas_rojas:
+                motivos.extend(alertas_rojas)
+            elif alertas_amb:
+                motivos.extend(alertas_amb)
 
-        candidatos.append({
-            "JUGADOR": j_nom, "dorsal": p.get("dorsal", 99), "POS": p.get("POS", "DEF"),
-            "pos_1": p.get("pos_1", p.get("POS", "Central")), "pos_2": p.get("pos_2", "Ninguna"),
-            "lat": p.get("lateralidad", "Diestro"), "Score": round(score_total, 1),
-            "Readiness": round(rd_score, 0), "ACWR": round(ac_ratio, 2), "Impacto": round(imp_score, 0),
-            "Minutos": int(mins_j), "Bal_90": round(bal_90, 2)
+            if veto_dolor or (rd_reciente and rd_val is not None and rd_val < 75.0) or alertas_rojas or alertas_amb:
+                semaforo = "🟠 PRECAUCIÓN"
+                prio_orden = 1
+            elif rd_reciente and rd_val is not None:
+                semaforo = "🟢 APTO ÓPTIMO"
+                motivos.append("Carga y Readiness óptimos")
+                prio_orden = 0
+            else:
+                semaforo = "⚪ APTO (SIN WELLNESS)"
+                motivos.append(f"Sin encuesta ≤{VENTANA_EXPIRACION_WELLNESS_DIAS}d")
+                prio_orden = 2
+
+        if rd_reciente and rd_val is not None:
+            rd_str = f"{rd_val:.0f}% (Dolor {w_dolor:.0f}/7)" if veto_dolor else f"{rd_val:.0f}%"
+        elif rd_info:
+            rd_str = f"S/D (últ. {rd_info['fecha'][5:]})"
+        else:
+            rd_str = "S/D"
+
+        ac_str = f"{ac_ratio:.2f}" if (ac_ratio is not None and ew_ready) else ("Base <14d" if ew_j else "S/D")
+
+        filas_md1.append({
+            "Dorsal": p.get("dorsal", 99),
+            "Jugador": j_nom,
+            "Demarcación": pos_esp,
+            "Lat.": p.get("lateralidad", "Diestro")[:3],
+            "Estado": estado_badge,
+            "Semáforo MD-1": semaforo,
+            "Readiness": rd_str,
+            "A/C Carga": ac_str,
+            "Min 14d": int(round(min_14d_map.get(jc, 0.0))),
+            f"Min {comp_pizarra}": int(round(min_comp_map.get(jc, 0.0))),
+            "Contexto MD-1": " | ".join(motivos),
+            "_rd_num": rd_val if rd_reciente else None,
+            "_prio": prio_orden,
         })
 
-    # 5. Plantillas de coordenadas (X: 0-100 ancho, Y: 0-100 largo de portería propia a rival)
-    sistemas_coords = {
-        "1-4-3-3": [
-            ("POR", "Portero", "C", 50, 8),
-            ("LD", "Lateral", "D", 84, 26), ("DFC_D", "Central", "D", 62, 22), ("DFC_I", "Central", "I", 38, 22), ("LI", "Lateral", "I", 16, 26),
-            ("MCD", "Mediocentro", "C", 50, 45), ("MC_D", "Mediocentro", "D", 70, 56), ("MC_I", "Mediocentro", "I", 30, 56),
-            ("ED", "Extremo", "D", 82, 78), ("DC", "Delantero", "C", 50, 84), ("EI", "Extremo", "I", 18, 78)
-        ],
-        "1-4-2-3-1": [
-            ("POR", "Portero", "C", 50, 8),
-            ("LD", "Lateral", "D", 84, 26), ("DFC_D", "Central", "D", 62, 22), ("DFC_I", "Central", "I", 38, 22), ("LI", "Lateral", "I", 16, 26),
-            ("MCD_D", "Mediocentro", "D", 64, 44), ("MCD_I", "Mediocentro", "I", 36, 44),
-            ("ED", "Extremo", "D", 82, 68), ("MCO", "Mediapunta", "C", 50, 66), ("EI", "Extremo", "I", 18, 68),
-            ("DC", "Delantero", "C", 50, 85)
-        ],
-        "1-4-4-2": [
-            ("POR", "Portero", "C", 50, 8),
-            ("LD", "Lateral", "D", 84, 26), ("DFC_D", "Central", "D", 62, 22), ("DFC_I", "Central", "I", 38, 22), ("LI", "Lateral", "I", 16, 26),
-            ("MD", "Extremo", "D", 82, 54), ("MC_D", "Mediocentro", "D", 62, 50), ("MC_I", "Mediocentro", "I", 38, 50), ("MI", "Extremo", "I", 18, 54),
-            ("DC_D", "Delantero", "D", 62, 82), ("DC_I", "Delantero", "I", 38, 82)
-        ],
-        "1-3-5-2": [
-            ("POR", "Portero", "C", 50, 8),
-            ("DFC_D", "Central", "D", 74, 23), ("DFC_C", "Central", "C", 50, 20), ("DFC_I", "Central", "I", 26, 23),
-            ("CAD_D", "Lateral", "D", 86, 52), ("MC_D", "Mediocentro", "D", 66, 50), ("MCD", "Mediocentro", "C", 50, 42), ("MC_I", "Mediocentro", "I", 34, 50), ("CAD_I", "Lateral", "I", 14, 52),
-            ("DC_D", "Delantero", "D", 62, 82), ("DC_I", "Delantero", "I", 38, 82)
-        ]
-    }
+    if not filas_md1:
+        st.info("Añade jugadores en la sección Plantilla para visualizar el Semáforo MD-1.")
+    else:
+        df_md1 = pd.DataFrame(filas_md1)
+        n_opt = int((df_md1["Semáforo MD-1"] == "🟢 APTO ÓPTIMO").sum())
+        n_prec = int((df_md1["Semáforo MD-1"] == "🟠 PRECAUCIÓN").sum())
+        n_baja = int((df_md1["Semáforo MD-1"] == "🔴 NO DISPONIBLE").sum())
+        rds_aptos = df_md1[df_md1["Semáforo MD-1"] != "🔴 NO DISPONIBLE"]["_rd_num"].dropna()
+        rd_med_txt = f"{rds_aptos.mean():.0f}%" if not rds_aptos.empty else "S/D"
 
-    mapa_gen = {"Portero": "POR", "Central": "DEF", "Lateral": "DEF", "Mediocentro": "MED", "Mediapunta": "MED", "Extremo": "ATA", "Delantero": "ATA"}
-    usados = set()
-    once_titular = []
+        km1, km2, km3, km4 = st.columns(4)
+        with km1:
+            render_kpi_elite("Aptos Óptimos", f"{n_opt}", subtitulo="Disponibles + Readiness ≥75%", color_borde="#10b981")
+        with km2:
+            render_kpi_elite("Precaución / Veto", f"{n_prec}", subtitulo="Veto dolor, fatiga o carga", color_borde="#f59e0b")
+        with km3:
+            render_kpi_elite("No Disponibles", f"{n_baja}", subtitulo="Baja médica, RTP o sanción", color_borde="#ef4444")
+        with km4:
+            render_kpi_elite("Readiness Medio Aptos", rd_med_txt, subtitulo=f"Encuestas ≤{VENTANA_EXPIRACION_WELLNESS_DIAS}d", color_borde="#C5A059")
 
-    for rol_cod, pos_req, lado_req, x_pos, y_pos in sistemas_coords[sistema_elegido]:
-        mejor_cand = None
-        mejor_val = -999.0
-        for c in candidatos:
-            if c["JUGADOR"] in usados: continue
-            if pos_req == "Portero" and c["POS"] != "POR": continue
-            if pos_req != "Portero" and c["POS"] == "POR": continue
-            
-            if c["pos_1"] == pos_req: bonus_pos = 25.0
-            elif c["pos_2"] == pos_req: bonus_pos = 14.0
-            elif c["POS"] == mapa_gen.get(pos_req, ""): bonus_pos = 4.0
-            else: bonus_pos = -25.0
+        df_md1_view = df_md1.copy()
+        if pos_filtro_md1 != "Todas":
+            df_md1_view = df_md1_view[df_md1_view["Demarcación"] == pos_filtro_md1]
+        if filtro_semaforo == "Solo Aptos":
+            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"] != "🔴 NO DISPONIBLE"]
+        elif filtro_semaforo == "Solo Precaución y Bajas":
+            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"].isin(["🟠 PRECAUCIÓN", "🔴 NO DISPONIBLE"])]
 
-            bonus_lat = 0.0
-            if lado_req == "I" and c["lat"] in ["Zurdo", "Ambidiestro"]: bonus_lat = 6.0
-            elif lado_req == "D" and c["lat"] in ["Diestro", "Ambidiestro"]: bonus_lat = 4.0
+        orden_demarc = ["Portero", "Central", "Lateral", "Mediocentro", "Mediapunta", "Extremo", "Delantero"]
+        demarc_presentes = [d for d in orden_demarc if d in df_md1_view["Demarcación"].values]
+        otras_demarc = sorted([d for d in df_md1_view["Demarcación"].unique() if d not in orden_demarc])
 
-            val_final = c["Score"] + bonus_pos + bonus_lat
-            if val_final > mejor_val:
-                mejor_val = val_final
-                mejor_cand = c
-
-        if mejor_cand:
-            usados.add(mejor_cand["JUGADOR"])
-            once_titular.append({"Rol_Pizarra": rol_cod, "X": x_pos, "Y": y_pos, **mejor_cand})
-
-    suplentes_rec = sorted([c for c in candidatos if c["JUGADOR"] not in usados], key=lambda x: x["Score"], reverse=True)[:5]
-
-    col_campo, col_banq = st.columns([1.55, 1], gap="large")
-    with col_campo:
-        fig_pitch = go.Figure()
-        # Césped y líneas reglamentarias
-        fig_pitch.add_shape(type="rect", x0=0, y0=0, x1=100, y1=100, fillcolor="#0d2818", line=dict(color="#C5A059", width=2), layer="below")
-        fig_pitch.add_shape(type="line", x0=0, y0=50, x1=100, y1=50, line=dict(color="rgba(255,255,255,0.35)", width=1.5), layer="below")
-        fig_pitch.add_shape(type="circle", x0=36, y0=40, x1=64, y1=60, line=dict(color="rgba(255,255,255,0.35)", width=1.5), layer="below")
-        fig_pitch.add_shape(type="rect", x0=22, y0=0, x1=78, y1=16, line=dict(color="rgba(255,255,255,0.35)", width=1.5), layer="below")
-        fig_pitch.add_shape(type="rect", x0=22, y0=84, x1=78, y1=100, line=dict(color="rgba(255,255,255,0.35)", width=1.5), layer="below")
-
-        if once_titular:
-            df_once = pd.DataFrame(once_titular)
-            colores_nodo = ["#10b981" if r >= 78 else ("#C5A059" if r >= 65 else "#f59e0b") for r in df_once["Score"]]
-            textos_nodo = [f"<b>#{r['dorsal']} {r['JUGADOR'].split()[0]}</b><br><span style='font-size:10px;'>{r['Rol_Pizarra']} | {r['Score']:.0f} pts</span>" for _, r in df_once.iterrows()]
-            
-            fig_pitch.add_trace(go.Scatter(
-                x=df_once["X"], y=df_once["Y"], mode="markers+text",
-                marker=dict(size=28, color=colores_nodo, line=dict(width=2.5, color="#0b0e14")),
-                text=textos_nodo, textposition="bottom center",
-                textfont=dict(color="#f8fafc", size=11, family="Plus Jakarta Sans"),
-                hovertemplate="<b>%{customdata[0]}</b> (#%{customdata[1]})<br>Demarcación: %{customdata[2]}<br>Score Total: %{customdata[3]} pts<br>Readiness: %{customdata[4]}% | ACWR: %{customdata[5]}<extra></extra>",
-                customdata=df_once[["JUGADOR", "dorsal", "pos_1", "Score", "Readiness", "ACWR"]].values
-            ))
-
-        fig_pitch.update_layout(
-            height=580, margin=dict(l=10, r=10, t=30, b=10),
-            xaxis=dict(range=[-4, 104], visible=False, fixedrange=True),
-            yaxis=dict(range=[-6, 104], visible=False, fixedrange=True),
-            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-            title=dict(text=f"<b>ONCE RECOMENDADO ({sistema_elegido})</b>", x=0.5, font=dict(color="#C5A059", size=14))
-        )
-        st.plotly_chart(fig_pitch, use_container_width=True)
-
-    with col_banq:
-        st.markdown("#### :material/bolt: Banquillo de Impacto (Top 5)")
-        for s_j in suplentes_rec:
-            st.markdown(f"""
-            <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-left: 4px solid #C5A059; padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <strong style="color: #f8fafc; font-size: 0.92rem;">#{esc_html(s_j['dorsal'])} {esc_html(s_j['JUGADOR'])}</strong>
-                    <span style="color: #94a3b8; font-size: 0.75rem; display: block;">{esc_html(s_j['pos_1'])} ({esc_html(s_j['lat'])}) | ACWR: {esc_html(s_j['ACWR'])} | RD: {s_j['Readiness']:.0f}%</span>
-                </div>
-                <span class="font-mono-hud" style="background: rgba(197,160,89,0.15); color: #C5A059; font-weight: 800; padding: 4px 8px; border-radius: 6px; font-size: 0.85rem;">{s_j['Score']:.1f} pts</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-        st.markdown("#### :material/block: Descartados para la Convocatoria")
-        if no_aptos_info:
-            for na in no_aptos_info:
-                st.markdown(f"<div style='font-size: 0.82rem; color: #cbd5e1; margin-bottom: 4px;'>{na}</div>", unsafe_allow_html=True)
+        if df_md1_view.empty:
+            st.info("No hay jugadores que coincidan con el filtro seleccionado.")
         else:
-            st.success(":material/check_circle: Toda la plantilla está disponible y sin sanciones.")
+            cols_show_md1 = ["Dorsal", "Jugador", "Lat.", "Semáforo MD-1", "Estado", "Readiness", "A/C Carga", "Min 14d", f"Min {comp_pizarra}", "Contexto MD-1"]
+            for dem in demarc_presentes + otras_demarc:
+                df_dem = df_md1_view[df_md1_view["Demarcación"] == dem].sort_values(by=["_prio", "Dorsal"])
+                aptos_dem = int((df_dem["Semáforo MD-1"] != "🔴 NO DISPONIBLE").sum())
+                st.markdown(f"##### {esc_html(dem)} ({aptos_dem}/{len(df_dem)} disponibles)")
+                mostrar_tabla_moderna(df_dem[cols_show_md1].style.hide(axis="index"))
 
     st.markdown("---")
     # =========================================================================
     # 🤝 B5. SINERGIAS Y "SOCIEDADES DE ORO" (PAREJAS EN EL CÉSPED)
     # =========================================================================
     st.markdown("#### :material/handshake: Sinergias y 'Sociedades de Oro' (Parejas Titulares)")
-    st.caption("Identifica qué parejas de futbolistas logran mayor promedio de puntos (Pts/P) y menor tasa de goles encajados (GC/P) cuando salen juntos de inicio.")
-    
-    linea_sin = st.radio("Filtrar sinergia por línea:", ["Parejas Defensivas (DEF)", "Sociedades en Mediocampo (MED)", "Sociedades Ofensivas (ATA/MED)", "Cualquier Pareja de Campo"], horizontal=True, key="rad_sinergia")
-    pos_map_sin = {p["JUGADOR"]: p.get("POS", "DEF") for p in st.session_state.plantilla}
+    st.caption("Identifica qué parejas logran mayor promedio de puntos (Pts/P) y menor tasa de goles encajados (GC/P) saliendo juntos de inicio, exigiendo una muestra mínima realista.")
 
-    from itertools import combinations
+    c_sin1, c_sin2 = st.columns([2, 1])
+    linea_sin = c_sin1.radio(
+        "Filtrar sinergia por línea:",
+        ["Parejas Defensivas (DEF)", "Sociedades en Mediocampo (MED)", "Sociedades Ofensivas (ATA/MED)", "Cualquier Pareja de Campo"],
+        horizontal=True,
+        key="rad_sinergia",
+    )
+    min_pj_sin = c_sin2.slider(
+        "Mínimo de partidos juntos (muestra mínima):",
+        min_value=3,
+        max_value=15,
+        value=5,
+        step=1,
+        key="sl_min_pj_sin",
+    )
+    if min_pj_sin < 5:
+        st.warning(f":material/warning: Umbral reducido a {min_pj_sin} partidos; muestras inferiores a 5 partidos pueden reflejar varianza casual del calendario.")
+
     parejas_stats = {}
     for p_s in partidos_piz:
         disp_p = {limpiar_nombre(k): v for k, v in p_s.get("disponibilidad", {}).items()}
@@ -564,11 +588,15 @@ with tab_pizarra:
         for pl in st.session_state.plantilla:
             jn = pl["JUGADOR"]
             pos_j = pl.get("POS", "DEF")
-            if pos_j == "POR": continue
+            if pos_j == "POR":
+                continue
             if disp_p.get(limpiar_nombre(jn)) == "Titular":
-                if linea_sin == "Parejas Defensivas (DEF)" and pos_j != "DEF": continue
-                if linea_sin == "Sociedades en Mediocampo (MED)" and pos_j != "MED": continue
-                if linea_sin == "Sociedades Ofensivas (ATA/MED)" and pos_j not in ["ATA", "MED"]: continue
+                if linea_sin == "Parejas Defensivas (DEF)" and pos_j != "DEF":
+                    continue
+                if linea_sin == "Sociedades en Mediocampo (MED)" and pos_j != "MED":
+                    continue
+                if linea_sin == "Sociedades Ofensivas (ATA/MED)" and pos_j not in ["ATA", "MED"]:
+                    continue
                 titulares_p.append(jn)
 
         for j1, j2 in combinations(sorted(titulares_p), 2):
@@ -579,36 +607,50 @@ with tab_pizarra:
             parejas_stats[par_key]["GF"] += gf_s
             parejas_stats[par_key]["GC"] += gc_s
             parejas_stats[par_key]["Pts"] += pts_s
-            if pts_s == 3: parejas_stats[par_key]["V"] += 1
+            if pts_s == 3:
+                parejas_stats[par_key]["V"] += 1
 
     if parejas_stats:
-        df_par = pd.DataFrame(list(parejas_stats.values()))
-        min_pj_par = 2 if df_par["PJ Juntos"].max() >= 2 else 1
-        df_par = df_par[df_par["PJ Juntos"] >= min_pj_par].copy()
-        df_par["Pts/P"] = df_par["Pts"] / df_par["PJ Juntos"]
-        df_par["GF/P"] = df_par["GF"] / df_par["PJ Juntos"]
-        df_par["GC/P"] = df_par["GC"] / df_par["PJ Juntos"]
-        df_par["% Vict."] = (df_par["V"] / df_par["PJ Juntos"]) * 100.0
-        df_par = df_par.sort_values(by=["Pts/P", "PJ Juntos", "GC/P"], ascending=[False, False, True]).head(10)
-        mostrar_tabla_moderna(df_par[["Pareja", "PJ Juntos", "% Vict.", "Pts/P", "GF/P", "GC/P"]].style.hide(axis="index").format({"% Vict.": "{:.0f}%", "Pts/P": "{:.2f}", "GF/P": "{:.2f}", "GC/P": "{:.2f}"}).background_gradient(subset=["Pts/P"], cmap="Greens").background_gradient(subset=["GC/P"], cmap="Reds"))
+        df_par_all = pd.DataFrame(list(parejas_stats.values()))
+        max_pj_disp = int(df_par_all["PJ Juntos"].max())
+        df_par = df_par_all[df_par_all["PJ Juntos"] >= min_pj_sin].copy()
+        if df_par.empty:
+            st.info(
+                f"Muestra insuficiente para emitir rankings de sinergias: ninguna pareja de esta línea alcanza el mínimo de "
+                f"{min_pj_sin} partidos juntos (máximo actual: {max_pj_disp} partidos en {len(partidos_piz)} disputados)."
+            )
+        else:
+            st.caption(f"Mostrando {len(df_par)} pareja(s) con ≥{min_pj_sin} partidos juntos como titulares (sobre {len(partidos_piz)} partidos en {comp_pizarra}).")
+            df_par["Pts/P"] = df_par["Pts"] / df_par["PJ Juntos"]
+            df_par["GF/P"] = df_par["GF"] / df_par["PJ Juntos"]
+            df_par["GC/P"] = df_par["GC"] / df_par["PJ Juntos"]
+            df_par["% Vict."] = (df_par["V"] / df_par["PJ Juntos"]) * 100.0
+            df_par = df_par.sort_values(by=["Pts/P", "PJ Juntos", "GC/P"], ascending=[False, False, True]).head(10)
+            mostrar_tabla_moderna(
+                df_par[["Pareja", "PJ Juntos", "% Vict.", "Pts/P", "GF/P", "GC/P"]]
+                .style.hide(axis="index")
+                .format({"% Vict.": "{:.0f}%", "Pts/P": "{:.2f}", "GF/P": "{:.2f}", "GC/P": "{:.2f}"})
+                .background_gradient(subset=["Pts/P"], cmap="Greens")
+                .background_gradient(subset=["GC/P"], cmap="Reds")
+            )
     else:
         st.info("No hay suficientes partidos con titulares registrados para calcular sinergias.")
 
 
-# ==========================================
-# 👤 PESTAÑA 2: ESTADÍSTICAS DE JUGADORES
-# ==========================================
-with tab_jugadores:
-    col_comp1_jug, col_comp2_jug = st.columns([1, 3])
-    filtro_competicion_jug = col_comp1_jug.selectbox(
-        "▪️ Filtro de Competición:", 
-        ["Liga", "Copa", "Amistosos", "Global"],
-        key="filtro_comp_jug"
-    )
-    partidos_jug = filtrar_partidos(filtro_competicion_jug)
+with tab_pizarra:
+    _render_semaforo_y_sinergias_fragment()
 
-    st.markdown(f"### :material/list_alt: Rendimiento Individual | {filtro_competicion_jug}")
-    
+
+# ==========================================
+# 👤 PESTAÑA 3: ESTADÍSTICAS DE JUGADORES
+# ==========================================
+def _obtener_df_stats_jugadores(filtro_competicion_jug, partidos_jug):
+    """Construye y memoriza por sesión/competición el resumen de estadísticas de jugadores."""
+    firma_stats = (obtener_firma_datos_sesion(), filtro_competicion_jug)
+    cache_stats = st.session_state.get("_cache_stats_jugadores")
+    if isinstance(cache_stats, dict) and cache_stats.get("firma") == firma_stats:
+        return cache_stats["df"].copy(), cache_stats["fotos"], cache_stats["sancionados"], cache_stats["apercibidos"]
+
     fotos_plantilla = {}
     for p in st.session_state.plantilla:
         fotos_plantilla[p["JUGADOR"].strip().lower()] = p.get("FOTO", p.get("foto", ""))
@@ -617,11 +659,11 @@ with tab_jugadores:
     for p in st.session_state.plantilla:
         datos_jugadores[p["JUGADOR"]] = {
             "POS": p["POS"], "Convocatorias": 0, "Partidos Jugados": 0,
-            "Minutos": 0.0, "Goles": 0, "Asistencias": 0, 
+            "Minutos": 0.0, "Goles": 0, "Asistencias": 0,
             "Amarillas": 0, "Rojas": 0, "Goles Encajados": 0,
             "GF_Campo": 0, "GC_Campo": 0
         }
-    
+
     for p in partidos_jug:
         stats = p.get("estadisticas_partido", {})
         disp = p.get("disponibilidad", {})
@@ -629,13 +671,13 @@ with tab_jugadores:
         eventos_g = stats.get("_eventos_goles", {})
         lista_gf_p = eventos_g.get("gf", [])
         lista_gc_p = eventos_g.get("gc", [])
-        
+
         disp_clean = {k.strip().lower(): v for k, v in disp.items()}
         for jug in datos_jugadores.keys():
             jug_clean = jug.strip().lower()
             if disp_clean.get(jug_clean) in ["Titular", "Suplente"]:
                 datos_jugadores[jug]["Convocatorias"] += 1
-                
+
         for jug, vals in stats.items():
             if jug == "_eventos_goles" or not isinstance(vals, dict):
                 continue
@@ -648,7 +690,7 @@ with tab_jugadores:
                 datos_jugadores[jug]["Asistencias"] += int(safe_float(vals.get("Asistencias", 0)))
                 datos_jugadores[jug]["Amarillas"] += int(safe_float(vals.get("Amarillas", 0)))
                 datos_jugadores[jug]["Rojas"] += int(safe_float(vals.get("Rojas", 0)))
-                
+
                 if "GF_Campo" in vals or "GC_Campo" in vals:
                     gf_c = int(safe_float(vals.get("GF_Campo", 0)))
                     gc_c = int(safe_float(vals.get("GC_Campo", 0)))
@@ -657,11 +699,12 @@ with tab_jugadores:
                     gc_c = sum(1 for mg in lista_gc_p if mins > 0 and (mg <= mins if rol_j == "Titular" else mg > (90 - mins)))
                 else:
                     gf_c, gc_c = 0, 0
-                    
+
                 datos_jugadores[jug]["GF_Campo"] += gf_c
                 datos_jugadores[jug]["GC_Campo"] += gc_c
-                if mins > 0: datos_jugadores[jug]["Partidos Jugados"] += 1
-                    
+                if mins > 0:
+                    datos_jugadores[jug]["Partidos Jugados"] += 1
+
         for inv in invitados:
             n_inv = inv["JUGADOR"]
             if n_inv not in datos_jugadores:
@@ -672,7 +715,7 @@ with tab_jugadores:
                 }
             else:
                 datos_jugadores[n_inv]["Convocatorias"] += 1
-                
+
             mins = safe_float(inv.get("Minutos", 0))
             datos_jugadores[n_inv]["Minutos"] += mins
             datos_jugadores[n_inv]["Goles"] += int(safe_float(inv.get("Goles", 0)))
@@ -682,47 +725,29 @@ with tab_jugadores:
             datos_jugadores[n_inv]["Rojas"] += int(safe_float(inv.get("Rojas", 0)))
             datos_jugadores[n_inv]["GF_Campo"] += int(safe_float(inv.get("GF_Campo", 0)))
             datos_jugadores[n_inv]["GC_Campo"] += int(safe_float(inv.get("GC_Campo", 0)))
-            if mins > 0: datos_jugadores[n_inv]["Partidos Jugados"] += 1
+            if mins > 0:
+                datos_jugadores[n_inv]["Partidos Jugados"] += 1
 
+    apercibidos = []
+    sancionados = []
     if filtro_competicion_jug in ["Liga", "Global"]:
-        apercibidos = []
-        sancionados = []
-        
         partidos_jug_ord = sorted(partidos_jug, key=lambda x: x.get("fecha", ""))
         stats_ult_partido = partidos_jug_ord[-1].get("estadisticas_partido", {}) if partidos_jug_ord else {}
-        
         for jug, d in datos_jugadores.items():
             tarjetas = d["Amarillas"]
             st_ult_j = stats_ult_partido.get(jug, {}) if isinstance(stats_ult_partido.get(jug), dict) else {}
             vio_amarilla_ult = int(safe_float(st_ult_j.get("Amarillas", 0))) > 0
             vio_roja_ult = int(safe_float(st_ult_j.get("Rojas", 0))) > 0
-            
             if vio_roja_ult:
                 sancionados.append(f"{jug} (Tarjeta Roja)")
             elif tarjetas > 0 and tarjetas % 5 == 0 and vio_amarilla_ult:
                 sancionados.append(f"{jug} ({tarjetas} TA - Cumple ciclo)")
             elif tarjetas > 0 and tarjetas % 5 == 4:
                 apercibidos.append(f"{jug} ({tarjetas} TA)")
-                    
-        if apercibidos or sancionados:
-            st.markdown("#### :material/balance: Alertas Disciplinarias (Ciclos de 5 Amarillas)")
-            c_al1, c_al2 = st.columns(2)
-            with c_al1:
-                if sancionados:
-                    for s in sancionados: st.error(f":material/block: **SANCIONADO:** {s}")
-                else:
-                    st.success(":material/check_circle: Ningún jugador cumple ciclo.")
-            with c_al2:
-                if apercibidos:
-                    for a in apercibidos: st.warning(f":material/warning: **APERCIBIDO:** {a}")
-                else:
-                    st.info(":material/check_circle: Ningún jugador apercibido.")
-            st.markdown("---")
 
     lista_stats = []
     pj_jug = len(partidos_jug)
     minutos_posibles = pj_jug * 90 if pj_jug > 0 else 0
-    
     for jug, d in datos_jugadores.items():
         mins = d["Minutos"]
         goles = d["Goles"]
@@ -730,28 +755,64 @@ with tab_jugadores:
         gf_c = d["GF_Campo"]
         gc_c = d["GC_Campo"]
         bal_c = gf_c - gc_c
-        
-        min_por_gol = (mins / goles) if goles > 0 else 0
-        min_por_asist = (mins / asistencias) if asistencias > 0 else 0
-        porc_mins = (mins / minutos_posibles * 100) if minutos_posibles > 0 else 0
-        
-        gf_90 = (gf_c / mins * 90.0) if mins > 0 else 0.0
-        gc_90 = (gc_c / mins * 90.0) if mins > 0 else 0.0
-        bal_90 = (bal_c / mins * 90.0) if mins > 0 else 0.0
-        
         lista_stats.append({
             "JUGADOR": jug, "POS": d["POS"], "Conv.": d["Convocatorias"], "PJ": d["Partidos Jugados"],
-            "MIN": int(mins), "% MIN": porc_mins, "G": goles, "A": asistencias,
-            "Min/Gol": min_por_gol, "Min/Asist": min_por_asist, "GE": d["Goles Encajados"],
+            "MIN": int(mins), "% MIN": (mins / minutos_posibles * 100) if minutos_posibles > 0 else 0,
+            "G": goles, "A": asistencias,
+            "Min/Gol": (mins / goles) if goles > 0 else 0,
+            "Min/Asist": (mins / asistencias) if asistencias > 0 else 0,
+            "GE": d["Goles Encajados"],
             "GF Campo": gf_c, "GC Campo": gc_c, "+/- Campo": bal_c,
-            "GF/90'": gf_90, "GC/90'": gc_90, "+/- 90'": bal_90,
+            "GF/90'": (gf_c / mins * 90.0) if mins > 0 else 0.0,
+            "GC/90'": (gc_c / mins * 90.0) if mins > 0 else 0.0,
+            "+/- 90'": (bal_c / mins * 90.0) if mins > 0 else 0.0,
             "TA": d["Amarillas"], "TR": d["Rojas"]
         })
-        
-    df_jugadores = pd.DataFrame(lista_stats)
-    
-    if not df_jugadores.empty:
-        df_jugadores = df_jugadores.sort_values(by="MIN", ascending=False)
+
+    df_res = pd.DataFrame(lista_stats)
+    if not df_res.empty:
+        df_res = df_res.sort_values(by="MIN", ascending=False)
+
+    st.session_state["_cache_stats_jugadores"] = {
+        "firma": firma_stats,
+        "df": df_res,
+        "fotos": fotos_plantilla,
+        "sancionados": sancionados,
+        "apercibidos": apercibidos,
+    }
+    return df_res.copy(), fotos_plantilla, sancionados, apercibidos
+
+
+@st.fragment
+def _render_stats_jugadores_fragment():
+    col_comp1_jug, _ = st.columns([1, 3])
+    filtro_competicion_jug = col_comp1_jug.selectbox(
+        "▪️ Filtro de Competición:", 
+        ["Liga", "Copa", "Amistosos", "Global"],
+        key="filtro_comp_jug"
+    )
+    partidos_jug = filtrar_partidos(filtro_competicion_jug)
+
+    st.markdown(f"### :material/list_alt: Rendimiento Individual | {filtro_competicion_jug}")
+
+    df_jugadores, fotos_plantilla, sancionados, apercibidos = _obtener_df_stats_jugadores(filtro_competicion_jug, partidos_jug)
+
+    if filtro_competicion_jug in ["Liga", "Global"] and (apercibidos or sancionados):
+        st.markdown("#### :material/balance: Alertas Disciplinarias (Ciclos de 5 Amarillas)")
+        c_al1, c_al2 = st.columns(2)
+        with c_al1:
+            if sancionados:
+                for s in sancionados:
+                    st.error(f":material/block: **SANCIONADO:** {s}")
+            else:
+                st.success(":material/check_circle: Ningún jugador cumple ciclo.")
+        with c_al2:
+            if apercibidos:
+                for a in apercibidos:
+                    st.warning(f":material/warning: **APERCIBIDO:** {a}")
+            else:
+                st.info(":material/check_circle: Ningún jugador apercibido.")
+        st.markdown("---")
         
         st.markdown("#### :material/workspace_premium: Destacados")
         
@@ -898,7 +959,15 @@ with tab_jugadores:
 
         with col_rev:
             st.markdown("#### :material/bolt: Impacto desde el Banquillo ('Factor Revulsivo')")
-            st.caption("Rendimiento exclusivo actuando como Suplente (Goles, Asistencias y +/- en campo saliendo desde el banquillo).")
+            st.caption("Rendimiento exclusivo actuando como Suplente (Goles, Asistencias y +/- saliendo desde el banquillo) con mínimo de minutos.")
+            min_min_rev_stat = st.slider(
+                "Mínimo de minutos acumulados como suplente:",
+                min_value=30,
+                max_value=180,
+                value=45,
+                step=15,
+                key="sl_min_rev_stat",
+            )
             datos_rev = []
             for p_j in st.session_state.plantilla:
                 jn = p_j["JUGADOR"]
@@ -916,21 +985,31 @@ with tab_jugadores:
                             a_sup += int(safe_float(st_map[jc].get("Asistencias", 0)))
                             gf_sup += int(safe_float(st_map[jc].get("GF_Campo", 0)))
                             gc_sup += int(safe_float(st_map[jc].get("GC_Campo", 0)))
-                if pj_sup > 0:
+                if pj_sup > 0 and min_sup >= min_min_rev_stat:
                     ga_90_sup = ((g_sup + a_sup) / min_sup * 90.0) if min_sup > 0 else 0.0
                     datos_rev.append({
                         "JUGADOR": jn, "PJ Sup.": pj_sup, "MIN Sup.": int(min_sup),
                         "G+A Sup.": g_sup + a_sup, "G+A / 90'": ga_90_sup, "+/- Sup.": gf_sup - gc_sup
                     })
             if datos_rev:
-                df_rev = pd.DataFrame(datos_rev).sort_values(by=["G+A Sup.", "+/- Sup.", "MIN Sup."], ascending=[False, False, False]).head(8)
+                df_rev = pd.DataFrame(datos_rev).sort_values(by=["G+A / 90'", "G+A Sup.", "MIN Sup."], ascending=[False, False, False]).head(8)
                 mostrar_tabla_moderna(df_rev.style.hide(axis="index").format({"G+A / 90'": "{:.2f}", "+/- Sup.": lambda x: f"+{int(x)}" if x > 0 else str(int(x))}).background_gradient(subset=["G+A Sup.", "+/- Sup."], cmap="Greens"))
             else:
-                st.info("Aún no hay participaciones registradas saliendo desde el banquillo.")
+                st.info(f"Muestra insuficiente: ningún jugador alcanza el mínimo de {min_min_rev_stat} minutos desde el banquillo.")
 
         with col_tal:
             st.markdown("#### :material/workspace_premium: Jugador Talismán (Diferencial de Puntos Con vs. Sin él)")
-            st.caption("Compara los Puntos por Partido (Pts/P) que logra el equipo cuando el jugador disputa ≥45' frente a cuando no juega.")
+            st.caption("Compara los Puntos por Partido (Pts/P) cuando disputa ≥45' frente a cuando no juega, exigiendo muestra mínima en ambos escenarios.")
+            min_pj_tal = st.slider(
+                "Mínimo de partidos (≥45') CON y SIN el jugador:",
+                min_value=3,
+                max_value=10,
+                value=5,
+                step=1,
+                key="sl_min_pj_tal",
+            )
+            if min_pj_tal < 5:
+                st.warning(f":material/warning: Muestra pequeña (<5 partidos por grupo): interpretar el diferencial con cautela.")
             datos_tal = []
             for p_j in st.session_state.plantilla:
                 jn = p_j["JUGADOR"]
@@ -943,24 +1022,31 @@ with tab_jugadores:
                     st_map = {limpiar_nombre(k): v for k, v in part.get("estadisticas_partido", {}).items() if isinstance(v, dict)}
                     m_jug = safe_float(st_map.get(jc, {}).get("Minutos", 0))
                     if m_jug >= 45.0:
-                        pj_con += 1; pts_con += pts_t
+                        pj_con += 1
+                        pts_con += pts_t
                     else:
-                        pj_sin += 1; pts_sin += pts_t
-                if pj_con >= 1 and pj_sin >= 1:
+                        pj_sin += 1
+                        pts_sin += pts_t
+                if pj_con >= min_pj_tal and pj_sin >= min_pj_tal:
                     ppg_con = pts_con / pj_con
                     ppg_sin = pts_sin / pj_sin
                     datos_tal.append({
-                        "JUGADOR": jn, "PJ (≥45')": pj_con, "Pts/P CON él": ppg_con,
-                        "Pts/P SIN él": ppg_sin, "Δ Impacto Pts": ppg_con - ppg_sin
+                        "JUGADOR": jn, "PJ CON (≥45')": pj_con, "PJ SIN": pj_sin,
+                        "Pts/P CON él": ppg_con, "Pts/P SIN él": ppg_sin,
+                        "Δ Impacto Pts": ppg_con - ppg_sin
                     })
             if datos_tal:
                 df_tal = pd.DataFrame(datos_tal).sort_values(by=["Δ Impacto Pts", "Pts/P CON él"], ascending=[False, False]).head(8)
                 mostrar_tabla_moderna(df_tal.style.hide(axis="index").format({"Pts/P CON él": "{:.2f}", "Pts/P SIN él": "{:.2f}", "Δ Impacto Pts": "{:+.2f}"}).background_gradient(subset=["Δ Impacto Pts"], cmap="RdYlGn"))
             else:
-                st.info("Se necesitan más jornadas disputadas para contrastar el diferencial de puntos con/sin cada jugador.")
+                st.info(f"Muestra insuficiente: ningún jugador alcanza ≥{min_pj_tal} partidos CON (≥45') y ≥{min_pj_tal} partidos SIN él.")
+
+
+with tab_jugadores:
+    _render_stats_jugadores_fragment()
                 
 # ==========================================
-# 🆚 PESTAÑA 3: ESTADÍSTICAS DE RIVAL
+# 🆚 PESTAÑA 4: ESTADÍSTICAS DE RIVAL
 # ==========================================
 with tab_rivales:
     st.markdown("### :material/sports_score: Análisis de Equipos Rival (LaPreferente)")
@@ -974,8 +1060,7 @@ with tab_rivales:
     # ==========================================
     # SECCIÓN 1: CONSULTA DEL RIVAL Y AUTO-SELECTOR
     # ==========================================
-    from datetime import date
-    hoy_str = str(date.today())
+    hoy_str = hoy_stats_str
     rival_proximo = None
     
     # Buscar el próximo partido en el calendario
@@ -1003,17 +1088,22 @@ with tab_rivales:
             else:
                 id_equipo_final = datos_rival
                 
-            comp_id_actual = st.session_state.get("lapreferente_comp_id", "26710")
-            
+            comp_id_actual = str(st.session_state.get("lapreferente_comp_id") or "").strip()
+
             st.markdown(f"#### :material/list_alt: Plantilla y Estadísticas de: **{rival_elegido}**")
-            
-            url_widget_rival = f"https://www.lapreferente.com/widgetEquipo.php?tipo=plantilla&comp={comp_id_actual}&colorFondo=FFFFFF&colorFondoCabecera=&colorTextoCabecera=FFFFFF&anchoEscudos=25&fontSize=11&favorito=&IDequipo={id_equipo_final}"
-            
-            st.components.v1.html(
-                f'<iframe style="border:0px; width:100%;" height="850" src="{url_widget_rival}" scrolling="yes"></iframe>', 
-                height=870,
-                scrolling=True
-            )
+
+            if not comp_id_actual:
+                st.info(":material/lightbulb: Configura primero el ID de Competición de Liga en la pestaña 'Estadísticas de Equipo' para cargar el widget del rival.")
+            elif not str(id_equipo_final or "").strip():
+                st.info(":material/lightbulb: Este rival no tiene configurado un ID numérico de LaPreferente.")
+            else:
+                url_widget_rival = f"https://www.lapreferente.com/widgetEquipo.php?tipo=plantilla&comp={comp_id_actual}&colorFondo=FFFFFF&colorFondoCabecera=&colorTextoCabecera=FFFFFF&anchoEscudos=25&fontSize=11&favorito=&IDequipo={id_equipo_final}"
+
+                st.components.v1.html(
+                    f'<iframe style="border:0px; width:100%;" height="850" src="{url_widget_rival}" scrolling="yes"></iframe>', 
+                    height=870,
+                    scrolling=True
+                )
             
             if st.button(f":material/delete: Eliminar a {rival_elegido} de la lista"):
                 del st.session_state["rivales_guardados"][rival_elegido]
@@ -1045,7 +1135,6 @@ with tab_rivales:
                         "id": id_nuevo_rival.strip(),
                         "ciudad": ciudad_rival.strip()
                     }
-                    from database.db_manager import guardar_datos
                     guardar_datos(modulo="configuracion")
                     st.success(f":material/check_circle: ¡Rival '{nombre_nuevo_rival}' guardado correctamente!")
                     st.rerun()

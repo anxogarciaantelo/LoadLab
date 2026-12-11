@@ -6,25 +6,18 @@ import uuid
 import plotly.express as px
 import plotly.graph_objects as go
 import io
-import os
-import base64
 import tempfile
 import zipfile
-from fpdf import FPDF
 
 # Importaciones del ecosistema LoadLab
-from utils.math_helpers import safe_float, limpiar_nombre, emparejar_nombre, leer_archivo_tabular, aplicar_color_sidebar, mostrar_tabla_moderna, esc_html
+from utils.auth_guard import verificar_acceso_pagina
+from utils.load_engine import limpiar_nombre, safe_float
+from utils.math_helpers import emparejar_nombre, esc_html, leer_archivo_tabular, mostrar_tabla_moderna
+from utils.pdf_generator import generar_pdf_valoracion_jugador
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
-if not st.session_state.get("autenticado", False) or not st.session_state.get("equipo_seleccionado", False):
-    st.warning(":material/warning: La sesión ha expirado o no se ha seleccionado un equipo.")
-    if st.button("Ir al Login principal"):
-        st.session_state.clear()
-        st.rerun()
-    st.stop()
-
-aplicar_color_sidebar()
+verificar_acceso_pagina()
 
 st.title(":material/fitness_center: Valoraciones Condicionales")
 
@@ -693,7 +686,6 @@ with tab_informes:
                                 f_copy.write_image(tmp.name, engine="kaleido", width=700, height=350, format="jpg")
                                 img_paths_ind[name] = tmp.name
                                 
-                        from utils.pdf_generator import generar_pdf_valoracion_jugador
                         jug_datos_ind = next((j for j in st.session_state.plantilla if j["JUGADOR"] == jug_sel), None)
                         
                         pdf_bytes = generar_pdf_valoracion_jugador(
@@ -737,7 +729,6 @@ with tab_informes:
                         jugadores_unicos = sorted(list(set([v['jugador'] for v in valoraciones])))
                         v_ref_eq = _calcular_media_equipo_dedup(valoraciones)
                         p_ini_eq = v_ref_eq.get('peso_corporal', 0) if v_ref_eq.get('peso_corporal', 0) > 0 else 70.0
-                        from utils.pdf_generator import generar_pdf_valoracion_jugador
                         
                         for jug_masivo in jugadores_unicos:
                             st.write(f"Procesando informe de {jug_masivo}...")
