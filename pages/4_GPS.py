@@ -298,7 +298,7 @@ else:
                 df_radar_target = df_perfil.copy()
                 
                 # --- NUEVOS FILTROS DE RADAR DINÁMICOS Y COMPACTOS ---
-                st.markdown("##### ⚙️ Ajustes de Comparación (Radar)")
+                st.markdown("##### :material/tune: Ajustes de Comparación (Radar)")
                 st.markdown("""
                 <style>
                 div[role="radiogroup"] { gap: 0.2rem !important; margin-bottom: 10px; }
@@ -351,7 +351,7 @@ else:
                 
                 # Fallback por si la referencia elegida se queda vacía (ej. es el único central que entrena hoy)
                 if df_radar_ref.empty and rad_ctx == "Esta sesión exacta":
-                    st.warning(f"⚠️ No hay suficientes datos de compañeros en esta sesión concreta para comparar. Mostrando contra el promedio histórico ({md_target}).")
+                    st.warning(f":material/warning: No hay suficientes datos de compañeros en esta sesión concreta para comparar. Mostrando contra el promedio histórico ({md_target}).")
                     df_radar_ref = df_ref_base[(df_ref_base['POS_ESP'] == pos_exacta) & (df_ref_base['JUGADOR'] != f_jug) & (df_ref_base['TIPO'] == 'Entrenamiento') & (df_ref_base['MD'] == md_target)].copy()
                     label_radar_ref = f"Comps. ({pos_exacta}) | Media {md_target}"
 

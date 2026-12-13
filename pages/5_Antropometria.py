@@ -346,11 +346,11 @@ with tab_antro_jug:
                     if img_src:
                         st.markdown(f'<img src="{esc_html(img_src)}" style="width:100%; max-width:130px; border-radius:12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
                     else:
-                        st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                        st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
                 except Exception:
-                    st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                    st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
             else:
-                st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-rounded" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
         with col_info:
             st.markdown(f"<h2 style='margin-bottom: 0px;'>{esc_html(jugador_seleccionado)}</h2>", unsafe_allow_html=True)
             if jugador_datos:
@@ -442,10 +442,10 @@ with tab_antro_jug:
                     if pd.isna(actual):
                         return f"<span style='color:#94a3b8;'>{msg_na}</span>"
                     if actual < v_min:
-                        return f"<span style='color:#f59e0b;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>warning</span> Faltan {v_min - actual:.1f} {unidad}</span>"
+                        return f"<span style='color:#f59e0b;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>warning</span> Faltan {v_min - actual:.1f} {unidad}</span>"
                     elif actual > v_max:
-                        return f"<span style='color:#ef4444;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>error</span> Sobran {actual - v_max:.1f} {unidad}</span>"
-                    return "<span style='color:#10b981;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem;'>check_circle</span> En rango</span>"
+                        return f"<span style='color:#ef4444;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>error</span> Sobran {actual - v_max:.1f} {unidad}</span>"
+                    return "<span style='color:#10b981;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>check_circle</span> En rango</span>"
 
                 est_peso = evaluar_objetivo(peso_actual, peso_min, peso_max, "kg", msg_na="Sin datos")
                 est_grasa = evaluar_objetivo(grasa_actual, grasa_min, grasa_max, "%", msg_na="Sin pliegues")
@@ -816,7 +816,7 @@ with tab_antro_jug:
                         use_container_width=True
                     )
                 with c_z2:
-                    if st.button("🗑️ Descartar ZIP", use_container_width=True):
+                    if st.button(":material/delete: Descartar ZIP", use_container_width=True):
                         del st.session_state["zip_antro_all"]
                         st.rerun()
 

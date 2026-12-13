@@ -996,6 +996,30 @@ def evaluar_alertas_readiness(row, stats_zscore):
 
 
 ESTADOS_EXCLUIDOS_ALERTAS_CARGA = {"lesionado", "readaptacion", "enfermo", "no disponible"}
+DESC_DIA_LIBRE_TOKENS = frozenset({"descanso", "dia libre", "libre", "off", "festivo"})
+
+
+def es_dia_libre(sesiones, fecha_ref=None):
+    """Devuelve True si en la fecha de referencia no hay sesión o está marcada como descanso/día libre."""
+    if fecha_ref is None:
+        fecha_dt = date.today()
+    elif isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime):
+        fecha_dt = fecha_ref
+    else:
+        fecha_dt = pd.to_datetime(fecha_ref).date()
+    fecha_str = fecha_dt.strftime("%Y-%m-%d")
+
+    ses_dia = [s for s in (sesiones or []) if str(s.get("fecha", ""))[:10] == fecha_str]
+    if not ses_dia:
+        return True
+
+    for s in ses_dia:
+        tipo_c = limpiar_nombre(s.get("tipo", ""))
+        desc_c = limpiar_nombre(s.get("descripcion", ""))
+        if tipo_c in DESC_DIA_LIBRE_TOKENS or desc_c in DESC_DIA_LIBRE_TOKENS:
+            continue
+        return False
+    return True
 
 
 def es_jugador_excluido_alertas_carga(estado_disponibilidad=None, tiene_lesion_activa=False):
@@ -1146,7 +1170,14 @@ def clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=No
     return res
 
 
-def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=False, estado_jugador=None):
+def evaluar_alertas_carga(
+    ewma_vals,
+    monot=0.0,
+    strain=0.0,
+    incluir_moderado=False,
+    estado_jugador=None,
+    suprimir_desentrenamiento=False,
+):
     """
     Evalúa alertas unificadas de EWMA/ACWR (Carga, HSR, ACC, DCC, Sprint) con suelos mínimos absolutos
     y riesgo de Burnout de Foster (monotonía/strain sobre CARGA).
@@ -1171,7 +1202,7 @@ def evaluar_alertas_carga(ewma_vals, monot=0.0, strain=0.0, incluir_moderado=Fal
                 alertas.append({"lvl": "rojo", "txt": f"Spike Carga: {rt_int:.2f} ({ag_int:.0f} UA)"})
             elif incluir_moderado and rt_int >= ACWR_WARN_MIN:
                 alertas.append({"lvl": "amarillo", "txt": f"Ratio A/C moderado: {rt_int:.2f}"})
-        if cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
+        if (not suprimir_desentrenamiento) and cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
             alertas.append({"lvl": "amarillo", "txt": f"Desentrenamiento: A/C {rt_int:.2f}"})
 
     # 2. Carga externa: HSR, ACC, DCC y Sprint (>24 km/h) con suelo mínimo absoluto
@@ -1238,7 +1269,15 @@ def evaluar_alertas_eficiencia(row, md_contexto, dict_zscore_efi):
     return []
 
 
-def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fecha_ref=None, ewma_cache=None):
+def evaluar_panel_banderas_riesgo(
+    df_master,
+    plantilla,
+    sesiones,
+    lesiones,
+    fecha_ref=None,
+    ewma_cache=None,
+    respetar_dia_libre=True,
+):
     """
     Motor de Banderas Explicables de Riesgo Relativo (6 Red/Amber Flags).
     Reutiliza el motor EWMA, Readiness, Z-Scores y Monotonía/Strain de Fase 3,
@@ -1251,6 +1290,7 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
     )
     fecha_ref_date = fecha_ref_dt.date()
     fecha_ref_str = fecha_ref_date.strftime("%Y-%m-%d")
+    dia_libre = es_dia_libre(sesiones, fecha_ref_date) if respetar_dia_libre else False
 
     disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=fecha_ref_date)
 
@@ -1264,18 +1304,18 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             })
 
     if df_master is None or df_master.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
 
     df = df_master.copy()
     df["FECHA_DT"] = pd.to_datetime(df["FECHA"], errors="coerce").dt.normalize()
     df = df[(df["FECHA_DT"].notna()) & (df["FECHA_DT"] <= fecha_ref_dt)].copy()
     if df.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
 
     df["JUGADOR_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
     df = df[df["JUGADOR_CLEAN"] != ""].copy()
     if df.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
 
     df = _preparar_columnas_ewma_df(df)
 
@@ -1404,12 +1444,14 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             elif ag_int >= MIN_AGUDA_CARGA and rt_int >= ACWR_WARN_MIN:
                 b1_lvl, b1_pts = "amarillo", 12
                 b1_motivo = f"Carga Interna elevada: A/C {rt_int:.2f} ({ag_int:.0f} UA)"
-            elif cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
+            elif (not dia_libre) and cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
                 b1_lvl, b1_pts = "amarillo", 8
                 b1_motivo = f"Descenso agudo de carga: A/C {rt_int:.2f}"
 
         # --- Bandera 2: Carga Externa / Mecánica (HSR, ACC, DCC, Sprint) ---
         ext_rojas, ext_ambar = [], []
+        ext_ratios = {}
+        ext_flags_det = {}
         for m_key, etiqueta in (
             ("EWMA_DIS_AI", "HSR"),
             ("EWMA_ACC", "ACC"),
@@ -1421,11 +1463,14 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             ag_m = safe_float(ewma_j.get(f"EWMA AGUDA{suf}", 0.0))
             rt_m = safe_float(ewma_j.get(f"RATIO A/C{suf}", 1.0))
             rd_m = safe_bool(ewma_j.get(cfg["ready_col"], False), False)
+            ext_ratios[m_key] = rt_m
             if rd_m and ag_m >= cfg["min_aguda_alerta"]:
                 if rt_m >= ACWR_DANGER:
                     ext_rojas.append(f"{etiqueta} {rt_m:.2f}")
+                    ext_flags_det[m_key] = ("rojo", rt_m)
                 elif rt_m >= ACWR_WARN_MIN:
                     ext_ambar.append(f"{etiqueta} {rt_m:.2f}")
+                    ext_flags_det[m_key] = ("amarillo", rt_m)
 
         b2_lvl, b2_pts, b2_motivo = "verde", 0, "Carga mecánica equilibrada"
         if ext_rojas:
@@ -1446,6 +1491,8 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
         z_wellness_val = None
         readiness_val = None
         w_dolor_ult = 0.0
+        tqr_ult = 0.0
+        alertas_r = []
         b3_lvl, b3_pts, b3_motivo = "verde", 0, "Sin alertas de bienestar/dolor"
 
         if not dw_j.empty:
@@ -1458,6 +1505,7 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             rd_det = calcular_readiness(row_w_dict, devolver_detalle=True)
             readiness_val = rd_det["readiness"]
             w_dolor_ult = safe_float(row_w_dict.get("W_Dolor", 0.0))
+            tqr_ult = safe_float(row_w_dict.get("TQR", 0.0))
 
             if fecha_ult_w_str not in zscore_well_cache:
                 zscore_well_cache[fecha_ult_w_str] = calcular_zscore_wellness(df, fecha_ult_w_str)
@@ -1629,6 +1677,32 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             semaforo = "Bajo"
 
         motivos_activos = [b["motivo"] for b in detalle_banderas if b["lvl"] in ("rojo", "amarillo")]
+        dolor_alerta_roja = any(a.get("lvl") == "rojo" and a.get("titulo") == "Daño Muscular" for a in alertas_r)
+        dolor_rojo = (w_dolor_ult >= VETO_DOLOR_ROJO) or dolor_alerta_roja
+        veto_dolor = (w_dolor_ult >= VETO_DOLOR_AMARILLO) or dolor_alerta_roja
+
+        banderas_vestuario = traducir_banderas_vestuario(
+            b1_lvl=b1_lvl,
+            rt_int=rt_int,
+            ext_flags_det=ext_flags_det,
+            b3_lvl=b3_lvl,
+            w_dolor=w_dolor_ult,
+            tqr=tqr_ult,
+            readiness_val=readiness_val,
+            alertas_r=alertas_r,
+            b4_lvl=b4_lvl,
+            dias_sin_vmax=dias_sin_vmax,
+            b5_lvl=b5_lvl,
+            monot=monot,
+            strain=strain,
+            burnout_rojo=burnout_rojo,
+            burnout_ambar=burnout_ambar,
+            alertas_efi=alertas_efi,
+            b6_lvl=b6_lvl,
+            lesion_reciente_txt=lesion_reciente_txt,
+            zonas_rep=zonas_rep,
+            dia_libre=dia_libre,
+        )
 
         filas_disp.append({
             "JUGADOR": jug_nom,
@@ -1641,10 +1715,16 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             "Motivos": " • ".join(motivos_activos) if motivos_activos else "Sin banderas activas",
             "Motivos_Lista": motivos_activos,
             "Detalle_Banderas": detalle_banderas,
+            "Banderas_Vestuario": banderas_vestuario,
+            "Veto_Dolor": bool(veto_dolor),
+            "Dolor_Rojo": bool(dolor_rojo),
             "Carga_Aguda": round(ag_int, 1),
             "Carga_Cronica": round(cr_int, 1),
             "Ratio_AC": round(rt_int, 2),
             "Ratio_AC_HSR": round(rt_hsr, 2),
+            "Ratio_AC_ACC": round(safe_float(ext_ratios.get("EWMA_ACC", 1.0)), 2),
+            "Ratio_AC_DCC": round(safe_float(ext_ratios.get("EWMA_DCC", 1.0)), 2),
+            "Ratio_AC_SPRINT": round(safe_float(ext_ratios.get("EWMA_SPRINT", 1.0)), 2),
             "Carga_Aguda_HSR": round(ag_hsr, 1),
             "Monotonia_7d": round(float(monot), 2),
             "Strain_7d": strain_mostrable,
@@ -1670,4 +1750,403 @@ def evaluar_panel_banderas_riesgo(df_master, plantilla, sesiones, lesiones, fech
             .reset_index(drop=True)
         )
 
-    return {"disponibles": df_disp, "excluidos": excluidos, "fecha_ref": fecha_ref_str}
+    return {
+        "disponibles": df_disp,
+        "excluidos": excluidos,
+        "fecha_ref": fecha_ref_str,
+        "es_dia_libre": dia_libre,
+    }
+
+
+def traducir_banderas_vestuario(
+    b1_lvl="verde",
+    rt_int=1.0,
+    ext_flags_det=None,
+    b3_lvl="verde",
+    w_dolor=0.0,
+    tqr=0.0,
+    readiness_val=None,
+    alertas_r=None,
+    b4_lvl="verde",
+    dias_sin_vmax=None,
+    b5_lvl="verde",
+    monot=0.0,
+    strain=0.0,
+    burnout_rojo=False,
+    burnout_ambar=False,
+    alertas_efi=None,
+    b6_lvl="verde",
+    lesion_reciente_txt=None,
+    zonas_rep=None,
+    dia_libre=False,
+):
+    """Traduce banderas técnicas a lenguaje directo de vestuario (descripción + dato numérico, sin recomendaciones)."""
+    items = []
+    ext_flags_det = ext_flags_det or {}
+    alertas_r = alertas_r or []
+    alertas_efi = alertas_efi or []
+
+    # 1. Carga Externa (Sprint, HSR, ACC/DCC)
+    if "EWMA_SPRINT" in ext_flags_det:
+        lvl_s, rt_s = ext_flags_det["EWMA_SPRINT"]
+        desc_s = "Pico alto de sprint esta semana" if lvl_s == "rojo" else "Carga elevada de sprint esta semana"
+        items.append({"desc": desc_s, "metric": f"ACWR {rt_s:.2f}", "lvl": lvl_s})
+
+    if "EWMA_DIS_AI" in ext_flags_det:
+        lvl_h, rt_h = ext_flags_det["EWMA_DIS_AI"]
+        desc_h = "Pico alto de alta velocidad (HSR)" if lvl_h == "rojo" else "Alta velocidad (HSR) elevada"
+        items.append({"desc": desc_h, "metric": f"ACWR {rt_h:.2f}", "lvl": lvl_h})
+
+    acc_det = ext_flags_det.get("EWMA_ACC")
+    dcc_det = ext_flags_det.get("EWMA_DCC")
+    if acc_det or dcc_det:
+        lvl_ad = "rojo" if (acc_det and acc_det[0] == "rojo") or (dcc_det and dcc_det[0] == "rojo") else "amarillo"
+        partes_ad = []
+        if acc_det:
+            partes_ad.append(f"ACC {acc_det[1]:.2f}")
+        if dcc_det:
+            partes_ad.append(f"DCC {dcc_det[1]:.2f}")
+        items.append({"desc": "Sobrecarga de aceleraciones/frenadas", "metric": f"ACWR {' / '.join(partes_ad)}", "lvl": lvl_ad})
+
+    # 2. Carga Interna (suprimiendo carga baja en días libres)
+    if b1_lvl in ("rojo", "amarillo"):
+        if rt_int >= ACWR_DANGER:
+            items.append({"desc": "Pico elevado de carga interna", "metric": f"ACWR {rt_int:.2f}", "lvl": "rojo"})
+        elif rt_int >= ACWR_WARN_MIN:
+            items.append({"desc": "Carga interna elevada", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo"})
+        elif (not dia_libre) and rt_int <= ACWR_LOW:
+            items.append({"desc": "Carga semanal baja respecto a su media", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo"})
+
+    # 3. Dolor y Recuperación
+    if b3_lvl in ("rojo", "amarillo"):
+        titulos_r = {a.get("titulo") for a in alertas_r}
+        dolor_rojo = (w_dolor >= VETO_DOLOR_ROJO) or any(
+            a.get("lvl") == "rojo" and a.get("titulo") == "Daño Muscular" for a in alertas_r
+        )
+        if dolor_rojo:
+            items.append({"desc": "Dolor muscular agudo", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": "rojo"})
+        elif w_dolor >= MIN_DOLOR_AMARILLO or "Sobrecarga Tisular" in titulos_r:
+            lvl_d = "amarillo" if w_dolor < VETO_DOLOR_ROJO else "rojo"
+            items.append({"desc": "Molestia muscular por encima de su media", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": lvl_d})
+
+        if "Fatiga Sistémica" in titulos_r or "Fatiga Muscular" in titulos_r:
+            items.append({"desc": "Fatiga acumulada al inicio de sesión", "metric": f"TQR {tqr:.0f}/10", "lvl": "rojo"})
+
+        if "Discordancia TQR/Wellness" in titulos_r:
+            items.append({"desc": "Recuperación irregular", "metric": "TQR vs Wellness", "lvl": "amarillo"})
+        elif readiness_val is not None and readiness_val < 65.0 and not dolor_rojo and "Fatiga Sistémica" not in titulos_r and "Fatiga Muscular" not in titulos_r:
+            items.append({"desc": "Recuperación por debajo de su nivel habitual", "metric": f"Readiness {readiness_val:.0f}%", "lvl": "amarillo"})
+
+    # 4. Exposición a Velocidad Máxima
+    if b4_lvl in ("rojo", "amarillo") and dias_sin_vmax is not None:
+        items.append({"desc": "Falta estímulo de velocidad máxima", "metric": f"{int(dias_sin_vmax)} días", "lvl": b4_lvl})
+
+    # 5. Monotonía, Strain y Coste físico
+    if b5_lvl in ("rojo", "amarillo"):
+        if burnout_rojo:
+            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": f"Strain {strain:.0f}", "lvl": "rojo"})
+        elif burnout_ambar:
+            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": "Strain elevado", "lvl": "amarillo"})
+        if alertas_efi:
+            lvl_e = "rojo" if any(a.get("lvl") == "rojo" for a in alertas_efi) else "amarillo"
+            items.append({"desc": "Coste físico por encima de su media", "metric": "Eficiencia en sesión", "lvl": lvl_e})
+
+    # 6. Historial reciente de lesión
+    if b6_lvl in ("rojo", "amarillo"):
+        if lesion_reciente_txt:
+            m_dias = re.search(r"hace (\d+)d", str(lesion_reciente_txt))
+            met_h = f"Alta hace {m_dias.group(1)} días" if m_dias else "Alta reciente"
+        elif zonas_rep:
+            met_h = ", ".join(zonas_rep)
+        else:
+            met_h = "Historial <180 días"
+        items.append({"desc": "Antecedente lesional reciente", "metric": met_h, "lvl": b6_lvl})
+
+    orden_lvl = {"rojo": 0, "amarillo": 1, "verde": 2}
+    items.sort(key=lambda x: orden_lvl.get(x["lvl"], 3))
+    return items
+
+
+def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=None, ewma_cache=None):
+    """
+    Evalúa los focos de atención para Inicio.py sin tope fijo de tarjetas:
+    - Focos principales: Riesgo Alto (rojo), veto de dolor agudo (W_Dolor >= 5 o daño muscular rojo) o >= 2 banderas activas.
+    - Avisos moderados aislados: jugadores con exactamente 1 bandera moderada (para resumen compacto discreto).
+    """
+    fecha_ref_dt = (
+        fecha_ref
+        if isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime)
+        else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
+    )
+    panel = evaluar_panel_banderas_riesgo(
+        df_master=df_master,
+        plantilla=plantilla,
+        sesiones=sesiones,
+        lesiones=lesiones,
+        fecha_ref=fecha_ref_dt,
+        ewma_cache=ewma_cache,
+        respetar_dia_libre=True,
+    )
+    disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=fecha_ref_dt)
+    bajas_medicas = [info["jugador"] for info in disp_map.values() if info["categoria"] == "Lesionado"]
+    readaptacion = [info["jugador"] for info in disp_map.values() if info["categoria"] == "Readaptación"]
+
+    df_disp = panel.get("disponibles", pd.DataFrame())
+    focos_principales = []
+    avisos_moderados = []
+
+    if df_disp is not None and not df_disp.empty:
+        for _, row in df_disp.iterrows():
+            sem = row.get("Semaforo", "Bajo")
+            veto_dolor = bool(row.get("Veto_Dolor", False))
+            dolor_rojo = bool(row.get("Dolor_Rojo", False))
+            n_act = int(row.get("Banderas_Activas", 0))
+            n_roj = int(row.get("Banderas_Rojas", 0))
+            alertas_vest = row.get("Banderas_Vestuario", []) or []
+
+            es_principal = (sem == "Alto") or veto_dolor or dolor_rojo or (n_act >= 2)
+            if es_principal and alertas_vest:
+                lvl_card = "rojo" if (sem == "Alto" or dolor_rojo or n_roj >= 1) else "amarillo"
+                focos_principales.append({
+                    "jugador": row["JUGADOR"],
+                    "nivel": lvl_card,
+                    "semaforo": sem,
+                    "n_banderas": n_act,
+                    "alertas": alertas_vest,
+                })
+            elif n_act == 1 and alertas_vest:
+                avisos_moderados.append({
+                    "jugador": row["JUGADOR"],
+                    "nivel": alertas_vest[0].get("lvl", "amarillo"),
+                    "alerta": alertas_vest[0],
+                })
+
+    return {
+        "focos_principales": focos_principales,
+        "avisos_moderados": avisos_moderados,
+        "es_dia_libre": bool(panel.get("es_dia_libre", False)),
+        "bajas_medicas": sorted(bajas_medicas),
+        "readaptacion": sorted(readaptacion),
+        "fecha_ref": panel.get("fecha_ref", fecha_ref_dt.strftime("%Y-%m-%d")),
+    }
+
+
+OBJETIVOS_MICROCICLO_90 = (
+    {"key": "TD", "titulo": "Distancia Total", "unidad": "km", "obj_min": 150, "obj_max": 220, "icono": "route", "dec": 1},
+    {"key": "HSR", "titulo": "Alta Velocidad (HSR)", "unidad": "m", "obj_min": 80, "obj_max": 130, "icono": "speed", "dec": 0},
+    {"key": "SPRINT", "titulo": "Sprint (>24 km/h)", "unidad": "m", "obj_min": 40, "obj_max": 110, "icono": "bolt", "dec": 0},
+    {"key": "ACC_DCC", "titulo": "ACC + DCC (>3 m/s²)", "unidad": "acc", "obj_min": 160, "obj_max": 250, "icono": "electric_bolt", "dec": 0},
+)
+
+
+def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=None, rol_objetivo="Titulares"):
+    """
+    Calcula el acumulado de entrenamiento del microciclo actual frente al % de partido normalizado a 90'
+    para el rol seleccionado ('Titulares' o 'Suplentes'), con fallback a la media de demarcación normalizada a 90'.
+    """
+    fecha_ref_dt = (
+        fecha_ref
+        if isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime)
+        else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
+    )
+    lunes_dt = fecha_ref_dt - timedelta(days=fecha_ref_dt.weekday())
+    domingo_dt = lunes_dt + timedelta(days=6)
+    lunes_str = lunes_dt.strftime("%Y-%m-%d")
+    domingo_str = domingo_dt.strftime("%Y-%m-%d")
+    hoy_str = fecha_ref_dt.strftime("%Y-%m-%d")
+
+    vacio_res = {
+        "tiene_datos": False,
+        "n_jugadores": 0,
+        "origen_rol": "Sin partidos con rol",
+        "uso_fallback_demarcacion": False,
+        "metricas": [],
+    }
+    if df_master is None or df_master.empty:
+        return vacio_res
+
+    disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, [], fecha_ref=fecha_ref_dt)
+    pos_por_jug = {}
+    jugadores_aptos = {}
+    for p in (plantilla or []):
+        nom = p.get("JUGADOR", "")
+        jc = limpiar_nombre(nom)
+        if not jc:
+            continue
+        pos_p = str(p.get("POS", "DEF")).upper()
+        pos_por_jug[jc] = pos_p
+        cat = disp_map.get(jc, {}).get("categoria", "Disponible")
+        if pos_p != "POR" and cat == "Disponible":
+            jugadores_aptos[jc] = nom
+
+    if not jugadores_aptos:
+        return vacio_res
+
+    # Determinar rol Titulares vs Suplentes (prioriza partido del microciclo; fallback al último partido con roles)
+    ses_partidos = sorted(
+        [s for s in (sesiones or []) if "Partido" in str(s.get("tipo", "")) and str(s.get("fecha", ""))[:10] <= domingo_str],
+        key=lambda x: str(x.get("fecha", "")),
+    )
+    partido_sem = [
+        s for s in ses_partidos
+        if lunes_str <= str(s.get("fecha", ""))[:10] <= domingo_str
+        and any(v in ("Titular", "Suplente") for v in (s.get("disponibilidad") or {}).values())
+    ]
+    if partido_sem:
+        ses_rol = partido_sem[-1]
+        origen_rol = "Partido de este microciclo"
+    else:
+        partidos_prev = [
+            s for s in ses_partidos
+            if str(s.get("fecha", ""))[:10] <= hoy_str
+            and any(v in ("Titular", "Suplente") for v in (s.get("disponibilidad") or {}).values())
+        ]
+        ses_rol = partidos_prev[-1] if partidos_prev else None
+        origen_rol = "Último partido disputado" if ses_rol else "Plantilla de campo (sin roles previos)"
+
+    titulares_set = set()
+    suplentes_set = set()
+    if ses_rol:
+        disp_rol = {limpiar_nombre(k): v for k, v in (ses_rol.get("disponibilidad") or {}).items()}
+        for jc in jugadores_aptos:
+            est_r = disp_rol.get(jc, "No convocado")
+            if est_r == "Titular":
+                titulares_set.add(jc)
+            elif est_r in ("Suplente", "No convocado"):
+                suplentes_set.add(jc)
+        grupo_clean = titulares_set if rol_objetivo == "Titulares" else suplentes_set
+    else:
+        grupo_clean = set(jugadores_aptos.keys())
+
+    if not grupo_clean:
+        return {**vacio_res, "origen_rol": origen_rol}
+
+    # Preparar DataFrame maestro con métricas limpias
+    df = df_master.copy()
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    if "POS" in df.columns:
+        df["POS_CLEAN"] = df["POS"].fillna("DEF").astype(str).str.upper()
+    else:
+        df["POS_CLEAN"] = df["JUG_CLEAN"].map(lambda jc: pos_por_jug.get(jc, "DEF"))
+    df["POS_CLEAN"] = df.apply(lambda r: pos_por_jug.get(r["JUG_CLEAN"], r["POS_CLEAN"]), axis=1)
+
+    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    df["TD_VAL"] = _num_series(df, "DIS").clip(lower=0.0)
+    hsr_s = _num_series(df, "DIS AI")
+    if "HID >21" in df.columns:
+        h21 = _num_series(df, "HID >21")
+        hsr_s = hsr_s.where(hsr_s > 0, h21)
+    df["HSR_VAL"] = hsr_s.clip(lower=0.0)
+    df["SPRINT_VAL"] = extraer_distancia_sprint_df(df).clip(lower=0.0)
+    acc_s = _num_series(df, "ACC")
+    if "ACC >3" in df.columns:
+        acc_s = acc_s.where(acc_s > 0, _num_series(df, "ACC >3"))
+    dcc_s = _num_series(df, "DCC")
+    if "DCC >3" in df.columns:
+        dcc_s = dcc_s.where(dcc_s > 0, _num_series(df, "DCC >3"))
+    df["ACC_DCC_VAL"] = (acc_s + dcc_s).clip(lower=0.0)
+
+    min_gps = _num_series(df, "MIN_GPS")
+    min_rpe = _num_series(df, "MIN")
+    df["MIN_EF"] = np.where(min_gps > 0, min_gps, min_rpe)
+
+    # Referencias de partido normalizadas a 90'
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+    df_part = df[
+        tipo_col.str.contains("Partido", na=False)
+        & (df["TD_VAL"] > 0)
+        & (df["MIN_EF"] > 0)
+        & (df["POS_CLEAN"] != "POR")
+    ].copy()
+
+    if df_part.empty:
+        return {**vacio_res, "origen_rol": origen_rol}
+
+    def _calc_ref_90(sub_df):
+        m_tot = float(sub_df["MIN_EF"].sum())
+        if m_tot <= 0:
+            return None
+        return {
+            "TD": (float(sub_df["TD_VAL"].sum()) / m_tot) * 90.0,
+            "HSR": (float(sub_df["HSR_VAL"].sum()) / m_tot) * 90.0,
+            "SPRINT": (float(sub_df["SPRINT_VAL"].sum()) / m_tot) * 90.0,
+            "ACC_DCC": (float(sub_df["ACC_DCC_VAL"].sum()) / m_tot) * 90.0,
+        }
+
+    ref_indiv = {}
+    for jc, df_jp in df_part.groupby("JUG_CLEAN"):
+        df_comp = df_jp[df_jp["MIN_EF"] >= 60.0]
+        if df_comp.empty:
+            df_comp = df_jp[df_jp["MIN_EF"] >= 45.0]
+        if not df_comp.empty:
+            r90 = _calc_ref_90(df_comp)
+            if r90:
+                ref_indiv[jc] = r90
+
+    df_part_45 = df_part[df_part["MIN_EF"] >= 45.0]
+    df_part_dem_src = df_part_45 if not df_part_45.empty else df_part
+    ref_dem = {}
+    for pos_k, df_pp in df_part_dem_src.groupby("POS_CLEAN"):
+        r90 = _calc_ref_90(df_pp)
+        if r90:
+            ref_dem[pos_k] = r90
+    ref_eq = _calc_ref_90(df_part_dem_src) or _calc_ref_90(df_part)
+
+    # Acumulado de entrenamientos del microciclo actual (Lunes a Domingo)
+    df_sem_ent = df[
+        (df["FECHA_STR"] >= lunes_str)
+        & (df["FECHA_STR"] <= domingo_str)
+        & (~tipo_col.str.contains("Partido", na=False))
+        & (df["TD_VAL"] > 0)
+        & (df["JUG_CLEAN"].isin(grupo_clean))
+    ].copy()
+
+    if df_sem_ent.empty:
+        return {**vacio_res, "origen_rol": origen_rol}
+
+    acum_jug = df_sem_ent.groupby("JUG_CLEAN")[["TD_VAL", "HSR_VAL", "SPRINT_VAL", "ACC_DCC_VAL"]].sum()
+    uso_fallback = False
+    col_map = {"TD": "TD_VAL", "HSR": "HSR_VAL", "SPRINT": "SPRINT_VAL", "ACC_DCC": "ACC_DCC_VAL"}
+
+    metricas_out = []
+    for m_cfg in OBJETIVOS_MICROCICLO_90:
+        m_key = m_cfg["key"]
+        col_df = col_map[m_key]
+        pcts, vals_act, vals_ref = [], [], []
+
+        for jc, row_a in acum_jug.iterrows():
+            val_a = float(row_a[col_df])
+            r_j = ref_indiv.get(jc)
+            if r_j is None or r_j.get(m_key, 0.0) <= 0.0:
+                pos_j = pos_por_jug.get(jc, "DEF")
+                r_j = ref_dem.get(pos_j, ref_eq)
+                uso_fallback = True
+            ref_v = float(r_j.get(m_key, 0.0)) if r_j else 0.0
+            if ref_v > 0.0:
+                pcts.append((val_a / ref_v) * 100.0)
+                vals_act.append(val_a)
+                vals_ref.append(ref_v)
+
+        pct_med = float(np.mean(pcts)) if pcts else 0.0
+        act_med = float(np.mean(vals_act)) if vals_act else 0.0
+        ref_med = float(np.mean(vals_ref)) if vals_ref else 0.0
+        dec = m_cfg["dec"]
+        unidad = m_cfg["unidad"]
+        metricas_out.append({
+            "key": m_key,
+            "titulo": m_cfg["titulo"],
+            "icono": m_cfg["icono"],
+            "pct": round(pct_med, 1),
+            "obj_min": m_cfg["obj_min"],
+            "obj_max": m_cfg["obj_max"],
+            "actual_txt": f"{act_med:.{dec}f} {unidad}",
+            "ref_txt": f"{ref_med:.{dec}f} {unidad}" if ref_med > 0 else "S/D",
+        })
+
+    return {
+        "tiene_datos": len(acum_jug) > 0,
+        "n_jugadores": int(len(acum_jug)),
+        "origen_rol": origen_rol,
+        "uso_fallback_demarcacion": uso_fallback,
+        "metricas": metricas_out,
+    }

@@ -124,7 +124,7 @@ if vista_ent_sel == vistas_ent[0]:
             st.session_state.cal_offset -= 1
             st.rerun(scope="fragment")
         with c_nav2:
-            st.markdown(f"<h4 style='text-align: center; color: #f8fafc; margin-top: 0; margin-bottom: 10px; font-size: 1.15rem; text-transform: uppercase; font-weight: 800; letter-spacing: 1px;'>🗓️ {meses_nombres[month]} {year}</h4>", unsafe_allow_html=True)
+            st.markdown(f"<h4 style='text-align: center; color: #f8fafc; margin-top: 0; margin-bottom: 10px; font-size: 1.15rem; text-transform: uppercase; font-weight: 800; letter-spacing: 1px;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1.2rem; margin-right: 6px; color: #C5A059;'>calendar_month</span>{meses_nombres[month]} {year}</h4>", unsafe_allow_html=True)
         if c_nav3.button(":material/chevron_right:", use_container_width=True, key="cal_next_mes"):
             st.session_state.cal_offset += 1
             st.rerun(scope="fragment")
@@ -566,19 +566,19 @@ elif vista_ent_sel == vistas_ent[1]:
                                 mejora_vmax_relevante = (d_vmax >= 0.5) or (d_vmax_pct >= 1.5)
 
                                 if caida_vmax_relevante and d_peso >= 1.0 and pd.notna(d_magro) and d_magro >= 0.8 and (pd.isna(d_grasa) or d_grasa < 0.8):
-                                    diag_txt = "🔴 Posible Hipertrofia No Funcional (+Peso/+Masa Magra y caída relevante VMax)"
+                                    diag_txt = "[Riesgo] Posible Hipertrofia No Funcional (+Peso/+Masa Magra y caída relevante VMax)"
                                 elif caida_vmax_relevante and pd.notna(d_grasa) and d_grasa >= 0.6 and d_peso >= 0.5:
-                                    diag_txt = "🔴 Decadencia por Lastre Adiposo (+% Graso y caída relevante VMax)"
+                                    diag_txt = "[Riesgo] Decadencia por Lastre Adiposo (+% Graso y caída relevante VMax)"
                                 elif caida_vmax_relevante and d_peso >= 1.5 and pd.isna(d_magro):
-                                    diag_txt = "🔴 Caída Relevante de VMax con Aumento de Peso (sin pliegues)"
+                                    diag_txt = "[Riesgo] Caída Relevante de VMax con Aumento de Peso (sin pliegues)"
                                 elif mejora_vmax_relevante and pd.notna(d_ffmi) and d_ffmi >= 0.1:
-                                    diag_txt = "🟢 Potenciación Neuromuscular (+FFMI y +VMax)"
+                                    diag_txt = "[Óptimo] Potenciación Neuromuscular (+FFMI y +VMax)"
                                 elif mejora_vmax_relevante and pd.notna(d_grasa) and d_grasa <= -0.3:
-                                    diag_txt = "🟢 Optimización Relación Potencia/Peso (-% Graso / +VMax)"
+                                    diag_txt = "[Óptimo] Optimización Relación Potencia/Peso (-% Graso / +VMax)"
                                 elif caida_vmax_relevante:
-                                    diag_txt = "🟡 Caída Relevante de VMax (Fatiga Neuromuscular / Sin lastre corporal)"
+                                    diag_txt = "[Atención] Caída Relevante de VMax (Fatiga Neuromuscular / Sin lastre corporal)"
                                 else:
-                                    diag_txt = "⚪ Estable / Equilibrio Biodinámico"
+                                    diag_txt = "[Estable] Estable / Equilibrio Biodinámico"
 
                                 diag_bio_rows.append({
                                     "JUGADOR": j_nom_b, "Controles": len(df_jb),
@@ -1241,7 +1241,7 @@ elif vista_ent_sel == vistas_ent[3]:
             # HERRAMIENTA 1: DISPONIBILIDAD (MULTIFILTRO OPTIMIZADO)
             # ---------------------------------------------------------
             if active_view == "disp":
-                st.markdown(f"#### 🏥 CONTROL DE DISPONIBILIDAD | {sesion['fecha']}")
+                st.markdown(f"#### :material/local_hospital: CONTROL DE DISPONIBILIDAD | {sesion['fecha']}")
                 if es_partido:
                     opciones_disp = ["Titular", "Suplente", "Lesionado", "Enfermo", "Selección", "No disponible"]
                     default_disp = "No convocado"
@@ -1398,7 +1398,7 @@ elif vista_ent_sel == vistas_ent[3]:
 
                             # --- 1. ALERTAS DE READINESS Y DAÑO TISULAR (Motor único Z-Score) ---
                             for al_r in evaluar_alertas_readiness(row, dict_zscore.get(jug)):
-                                ico_r = "🔴" if al_r["lvl"] == "rojo" else "🟡"
+                                ico_r = ":material/error:" if al_r["lvl"] == "rojo" else ":material/warning:"
                                 alertas_jugadores[jug]['recuperacion'].append(f"{ico_r} **{al_r['titulo']}:** {al_r['txt']}")
                                 alertas_jugadores[jug]['total'] += 1
 
@@ -1411,13 +1411,13 @@ elif vista_ent_sel == vistas_ent[3]:
                                 df_master=st.session_state.df_master_informes,
                             )
                             for al_c in evaluar_alertas_carga(row, monot=monot, strain=strain):
-                                ico_c = "🔴" if al_c["lvl"] == "rojo" else "🟡"
+                                ico_c = ":material/error:" if al_c["lvl"] == "rojo" else ":material/warning:"
                                 alertas_jugadores[jug]['carga'].append(f"{ico_c} {al_c['txt']}")
                                 alertas_jugadores[jug]['total'] += 1
 
                             # --- 3. EFICIENCIA METABÓLICA Y NEUROMUSCULAR (Consumiendo función centralizada, sin GPS virtual) ---
                             for al_e in evaluar_alertas_eficiencia(row, sesion_contexto, dict_zscore_efi):
-                                ico_e = "🔴" if al_e["lvl"] == "rojo" else "🟡"
+                                ico_e = ":material/error:" if al_e["lvl"] == "rojo" else ":material/warning:"
                                 alertas_jugadores[jug]['carga'].append(f"{ico_e} {al_e['txt']}")
                                 alertas_jugadores[jug]['total'] += 1
                                 
@@ -2124,11 +2124,11 @@ elif vista_ent_sel == vistas_ent[3]:
                                         diff_m_pct = ((r_sup['m/min'] - base_m) / base_m * 100.0) if base_m > 0 else 0.0
 
                                         if diff_acc_pct < 0 or diff_mec_pct < 0:
-                                            est_pac = "🔴 Coste de Ineficiencia (Inferior a Titulares fatigados)"
+                                            est_pac = "Coste de Ineficiencia (Inferior a Titulares fatigados)"
                                         elif diff_acc_pct < 10.0:
-                                            est_pac = "🟡 Ritmo Neutro (Sin plus de frescura < +10%)"
+                                            est_pac = "Ritmo Neutro (Sin plus de frescura < +10%)"
                                         else:
-                                            est_pac = "🟢 Revulsivo de Alto Impacto (≥ +10% ritmo mecánico)"
+                                            est_pac = "Revulsivo de Alto Impacto (≥ +10% ritmo mecánico)"
 
                                         rows_revulsivos.append({
                                             "JUGADOR": r_sup['JUGADOR'], "POS": pos_s, "Minutos": r_sup['MIN_EF'],
@@ -2366,7 +2366,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                             
                                             target_90_html = ""
                                             if c.get("Target_Base", 60) == 90:
-                                                target_90_html = "<span style='color: #f59e0b; margin-left: 5px;' title='Target 90 minutos por desentrenamiento'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1.1rem;'>warning</span> Target 90'</span>"
+                                                target_90_html = "<span style='color: #f59e0b; margin-left: 5px;' title='Target 90 minutos por desentrenamiento'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1.1rem;'>warning</span> Target 90'</span>"
 
                                             st.markdown(f"""
                                             <div style="background: #111318; border: 1px solid #1c1f26; border-left: 4px solid #C5A059; padding: 12px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
@@ -2410,7 +2410,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                             """, unsafe_allow_html=True)
                                             
                                     if jugadores_cumplidos:
-                                        st.success(f"✅ **Carga semanal cumplida:** {', '.join(jugadores_cumplidos)} ya han igualado o superado el objetivo de su posición durante la semana (no requieren compensación extra).")
+                                        st.success(f":material/check_circle: **Carga semanal cumplida:** {', '.join(jugadores_cumplidos)} ya han igualado o superado el objetivo de su posición durante la semana (no requieren compensación extra).")
                             else:
                                 st.info("No hay registros de un partido previo o titulares para calcular el déficit.")
 
@@ -2970,8 +2970,8 @@ elif vista_ent_sel == vistas_ent[3]:
                 nuevo_gc = col_g3.number_input("Goles en Contra (Total Equipo):", min_value=0, value=goles_c_actual, key=f"gc_{idx_real}")
                 
                 col_m1, col_m2 = st.columns(2)
-                str_min_gf = col_m1.text_input("⏱️ Minutos Goles a Favor (Base 90', sep. por comas, ej: 18, 45, 82):", value=gf_mins_prev, key=f"mgf_{idx_real}", help="Si es en descuento de 1ª o 2ª parte, anota 45 o 90. Calcula automáticamente qué jugadores estaban en el césped.")
-                str_min_gc = col_m2.text_input("⏱️ Minutos Goles en Contra (Base 90', sep. por comas, ej: 34, 90):", value=gc_mins_prev, key=f"mgc_{idx_real}", help="Calcula automáticamente qué jugadores (y qué portero) estaban en el campo al encajar.")
+                str_min_gf = col_m1.text_input(":material/timer: Minutos Goles a Favor (Base 90', sep. por comas, ej: 18, 45, 82):", value=gf_mins_prev, key=f"mgf_{idx_real}", help="Si es en descuento de 1ª o 2ª parte, anota 45 o 90. Calcula automáticamente qué jugadores estaban en el césped.")
+                str_min_gc = col_m2.text_input(":material/timer: Minutos Goles en Contra (Base 90', sep. por comas, ej: 34, 90):", value=gc_mins_prev, key=f"mgc_{idx_real}", help="Calcula automáticamente qué jugadores (y qué portero) estaban en el campo al encajar.")
 
                 st.markdown("##### :material/list_alt: Rendimiento de Jugadores Convocados")
                 disp_s = sesion.get("disponibilidad", {})
@@ -3201,13 +3201,13 @@ elif vista_ent_sel == vistas_ent[4]:
                 max_ac_post = max(ratios_eval)
 
                 if max_ac_post >= ACWR_DANGER:
-                    pauta = f"🔴 RIESGO SPIKE: Limitar a máx. {techo_min:.0f}' (Comodín / Fuera en últimas series)"
+                    pauta = f"RIESGO SPIKE: Limitar a máx. {techo_min:.0f}' (Comodín / Fuera en últimas series)"
                 elif max_ac_post > ACWR_SWEET_MAX:
-                    pauta = f"🟡 PRECAUCIÓN (>1.30): Techo Sweet Spot {techo_min:.0f}'"
+                    pauta = f"PRECAUCIÓN (>1.30): Techo Sweet Spot {techo_min:.0f}'"
                 elif ac_int_post < ACWR_LOW:
-                    pauta = "🔵 SUBCARGA: Admite bloque compensatorio extra"
+                    pauta = "SUBCARGA: Admite bloque compensatorio extra"
                 else:
-                    pauta = "🟢 SWEET SPOT: Carga óptima asimilable"
+                    pauta = "SWEET SPOT: Carga óptima asimilable"
 
                 row_sim = {
                     "JUGADOR": j_nom, "POS": pos_j,
@@ -3266,7 +3266,7 @@ elif vista_ent_sel == vistas_ent[4]:
                     name="A/C Proyectado (Post-Sesión)", marker=dict(color="#C5A059", size=12, symbol="diamond", line=dict(width=1.5, color="#0b0e14"))
                 ))
                 fig_sim.update_layout(
-                    title="Desplazamiento Proyectado del Ratio A/C (Pre ➔ Post Sesión)",
+                    title="Desplazamiento Proyectado del Ratio A/C (Pre → Post Sesión)",
                     xaxis_title="Ratio Agudo/Crónico (ACWR)", yaxis_title="",
                     height=max(360, len(df_sim_sort) * 24), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)

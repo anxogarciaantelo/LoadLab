@@ -60,7 +60,7 @@ tab_equipo, tab_pizarra, tab_jugadores, tab_rivales = st.tabs([
 with tab_equipo:
     col_comp1_eq, col_comp2_eq = st.columns([1, 3])
     filtro_competicion_eq = col_comp1_eq.selectbox(
-        "▪️ Filtro de Competición:", 
+        ":material/filter_list: Filtro de Competición:", 
         ["Liga", "Copa", "Amistosos", "Global"],
         key="filtro_comp_eq"
     )
@@ -453,12 +453,12 @@ def _render_semaforo_y_sinergias_fragment():
         # Clasificación transparente de Semáforo MD-1
         motivos = []
         if cat_med != "Disponible":
-            semaforo = "🔴 NO DISPONIBLE"
+            semaforo = "NO DISPONIBLE"
             estado_badge = cat_med
             motivos.append(cat_med)
             prio_orden = 3
         elif motivo_sancion:
-            semaforo = "🔴 NO DISPONIBLE"
+            semaforo = "NO DISPONIBLE"
             estado_badge = motivo_sancion
             motivos.append(motivo_sancion)
             prio_orden = 3
@@ -474,14 +474,14 @@ def _render_semaforo_y_sinergias_fragment():
                 motivos.extend(alertas_amb)
 
             if veto_dolor or (rd_reciente and rd_val is not None and rd_val < 75.0) or alertas_rojas or alertas_amb:
-                semaforo = "🟠 PRECAUCIÓN"
+                semaforo = "PRECAUCIÓN"
                 prio_orden = 1
             elif rd_reciente and rd_val is not None:
-                semaforo = "🟢 APTO ÓPTIMO"
+                semaforo = "APTO ÓPTIMO"
                 motivos.append("Carga y Readiness óptimos")
                 prio_orden = 0
             else:
-                semaforo = "⚪ APTO (SIN WELLNESS)"
+                semaforo = "APTO (SIN WELLNESS)"
                 motivos.append(f"Sin encuesta ≤{VENTANA_EXPIRACION_WELLNESS_DIAS}d")
                 prio_orden = 2
 
@@ -514,10 +514,10 @@ def _render_semaforo_y_sinergias_fragment():
         st.info("Añade jugadores en la sección Plantilla para visualizar el Semáforo MD-1.")
     else:
         df_md1 = pd.DataFrame(filas_md1)
-        n_opt = int((df_md1["Semáforo MD-1"] == "🟢 APTO ÓPTIMO").sum())
-        n_prec = int((df_md1["Semáforo MD-1"] == "🟠 PRECAUCIÓN").sum())
-        n_baja = int((df_md1["Semáforo MD-1"] == "🔴 NO DISPONIBLE").sum())
-        rds_aptos = df_md1[df_md1["Semáforo MD-1"] != "🔴 NO DISPONIBLE"]["_rd_num"].dropna()
+        n_opt = int((df_md1["Semáforo MD-1"] == "APTO ÓPTIMO").sum())
+        n_prec = int((df_md1["Semáforo MD-1"] == "PRECAUCIÓN").sum())
+        n_baja = int((df_md1["Semáforo MD-1"] == "NO DISPONIBLE").sum())
+        rds_aptos = df_md1[df_md1["Semáforo MD-1"] != "NO DISPONIBLE"]["_rd_num"].dropna()
         rd_med_txt = f"{rds_aptos.mean():.0f}%" if not rds_aptos.empty else "S/D"
 
         km1, km2, km3, km4 = st.columns(4)
@@ -534,9 +534,9 @@ def _render_semaforo_y_sinergias_fragment():
         if pos_filtro_md1 != "Todas":
             df_md1_view = df_md1_view[df_md1_view["Demarcación"] == pos_filtro_md1]
         if filtro_semaforo == "Solo Aptos":
-            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"] != "🔴 NO DISPONIBLE"]
+            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"] != "NO DISPONIBLE"]
         elif filtro_semaforo == "Solo Precaución y Bajas":
-            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"].isin(["🟠 PRECAUCIÓN", "🔴 NO DISPONIBLE"])]
+            df_md1_view = df_md1_view[df_md1_view["Semáforo MD-1"].isin(["PRECAUCIÓN", "NO DISPONIBLE"])]
 
         orden_demarc = ["Portero", "Central", "Lateral", "Mediocentro", "Mediapunta", "Extremo", "Delantero"]
         demarc_presentes = [d for d in orden_demarc if d in df_md1_view["Demarcación"].values]
@@ -548,7 +548,7 @@ def _render_semaforo_y_sinergias_fragment():
             cols_show_md1 = ["Dorsal", "Jugador", "Lat.", "Semáforo MD-1", "Estado", "Readiness", "A/C Carga", "Min 14d", f"Min {comp_pizarra}", "Contexto MD-1"]
             for dem in demarc_presentes + otras_demarc:
                 df_dem = df_md1_view[df_md1_view["Demarcación"] == dem].sort_values(by=["_prio", "Dorsal"])
-                aptos_dem = int((df_dem["Semáforo MD-1"] != "🔴 NO DISPONIBLE").sum())
+                aptos_dem = int((df_dem["Semáforo MD-1"] != "NO DISPONIBLE").sum())
                 st.markdown(f"##### {esc_html(dem)} ({aptos_dem}/{len(df_dem)} disponibles)")
                 mostrar_tabla_moderna(df_dem[cols_show_md1].style.hide(axis="index"))
 
@@ -787,7 +787,7 @@ def _obtener_df_stats_jugadores(filtro_competicion_jug, partidos_jug):
 def _render_stats_jugadores_fragment():
     col_comp1_jug, _ = st.columns([1, 3])
     filtro_competicion_jug = col_comp1_jug.selectbox(
-        "▪️ Filtro de Competición:", 
+        ":material/filter_list: Filtro de Competición:", 
         ["Liga", "Copa", "Amistosos", "Global"],
         key="filtro_comp_jug"
     )
@@ -829,7 +829,7 @@ def _render_stats_jugadores_fragment():
                     if img_src:
                         avatar_html = f'<img src="{esc_html(img_src)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; margin-right: 10px; border: 1px solid #1c1f26;">'
                     else:
-                        avatar_html = '<span class="material-symbols-rounded" style="font-size: 20px; color: #64748b; margin-right: 10px; vertical-align: middle;">person</span>'
+                        avatar_html = '<span class="material-symbols-outlined" style="font-size: 20px; color: #64748b; margin-right: 10px; vertical-align: middle;">person</span>'
 
                     st.markdown(
                         f"""

@@ -104,11 +104,11 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
                                 if img_src:
                                     img_html = f'<img src="{esc_html(img_src)}" style="border-color: {est_col};">'
                                 else:
-                                    img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
+                                    img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
                             except Exception:
-                                img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
+                                img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
                         else:
-                            img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-rounded" style="font-size: 34px; color: #64748b;">person</span></div>'
+                            img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
                         
                         nombre_esc = esc_html(nombre)
                         dorsal_esc = esc_html(dorsal)
@@ -172,7 +172,7 @@ elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantill
             with c_m5:
                 foto_up = st.file_uploader("Foto de Perfil (Opcional):", type=["jpg", "png", "jpeg"])
                 
-            if st.form_submit_button("💾 Guardar Jugador") and nombre_j:
+            if st.form_submit_button(":material/save: Guardar Jugador") and nombre_j:
                 st.session_state.plantilla.append({
                     "JUGADOR": nombre_j,
                     "POS": "POR" if pos_pri=="Portero" else ("DEF" if pos_pri in ["Central", "Lateral"] else ("MED" if pos_pri in ["Mediocentro", "Mediapunta"] else "ATA")),
@@ -204,7 +204,7 @@ elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantill
         if lista_borrar:
             with st.form("form_baja_jugador"):
                 jugador_a_borrar = st.selectbox("Selecciona el jugador a eliminar (Histórico o Actual):", lista_borrar)
-                st.warning("⚠️ Cuidado: Se borrarán TODOS sus registros históricos (Plantilla, Sesiones, GPS, Lesiones, Antropometría y Valoraciones). Esta acción es irreversible.")
+                st.warning(":material/warning: Cuidado: Se borrarán TODOS sus registros históricos (Plantilla, Sesiones, GPS, Lesiones, Antropometría y Valoraciones). Esta acción es irreversible.")
                 
                 if st.form_submit_button(":material/delete_forever: Confirmar Eliminación Global"):
                     # 1. Borrar de Plantilla
@@ -371,19 +371,19 @@ else:
                             alertas_w = []
                             if u_tqr > 0:
                                 if u_tqr <= 3:
-                                    alertas_w.append(f"🔴 Recuperación Crítica ({u_tqr:.1f})")
+                                    alertas_w.append(f":material/error: Recuperación Crítica ({u_tqr:.1f})")
                                 elif u_tqr == 4:
-                                    alertas_w.append(f"🟡 Recuperación Moderada ({u_tqr:.1f})")
+                                    alertas_w.append(f":material/warning: Recuperación Moderada ({u_tqr:.1f})")
                                     
                             if u_well > 0:
                                 if u_well >= 24:
-                                    alertas_w.append(f"🔴 Wellness Crítico ({u_well:.1f})")
+                                    alertas_w.append(f":material/error: Wellness Crítico ({u_well:.1f})")
                                 elif 18 <= u_well <= 23:
-                                    alertas_w.append(f"🟡 Wellness Moderado ({u_well:.1f})")
+                                    alertas_w.append(f":material/warning: Wellness Moderado ({u_well:.1f})")
 
                             if st_j_w and st_j_w.get("baseline_ok"):
                                 for al_z in evaluar_alertas_readiness(ultimo_w, st_j_w):
-                                    ico_z = "🔴" if al_z["lvl"] == "rojo" else "🟡"
+                                    ico_z = ":material/error:" if al_z["lvl"] == "rojo" else ":material/warning:"
                                     alertas_w.append(f"{ico_z} {al_z['txt']}")
                             
                             if alertas_w:
@@ -446,7 +446,7 @@ else:
                             st.session_state.sesiones, jugador["JUGADOR"], hoy_ci_str, devolver_strain=True, df_master=df_master_ci
                         )
                         alertas_carga_ind = [
-                            f"{'🔴' if a['lvl'] == 'rojo' else '🟡'} {a['txt']}"
+                            f"{':material/error:' if a['lvl'] == 'rojo' else ':material/warning:'} {a['txt']}"
                             for a in evaluar_alertas_carga(
                                 j_ewma,
                                 monot=monot_ind,

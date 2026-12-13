@@ -7,6 +7,7 @@ import streamlit as st
 from utils.auth_guard import verificar_acceso_pagina
 from utils.load_engine import evaluar_panel_banderas_riesgo
 from utils.math_helpers import esc_html, render_estado_vacio, render_kpi_elite
+from utils.ui_components import material_icon
 
 verificar_acceso_pagina()
 
@@ -69,9 +70,9 @@ n_excl = len(excluidos_medicos)
 
 c_kpi1, c_kpi2, c_kpi3, c_kpi4 = st.columns(4)
 with c_kpi1:
-    render_kpi_elite("Riesgo Alto (🔴)", f"{n_alto}", color_borde="#ef4444" if n_alto > 0 else "#10b981")
+    render_kpi_elite("Riesgo Alto", f"{n_alto}", icono="error", color_borde="#ef4444" if n_alto > 0 else "#10b981")
 with c_kpi2:
-    render_kpi_elite("Riesgo Moderado (🟡)", f"{n_moderado}", color_borde="#f59e0b" if n_moderado > 0 else "#10b981")
+    render_kpi_elite("Riesgo Moderado", f"{n_moderado}", icono="warning", color_borde="#f59e0b" if n_moderado > 0 else "#10b981")
 with c_kpi3:
     col_idx = "#ef4444" if indice_medio >= 50 else ("#f59e0b" if indice_medio >= 25 else "#C5A059")
     render_kpi_elite("Índice Medio Plantilla", f"{indice_medio:.0f} / 100", color_borde=col_idx)
@@ -179,10 +180,10 @@ if not df_disp.empty:
 
     def _fmt_semaforo(s):
         if s == "Alto":
-            return "🔴 Alto"
+            return "Alto"
         if s == "Moderado":
-            return "🟡 Moderado"
-        return "🟢 Bajo"
+            return "Moderado"
+        return "Bajo"
 
     def _fmt_zwell(z):
         if z is None or pd.isna(z):
@@ -247,11 +248,12 @@ if not df_disp.empty:
             b_item = b_list[fila_idx + col_offset]
             lvl = b_item["lvl"]
             b_col = "#ef4444" if lvl == "rojo" else ("#f59e0b" if lvl == "amarillo" else "#10b981")
-            b_ico = "🔴" if lvl == "rojo" else ("🟡" if lvl == "amarillo" else "🟢")
+            b_ico_name = "error" if lvl == "rojo" else ("warning" if lvl == "amarillo" else "check_circle")
+            b_ico = material_icon(b_ico_name, size="1rem", color=b_col)
             cols_b[col_offset].markdown(
                 f'<div style="background:#111318; border:1px solid #1c1f26; border-left:4px solid {b_col}; border-radius:8px; padding:12px; margin-bottom:10px; height:100%;">'
                 f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">'
-                f'<strong style="color:#f8fafc; font-size:0.85rem;">{b_ico} {esc_html(b_item["nombre"])}</strong>'
+                f'<strong style="color:#f8fafc; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;">{b_ico} {esc_html(b_item["nombre"])}</strong>'
                 f'<span class="font-mono-hud" style="color:{b_col}; font-size:0.78rem; font-weight:800;">+{b_item["pts"]} pts</span>'
                 f'</div>'
                 f'<p style="color:#94a3b8; font-size:0.8rem; margin:0; line-height:1.35;">{esc_html(b_item["motivo"])}</p>'

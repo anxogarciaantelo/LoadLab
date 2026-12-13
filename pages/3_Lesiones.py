@@ -17,6 +17,7 @@ from utils.load_engine import (
     safe_float,
 )
 from utils.math_helpers import categorizar_duracion, esc_html, meses_esp, mostrar_tabla_moderna
+from utils.ui_components import render_kpi_card
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -127,19 +128,15 @@ else:
                 st.warning("No hay lesiones ni días de baja activos que coincidan con los filtros aplicados.")
             else:
 
-                # Definimos la tarjeta con el diseño de Valoraciones (incluyendo Tooltip interactivo)
+                # Definimos la tarjeta unificada (incluyendo Tooltip interactivo)
                 def tarjeta_kpi_lesiones(titulo, valor, subtitulo="", tooltip="", color_borde="#C5A059"):
-                    tt_html = f" title='{esc_html(tooltip)}'" if tooltip else ""
-                    icon = " <span class='material-symbols-rounded' style='vertical-align: middle; font-size: 1.1rem; color: #94a3b8; opacity: 0.9;'>info</span>" if tooltip else ""
-                    cursor = "help" if tooltip else "default"
-                    
-                    st.markdown(f"""
-                    <div{tt_html} style="background: #111318; border: 1px solid #1c1f26; border-top: 3px solid {color_borde}; border-radius: 10px; padding: 15px 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15); height: 100%; display: flex; flex-direction: column; justify-content: center; cursor: {cursor};">
-                        <p style="color: #f8fafc; font-size: 0.8rem; font-weight: 800; margin: 0 0 10px 0; text-transform: uppercase; letter-spacing: 0.5px; line-height: 1.2; text-align: left;">{esc_html(titulo)}{icon}</p>
-                        <h2 style="color: #f8fafc; font-size: 1.6rem; font-weight: 800; margin: 0; line-height: 1; text-align: center;">{esc_html(valor)}</h2>
-                        {f"<p style='color: {color_borde}; font-size: 0.7rem; font-weight: 600; margin: 8px 0 0 0; text-align: center;'>{esc_html(subtitulo)}</p>" if subtitulo else ""}
-                    </div>
-                    """, unsafe_allow_html=True)
+                    render_kpi_card(
+                        titulo=titulo,
+                        valor=valor,
+                        subtitulo=subtitulo,
+                        tooltip=tooltip,
+                        color_borde=color_borde,
+                    )
                 
                 k1, k2, k3, k4, k5 = st.columns(5)
                 with k1: tarjeta_kpi_lesiones("Lesiones Totales", f"{total_lesiones}", color_borde="#C5A059")
@@ -718,7 +715,7 @@ else:
                         "Ratio A/C": f"{ratio_ac:.2f}",
                         "Dolor D+1": f"{dolor_post:.0f}",
                         "V. Máx": f"{v_sesion:.1f} km/h",
-                        "Estado": "🔴 Regresión (+1 Sesión req.)" if penalizado else "🟢 Superada",
+                        "Estado": "Regresión (+1 Sesión req.)" if penalizado else "Superada",
                         "Motivo / Notas": " | ".join(motivos) if motivos else "-"
                     })
 
@@ -744,13 +741,13 @@ else:
                     
                     if idx < fase_actual: 
                         bg, border = "#064e3b", "#10b981" # Completado
-                        estado = "<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>check_circle</span> COMPLETADO"
+                        estado = "<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>check_circle</span> COMPLETADO"
                     elif idx == fase_actual: 
                         bg, border = "#111318", "#C5A059" # En curso
-                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>sync</span> EN CURSO ({esc_html(comp_txt)}/{esc_html(req_txt)})"
+                        estado = f"<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>sync</span> EN CURSO ({esc_html(comp_txt)}/{esc_html(req_txt)})"
                     else: 
                         bg, border = "#0b0e14", "#1c1f26" # Pendiente
-                        estado = f"<span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>hourglass_empty</span> PENDIENTE (0/{esc_html(req_txt)})"
+                        estado = f"<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>hourglass_empty</span> PENDIENTE (0/{esc_html(req_txt)})"
                         
                     col.markdown(f"""
                     <div style="background-color: {bg}; border: 1px solid {border}; border-top: 4px solid {border}; padding: 10px; border-radius: 8px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.2);">
@@ -763,7 +760,7 @@ else:
                 if historial_progresion:
                     with st.expander(":material/search: Ver Historial de Sesiones de Readaptación"):
                         df_hist = pd.DataFrame(historial_progresion)
-                        mostrar_tabla_moderna(df_hist.style.hide(axis="index").map(lambda x: "color: #ef4444;" if "🔴" in str(x) else "color: #10b981;", subset=["Estado"]))
+                        mostrar_tabla_moderna(df_hist.style.hide(axis="index").map(lambda x: "color: #ef4444;" if "Regresión" in str(x) else "color: #10b981;", subset=["Estado"]))
 
                 st.markdown("---")
                 
@@ -911,7 +908,7 @@ else:
                     bg = "rgba(16, 185, 129, 0.1)" if cumple else "rgba(239, 68, 68, 0.1)"
                     st.markdown(f"""
                     <div style="background-color: {bg}; border-left: 4px solid {color}; padding: 12px; margin-bottom: 8px; border-radius: 6px; display: flex; align-items: center;">
-                        <span class="material-symbols-rounded" style="font-size: 1.5rem; margin-right: 12px; color: {color};">{icon}</span>
+                        <span class="material-symbols-outlined" style="font-size: 1.5rem; margin-right: 12px; color: {color};">{icon}</span>
                         <div>
                             <strong style="color: #f8fafc; font-size: 0.9rem; display: block;">{esc_html(titulo)}</strong>
                             <span style="color: #94a3b8; font-size: 0.8rem;">{esc_html(detalle)}</span>

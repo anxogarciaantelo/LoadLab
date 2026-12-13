@@ -3,7 +3,6 @@ import pandas as pd
 import numpy as np
 from datetime import date, datetime, timedelta
 import os
-import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 from urllib.parse import urlsplit
@@ -11,18 +10,10 @@ import extra_streamlit_components as stx
 import streamlit.components.v1 as components
 # --- NUESTRAS LIBRERÍAS LOCALES ---
 from utils.load_engine import (
-    VENTANA_EXPIRACION_EFICIENCIA_DIAS,
-    VENTANA_EXPIRACION_WELLNESS_DIAS,
-    calcular_monotonia_7d,
+    calcular_progreso_microciclo_90,
     calcular_readiness,
-    calcular_zscore_wellness,
-    calcular_zscores_eficiencia,
-    clasificar_disponibilidad_actual,
-    evaluar_alertas_carga,
-    evaluar_alertas_eficiencia,
-    evaluar_alertas_readiness,
+    evaluar_focos_inicio,
     limpiar_nombre,
-    obtener_ewma_fecha,
     safe_float,
 )
 from utils.math_helpers import (
@@ -34,6 +25,13 @@ from utils.math_helpers import (
     set_login_background,
     sincronizar_plantilla_sesiones,
     validar_estructuras_memoria,
+)
+from utils.ui_components import (
+    material_icon,
+    render_alert_card,
+    render_kpi_card,
+    render_microcycle_progress_bar,
+    render_section_header,
 )
 from database.db_manager import (
     asegurar_sesion_supabase,
@@ -393,7 +391,7 @@ if not st.session_state.autenticado:
             with c_cta2:
                 st.markdown("""
                 <div style="display: flex; align-items: center; height: 46px; padding-left: 10px; color: #cbd5e1; font-size: 0.85rem; font-weight: 700;">
-                    <span class="material-symbols-rounded" style="color: #10b981; margin-right: 6px;">verified</span> Estándar UEFA ECIS & FIFA EPTS
+                    <span class="material-symbols-outlined" style="color: #10b981; margin-right: 6px;">verified</span> Estándar UEFA ECIS & FIFA EPTS
                 </div>
                 """, unsafe_allow_html=True)
 
@@ -407,13 +405,13 @@ if not st.session_state.autenticado:
                         <span style="width: 10px; height: 10px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
                         <span class="font-mono-hud" style="color: #94a3b8; font-size: 0.72rem; margin-left: 8px;">LOADLAB // TELEMETRY_HUD_V2.6</span>
                     </div>
-                    <span class="font-mono-hud" style="color: #10b981; font-size: 0.72rem; background: rgba(16,185,129,0.12); padding: 2px 8px; border-radius: 4px; font-weight: 800;">● LIVE SYNC</span>
+                    <span class="font-mono-hud" style="color: #10b981; font-size: 0.72rem; background: rgba(16,185,129,0.12); padding: 2px 8px; border-radius: 4px; font-weight: 800; display:inline-flex; align-items:center;"><span class="live-dot"></span> LIVE SYNC</span>
                 </div>
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;">
                     <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #10b981; padding: 10px; border-radius: 8px; text-align: center;">
                         <span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">READINESS PLANTILLA</span>
                         <span class="font-mono-hud" style="font-size: 1.45rem; color: #10b981; font-weight: 800;">88.4%</span>
-                        <span class="font-mono-hud" style="font-size: 0.65rem; color: #10b981; display: block;">▲ +4.2% vs MD-3</span>
+                        <span class="font-mono-hud" style="font-size: 0.65rem; color: #10b981; display: block;">+4.2% vs MD-3</span>
                     </div>
                     <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #C5A059; padding: 10px; border-radius: 8px; text-align: center;">
                         <span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">ACWR UNCOUPLED</span>
@@ -428,16 +426,16 @@ if not st.session_state.autenticado:
                 </div>
                 <div style="background: #0b0e14; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
                     <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #cbd5e1; font-weight: 800; margin-bottom: 8px;">
-                        <span>🚩 PANEL DE BANDERAS EXPLICABLES — RIESGO RELATIVO</span>
+                        <span style="display:inline-flex; align-items:center; gap:5px;"><span class="material-symbols-outlined" style="font-size:1rem; color:#C5A059;">flag</span> PANEL DE BANDERAS EXPLICABLES — RIESGO RELATIVO</span>
                         <span class="font-mono-hud" style="color: #C5A059;">Z-SCORE + EWMA + VMAX</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(239,68,68,0.1); border-left: 3px solid #ef4444; border-radius: 4px; margin-bottom: 6px;">
                         <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#10 M. Oyarzabal <span style="color:#94a3b8; font-weight:600;">(EXT)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 ➔ 3/6 BANDERAS (ALTO)</span>
+                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 → 3/6 BANDERAS (ALTO)</span>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(16,185,129,0.08); border-left: 3px solid #10b981; border-radius: 4px;">
                         <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#8 M. Merino <span style="color:#94a3b8; font-weight:600;">(MED)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax >91% ➔ 0/6 BANDERAS (BAJO)</span>
+                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax >91% → 0/6 BANDERAS (BAJO)</span>
                     </div>
                 </div>
             </div>
@@ -470,7 +468,7 @@ if not st.session_state.autenticado:
                 st.markdown(f"""
                 <div style="background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.10) 0%, #111318 75%); border: 1px solid rgba(255,255,255,0.07); border-top: 2px solid #C5A059; border-radius: 12px; padding: 20px; margin-bottom: 18px; min-height: 200px; box-shadow: 0 10px 25px rgba(0,0,0,0.4);">
                     <div style="background: rgba(197, 160, 89, 0.12); width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #C5A059; margin-bottom: 12px;">
-                        <span class="material-symbols-rounded" style="font-size: 1.6rem;">{ic_b}</span>
+                        <span class="material-symbols-outlined" style="font-size: 1.6rem;">{ic_b}</span>
                     </div>
                     <h4 style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 8px 0;">{tit_b}</h4>
                     <p style="color: #94a3b8; font-size: 0.86rem; line-height: 1.5; margin: 0;">{desc_b}</p>
@@ -507,7 +505,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 </p>
 
 <div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">monitoring</span></div>
+<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">monitoring</span></div>
 <div>
 <h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Carga y Demandas (EWMA / ACWR)</h4>
 <p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Monitoriza el Ratio A/C (Sweet Spot), strain acumulado y densidad competitiva para mitigar riesgo.</p>
@@ -515,7 +513,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 </div>
 
 <div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">psychology</span></div>
+<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">psychology</span></div>
 <div>
 <h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Panel de Banderas de Riesgo</h4>
 <p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Banderas rojas y ámbar explicables (EWMA, Z-Score de dolor, VMax y strain) para prevenir sobrecargas en la plantilla.</p>
@@ -523,7 +521,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 </div>
 
 <div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">fitness_center</span></div>
+<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">fitness_center</span></div>
 <div>
 <h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Rendimiento & Fuerza VBT</h4>
 <p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Seguimiento neuromuscular, Perfil Carga-Velocidad (VBT) en Sentadilla, ROM, test de salto (CMJ) y asimetrías.</p>
@@ -531,7 +529,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
 </div>
 
 <div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-rounded" style="font-size: 1.5rem;">healing</span></div>
+<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">healing</span></div>
 <div>
 <h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Enfermería, RTP & Antropometría</h4>
 <p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Control de bajas, fases de readaptación (Return to Play) y composición corporal de élite.</p>
@@ -549,7 +547,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
             st.markdown("<p style='color: #94a3b8; font-size: 0.95rem; margin-bottom: 25px;'>Accede a tu cuenta para continuar.</p>", unsafe_allow_html=True)
 
             if st.session_state.pop("password_actualizada_ok", False):
-                st.success("✅ Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva contraseña.")
+                st.success(":material/check_circle: Contraseña actualizada correctamente. Ya puedes iniciar sesión con tu nueva contraseña.")
             err_rec_msg = st.session_state.pop("recovery_error_msg", None)
             if err_rec_msg:
                 st.warning(err_rec_msg)
@@ -579,7 +577,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                             cookie_manager.set("loadlab_refresh", res.session.refresh_token, expires_at=exp_date, key="set_2")
                             cookie_manager.set("loadlab_uid", res.user.id, expires_at=exp_date, key="set_3")
                             
-                            st.success("✅ Autenticado. Guardando credenciales de forma segura...")
+                            st.success(":material/check_circle: Autenticado. Guardando credenciales de forma segura...")
                             components.html("<script>setTimeout(function(){ window.parent.location.reload(); }, 1500);</script>", height=0)
                         else:
                             st.session_state.autenticado = True
@@ -622,7 +620,7 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                 
                 st.markdown("""
                     <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 10px; margin-bottom: 15px; line-height: 1.5; background-color: rgba(15, 23, 42, 0.5); padding: 12px; border-radius: 6px; border-left: 3px solid #C5A059;">
-                        <span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px; color: #C5A059;">lock</span> <strong>Aviso RGPD:</strong> Eres el <strong>Responsable del Tratamiento</strong> de los datos. Usa alias si no tienes consentimiento explícito.
+                        <span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px; color: #C5A059;">lock</span> <strong>Aviso RGPD:</strong> Eres el <strong>Responsable del Tratamiento</strong> de los datos. Usa alias si no tienes consentimiento explícito.
                     </div>
                 """, unsafe_allow_html=True)
 
@@ -728,7 +726,7 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                         if img_src:
                             img_html = f'<img src="{esc_html(img_src)}" style="width:90px; height:90px; object-fit: cover; border-radius:50%; margin-bottom: 15px; box-shadow: 0 6px 12px rgba(0,0,0,0.15); border: 2px solid #e4e4e7;">'
                         else:
-                            img_html = '<div style="display: flex; justify-content: center; align-items: center; height: 90px; margin-bottom: 15px;"><span class="material-symbols-rounded" style="font-size: 50px; color: #C5A059;">shield</span></div>'
+                            img_html = '<div style="display: flex; justify-content: center; align-items: center; height: 90px; margin-bottom: 15px;"><span class="material-symbols-outlined" style="font-size: 50px; color: #C5A059;">shield</span></div>'
                             
                         nombre = esc_html(eq_info.get('nombre', 'Equipo'))
                         division = esc_html(eq_info.get('division') or "Sin división")
@@ -825,7 +823,7 @@ if st.session_state.get("equipo_seleccionado", False):
     if img_src:
         img_html = f'<img src="{esc_html(img_src)}" style="width:68px; height:68px; object-fit:cover; border-radius:50%; border:2px solid #C5A059; box-shadow:0 4px 15px rgba(197,160,89,0.3); flex-shrink:0;">'
     else:
-        img_html = '<div style="width:68px; height:68px; border-radius:50%; border:2px solid #C5A059; display:flex; align-items:center; justify-content:center; background:#0b0e14; flex-shrink:0;"><span class="material-symbols-rounded" style="font-size:36px; color:#C5A059;">shield</span></div>'
+        img_html = '<div style="width:68px; height:68px; border-radius:50%; border:2px solid #C5A059; display:flex; align-items:center; justify-content:center; background:#0b0e14; flex-shrink:0;"><span class="material-symbols-outlined" style="font-size:36px; color:#C5A059;">shield</span></div>'
 
     hoy_banner_str = str(date.today())
     total_plantilla_b = len(st.session_state.get("plantilla", []))
@@ -952,159 +950,32 @@ if st.session_state.get("equipo_seleccionado", False):
         rival_text = proximo_partido.get('rival', 'Rival Desconocido')
         fecha_partido_text = fecha_p_dt.strftime("%d/%m/%Y")
         
-        if dias_diff == 0: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>emergency</span> MATCH DAY"
-        elif dias_diff == 1: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>bolt</span> MD - 1"
-        elif dias_diff == 2: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>local_fire_department</span> MD - 2"
-        elif dias_diff == 3: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>directions_run</span> MD - 3"
-        elif dias_diff == 4: md_text = "<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>psychology</span> MD - 4"
-        else: md_text = f"<span class='material-symbols-rounded' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>calendar_month</span> MD - {dias_diff}"
+        if dias_diff == 0: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>emergency</span> MATCH DAY"
+        elif dias_diff == 1: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>bolt</span> MD - 1"
+        elif dias_diff == 2: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>local_fire_department</span> MD - 2"
+        elif dias_diff == 3: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>directions_run</span> MD - 3"
+        elif dias_diff == 4: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>psychology</span> MD - 4"
+        else: md_text = f"<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>calendar_month</span> MD - {dias_diff}"
 
     ciudad_club = st.session_state.get("ubicacion_local", "Santiago de Compostela")
     clima_hoy = obtener_clima(ciudad_club, hoy_str)
     clima_str = f"{clima_hoy['temp']}°C | {clima_hoy['estado']}" if clima_hoy else "Desconocido"
 
-    # 2.2 Motor de Alertas
-    alertas_readiness = []
-    alertas_carga = []
-    bajas_medicas = []
-    readaptacion = []
-
+    # 2.2 Motor inteligente de alertas y disponibilidad
     df_master = st.session_state.get("df_master_informes", pd.DataFrame())
-    zscore_well_cache = {}
-    zscore_efi_cache = {}
-    
-    # 1. Extraer última sesión con datos ORDENADA CRONOLÓGICAMENTE por fecha
-    ultimas_sesiones = {}
-    sesiones_con_datos = sorted(
-        [s for s in st.session_state.sesiones if s.get("informe_generado") and s["fecha"] <= hoy_str],
-        key=lambda x: x["fecha"]
-    )
-    
-    # --- NUEVA LÓGICA DE ENFERMERÍA (Fuente única en load_engine) ---
-    estado_actual_map = clasificar_disponibilidad_actual(
-        st.session_state.plantilla,
-        st.session_state.sesiones,
-        st.session_state.lesiones,
+    focos_data = evaluar_focos_inicio(
+        df_master=df_master,
+        plantilla=st.session_state.plantilla,
+        sesiones=st.session_state.sesiones,
+        lesiones=st.session_state.lesiones,
         fecha_ref=hoy_dt,
+        ewma_cache=st.session_state.get("ewma_diario_cache"),
     )
-    for info_est in estado_actual_map.values():
-        if info_est["categoria"] == "Lesionado":
-            bajas_medicas.append({"jug": info_est["jugador"], "txt": "Lesionado"})
-        elif info_est["categoria"] == "Readaptación":
-            readaptacion.append({"jug": info_est["jugador"], "txt": "Readaptación (RTP)"})
-
-    for s in sesiones_con_datos:
-        md_s = "MD" if "Partido" in str(s.get("tipo", "")) else s.get("descripcion", "TD")
-        for d in s.get("datos_informe", []):
-            if safe_float(d.get("TQR", 0)) > 0 or safe_float(d.get("WELLNESS", 0)) > 0 or safe_float(d.get("MIN", 0)) > 0:
-                ultimas_sesiones[limpiar_nombre(d["JUGADOR"])] = {"fecha": s["fecha"], "md": md_s, "datos": d}
-
-    bajas_clean = {limpiar_nombre(b["jug"]) for b in bajas_medicas}
-    excluidos_carga_clean = (
-        bajas_clean
-        | {limpiar_nombre(r["jug"]) for r in readaptacion}
-        | {k for k, v in estado_actual_map.items() if v["categoria"] == "No disponible"}
-    )
-    for jug_limpio, info_ult in ultimas_sesiones.items():
-        jug = info_ult["datos"]["JUGADOR"]
-        if jug_limpio in bajas_clean:
-            continue
-
-        fecha_ult_str = info_ult["fecha"]
-        dias_antig = (hoy_dt - datetime.strptime(fecha_ult_str, "%Y-%m-%d").date()).days
-        if dias_antig > VENTANA_EXPIRACION_WELLNESS_DIAS:
-            continue
-
-        if fecha_ult_str not in zscore_well_cache:
-            zscore_well_cache[fecha_ult_str] = calcular_zscore_wellness(df_master, fecha_ult_str)
-        st_j = zscore_well_cache[fecha_ult_str].get(jug)
-
-        for al_r in evaluar_alertas_readiness(info_ult["datos"], st_j):
-            alertas_readiness.append({"jug": jug, "txt": al_r["txt"], "lvl": al_r["lvl"]})
-    
-    # --- B. ALERTAS DE CARGA Y EFICIENCIA METABÓLICA ---
-    ewma_hoy = obtener_ewma_fecha(hoy_str, df_master=df_master, sesiones=st.session_state.sesiones)
-    vmax_hist_dict = {}
-    ult_sprint_dict = {}
-    
-    if not df_master.empty:
-        # Vacuna de Velocidad: Última exposición a >= 85% Vmax (SOLO GPS REAL)
-        if 'VMAX' in df_master.columns:
-            df_real_gps = df_master[df_master.get('GPS_VIRTUAL', False) != True].copy()
-            if not df_real_gps.empty:
-                df_real_gps['JUG_CLEAN'] = df_real_gps['JUGADOR'].map(limpiar_nombre)
-                vmax_hist_dict = df_real_gps.groupby('JUG_CLEAN')['VMAX'].max().to_dict()
-                df_real_gps['es_pico'] = df_real_gps.apply(
-                    lambda r: r['VMAX'] >= (vmax_hist_dict.get(r['JUG_CLEAN'], 0) * 0.85)
-                    if vmax_hist_dict.get(r['JUG_CLEAN'], 0) > 25.0 else False,
-                    axis=1,
-                )
-                df_picos = df_real_gps[df_real_gps['es_pico'] & (df_real_gps['FECHA'] <= hoy_str)]
-                ult_sprint_dict = df_picos.groupby('JUG_CLEAN')['FECHA'].max().to_dict()
-
-    altas_medicas_dict = {}
-    for l in st.session_state.lesiones:
-        if l.get("estado") == "Recuperado" and l.get("dias_baja"):
-            fecha_alta = datetime.strptime(l["id_sesion"], "%Y-%m-%d").date() + timedelta(days=int(l["dias_baja"]))
-            jug_alta_clean = limpiar_nombre(l["jugador"])
-            if jug_alta_clean not in altas_medicas_dict or fecha_alta > altas_medicas_dict[jug_alta_clean]:
-                altas_medicas_dict[jug_alta_clean] = fecha_alta
-
-    for jug, vals in ewma_hoy.items():
-        jug_l = limpiar_nombre(jug)
-        if jug_l in excluidos_carga_clean:
-            continue
-
-        # 1. Picos de Carga (Interna, HSR, ACC, DCC, Sprint) y Burnout (Foster ddof=0)
-        monot, strain = calcular_monotonia_7d(st.session_state.sesiones, jug, hoy_str, devolver_strain=True, df_master=df_master)
-        est_jug_cat = estado_actual_map.get(jug_l, {}).get("categoria")
-        for al_c in evaluar_alertas_carga(vals, monot=monot, strain=strain, estado_jugador=est_jug_cat):
-            alertas_carga.append({"jug": jug, "txt": al_c["txt"], "lvl": al_c["lvl"]})
-
-        # 2. Eficiencia Metabólica y Neuromuscular (con ventana de expiración y n >= 5, excluyendo GPS virtual)
-        if jug_l in ultimas_sesiones:
-            info_ult = ultimas_sesiones[jug_l]
-            fecha_ult_str = info_ult["fecha"]
-            dias_antig_efi = (hoy_dt - datetime.strptime(fecha_ult_str, "%Y-%m-%d").date()).days
-            if dias_antig_efi <= VENTANA_EXPIRACION_EFICIENCIA_DIAS:
-                if fecha_ult_str not in zscore_efi_cache:
-                    zscore_efi_cache[fecha_ult_str] = calcular_zscores_eficiencia(df_master, fecha_ult_str)
-                for al_e in evaluar_alertas_eficiencia(info_ult["datos"], info_ult.get("md", "TD"), zscore_efi_cache[fecha_ult_str]):
-                    alertas_carga.append({"jug": jug, "txt": al_e["txt"], "lvl": al_e["lvl"]})
-
-        # 3. Vacuna de Velocidad (solo jugadores disponibles; lesionados y RTP excluidos arriba)
-        if vmax_hist_dict.get(jug_l, 0) > 25.0:
-            ult_fecha_str = ult_sprint_dict.get(jug_l)
-            fecha_base_conteo = datetime.strptime(ult_fecha_str, "%Y-%m-%d").date() if ult_fecha_str else None
-            
-            alta_dt = altas_medicas_dict.get(jug_l)
-            if alta_dt:
-                if not fecha_base_conteo or alta_dt > fecha_base_conteo:
-                    fecha_base_conteo = alta_dt
-                    
-            if fecha_base_conteo:
-                dias_sin_sprint = (hoy_dt - fecha_base_conteo).days
-                if dias_sin_sprint >= 10:
-                    alertas_carga.append({"jug": jug, "txt": f"Sin >85% VMax: {dias_sin_sprint}d", "lvl": "rojo"})
-                elif dias_sin_sprint >= 8:
-                    alertas_carga.append({"jug": jug, "txt": f"Sin >85% VMax: {dias_sin_sprint}d", "lvl": "amarillo"})
-            else:
-                alertas_carga.append({"jug": jug, "txt": "Falta estímulo VMax", "lvl": "amarillo"})
-
-    def dedup_alertas(lista):
-        vistos = {}
-        for item in lista:
-            if item["jug"] not in vistos: vistos[item["jug"]] = item
-            else:
-                if item["lvl"] == "rojo" and vistos[item["jug"]]["lvl"] == "amarillo":
-                    vistos[item["jug"]] = item
-                elif item["lvl"] == vistos[item["jug"]]["lvl"]:
-                    vistos[item["jug"]]["txt"] += f" | {item['txt']}"
-        return list(vistos.values())
-        
-    alertas_readiness = dedup_alertas(alertas_readiness)
-    alertas_carga = dedup_alertas(alertas_carga)
-    alertas_medicas = [{"jug": b["jug"], "txt": b["txt"], "lvl": "rojo"} for b in bajas_medicas] + [{"jug": r["jug"], "txt": r["txt"], "lvl": "amarillo"} for r in readaptacion]
+    focos_principales = focos_data.get("focos_principales", [])
+    avisos_moderados = focos_data.get("avisos_moderados", [])
+    bajas_medicas = focos_data.get("bajas_medicas", [])
+    readaptacion = focos_data.get("readaptacion", [])
+    es_dia_descanso = focos_data.get("es_dia_libre", False)
 
     def get_avatar_html(jugador_nombre):
         for p in st.session_state.get("plantilla", []):
@@ -1112,51 +983,29 @@ if st.session_state.get("equipo_seleccionado", False):
                 if p.get("foto"):
                     img_src = resolver_url_media(p["foto"])
                     if img_src:
-                        return f"<img src='{esc_html(img_src)}' style='width:24px; height:24px; border-radius:50%; object-fit: cover; margin-right: 8px; border: 1px solid #111318;'>"
+                        return f"<img src='{esc_html(img_src)}' style='width:26px; height:26px; border-radius:50%; object-fit: cover; border: 1px solid rgba(197,160,89,0.45);'>"
                 break
-        return "<span class='material-symbols-rounded' style='font-size: 20px; margin-right: 8px; vertical-align: middle;'>person</span>"
+        return material_icon("person", size="1.25rem", color="#94a3b8")
 
-    def render_alertas_grid(alertas, nivel_predeterminado="verde"):
-        if not alertas:
-            return "<div style='color: #10b981; font-weight: 800; font-size: 0.95rem; padding: 20px 10px; text-align: center; margin-top: 10px;'><span class='material-symbols-rounded' style='vertical-align: text-bottom; font-size: 1.4rem; margin-right: 6px;'>check_circle</span> Sin alertas activas</div>"
-        
-        orden_niveles = {"rojo": 0, "amarillo": 1, "verde": 2}
-        alertas_ordenadas = sorted(alertas, key=lambda x: orden_niveles.get(x.get("lvl", nivel_predeterminado), 3))
-        
-        # Eliminamos el scroll para que las tarjetas ocupen su tamaño natural completo
-        html = "<div style='display: flex; flex-direction: column; gap: 8px; padding-bottom: 10px;'>"
-        
-        for a in alertas_ordenadas:
-            nivel = a.get("lvl", nivel_predeterminado)
-            color = "#ef4444" if nivel == "rojo" else ("#f59e0b" if nivel == "amarillo" else "#10b981")
-            bg = "rgba(239, 68, 68, 0.1)" if nivel == "rojo" else ("rgba(245, 158, 11, 0.1)" if nivel == "amarillo" else "rgba(16, 185, 129, 0.1)")
-            avatar = get_avatar_html(a["jug"])
-            
-            html += f"<div style='background: {bg}; border: 1px solid {color}40; border-left: 4px solid {color}; padding: 12px 14px; border-radius: 8px; display: flex; flex-direction: column; box-shadow: 0 2px 6px rgba(0,0,0,0.15);'><div style='display: flex; align-items: center; margin-bottom: 6px;'>{avatar}<span style='color: #f8fafc; font-size: 0.95rem; font-weight: 800;'>{esc_html(a['jug'])}</span></div><span style='color: {color}; font-size: 0.85rem; font-weight: 800; line-height: 1.3;'>{esc_html(a['txt'])}</span></div>"
-            
-        html += "</div>"
-        return html
-
-    # Modificamos las proporciones: Menos contexto (0.9), mucho más espacio a las alertas (1.7)
-    c_ctx, c_read, c_carga, c_med = st.columns([0.9, 1.7, 1.7, 1.7])
+    # --- BARRA DE CONTEXTO SEMANAL + SEMÁFORO DE PLANTILLA ---
+    c_ctx, c_sem = st.columns([0.95, 2.05], gap="large")
 
     with c_ctx:
         html_ctx = f"""
-<div style="background: linear-gradient(135deg, #111318, #16191f); border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; border-radius: 8px; padding: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.4); height: 100%; display: flex; flex-direction: column; justify-content: center; text-align: center;">
-<h2 style="color: #f8fafc; font-size: 1.5rem; font-weight: 800; margin: 0 0 10px 0;">{md_text}</h2>
-<div style="color: #f8fafc; font-size: 1.1rem; font-weight: 800; margin-bottom: 2px;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1.2rem; margin-right: 6px;">sports_score</span> {esc_html(rival_text)}</div>
-<div style="color: #94a3b8; font-size: 0.8rem; font-weight: 600; margin-bottom: 12px;">{esc_html(fecha_partido_text)}</div>
-<div style="color: #C5A059; font-size: 0.8rem; font-weight: 800; margin-top: auto; padding-top: 10px; border-top: 1px solid #111318;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">location_on</span> {esc_html(ciudad_club)} | {esc_html(clima_str)}</div>
+<div style="background: linear-gradient(135deg, #111318, #16191f); border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; border-radius: 10px; padding: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.4); display: flex; flex-direction: column; justify-content: center; text-align: center;">
+<h2 style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0 0 8px 0;">{md_text}</h2>
+<div style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin-bottom: 2px;"><span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1.15rem; margin-right: 6px;">sports_score</span> {esc_html(rival_text)}</div>
+<div style="color: #94a3b8; font-size: 0.78rem; font-weight: 600; margin-bottom: 10px;">{esc_html(fecha_partido_text)}</div>
+<div style="color: #C5A059; font-size: 0.78rem; font-weight: 800; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06);"><span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">location_on</span> {esc_html(ciudad_club)} | {esc_html(clima_str)}</div>
 </div>
 """
         st.markdown(html_ctx, unsafe_allow_html=True)
-        # NUEVO BLOQUE: ÚLTIMOS 5 PARTIDOS
+
         partidos_jugados = [s for s in st.session_state.sesiones if "Partido" in s.get("tipo", "") and s["fecha"] < hoy_str]
         partidos_jugados.sort(key=lambda x: x["fecha"], reverse=True)
         ultimos_5 = partidos_jugados[:5]
-        
+
         html_ultimos = "<div style='margin-top: 12px;'><p style='color: #64748b; font-size: 0.75rem; text-transform: uppercase; font-weight: 800; margin-bottom: 8px; letter-spacing: 0.5px;'>Últimos 5 Partidos</p>"
-        
         if ultimos_5:
             for p in ultimos_5:
                 gf = int(safe_float(p.get("goles_favor", 0)))
@@ -1164,11 +1013,11 @@ if st.session_state.get("equipo_seleccionado", False):
                 rival = esc_html(p.get("rival", "Rival"))
                 cond_p = esc_html("CASA" if p.get("condicion", "Casa") == "Casa" else "FUERA")
                 comp_p = esc_html(p.get("competicion", "AMIS")[:4].upper() if p.get("tipo") == "Partido Oficial" else "AMIS")
-                
+
                 if gf > gc: color_res, letra = "#10b981", "V"
                 elif gf < gc: color_res, letra = "#ef4444", "D"
                 else: color_res, letra = "#f59e0b", "E"
-                
+
                 html_ultimos += (
                     f"<div style='background: linear-gradient(90deg, {color_res}12 0%, #111318 45%); border: 1px solid rgba(255,255,255,0.06); border-left: 3px solid {color_res}; border-radius: 8px; padding: 7px 10px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.25);'>"
                     f"<div style='display: flex; align-items: center; gap: 7px; overflow: hidden;'>"
@@ -1181,111 +1030,149 @@ if st.session_state.get("equipo_seleccionado", False):
                     f"<div class='font-mono-hud' style='background: #0b0e14; border: 1px solid rgba(197,160,89,0.25); padding: 2px 8px; border-radius: 5px; color: #f8fafc; font-size: 0.85rem; font-weight: 800; margin-left: 8px; flex-shrink: 0;'>{gf}<span style='color:#C5A059; margin:0 3px;'>:</span>{gc}</div>"
                     f"</div>"
                 )
-            
+        else:
+            html_ultimos += "<p style='color: #64748b; font-size: 0.78rem; margin: 0;'>Sin partidos registrados todavía.</p>"
         html_ultimos += "</div>"
         st.markdown(html_ultimos, unsafe_allow_html=True)
-        
-    with c_read:
-        html_read = f"""
-<div style="background: #111318; border: 1px solid #111318; border-top: 3px solid #f59e0b; border-radius: 8px; padding: 10px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
-<p style="color: #f8fafc; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0 0 10px 0;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">psychology</span> Readiness & Bienestar</p>
-{render_alertas_grid(alertas_readiness)}
-</div>
-"""
-        st.markdown(html_read, unsafe_allow_html=True)
 
-    with c_carga:
-        html_carga = f"""
-<div style="background: #111318; border: 1px solid #111318; border-top: 3px solid #ef4444; border-radius: 8px; padding: 10px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
-<p style="color: #f8fafc; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0 0 10px 0;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">local_fire_department</span> Riesgo de Carga</p>
-{render_alertas_grid(alertas_carga)}
-</div>
-"""
-        st.markdown(html_carga, unsafe_allow_html=True)
+    with c_sem:
+        # 1. Semáforo de plantilla (3 tarjetas KPI coherentes: Alertas, Readaptación, Baja médica)
+        render_section_header("Semáforo de plantilla", icono="traffic", compact=True)
+        n_focos = len(focos_principales)
+        n_iso = len(avisos_moderados)
+        n_rtp = len(readaptacion)
+        n_baja = len(bajas_medicas)
 
-    with c_med:
-        html_med = f"""
-<div style="background: #111318; border: 1px solid #111318; border-top: 3px solid #8b5cf6; border-radius: 8px; padding: 10px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
-<p style="color: #f8fafc; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0 0 10px 0;"><span class="material-symbols-rounded" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">healing</span> Enfermería & RTP</p>
-{render_alertas_grid(alertas_medicas)}
-</div>
-"""
-        st.markdown(html_med, unsafe_allow_html=True)
+        def _resumen_nombres(lista_noms, vacio_txt):
+            if not lista_noms:
+                return vacio_txt
+            if len(lista_noms) <= 2:
+                return ", ".join(lista_noms)
+            return f"{', '.join(lista_noms[:2])} +{len(lista_noms) - 2}"
+
+        sub_alertas = (
+            f"+{n_iso} aviso moderado aislado" if n_iso == 1
+            else (f"+{n_iso} avisos moderados aislados" if n_iso > 1 else ("Sin focos críticos hoy" if n_focos == 0 else "Atención prioritaria"))
+        )
+
+        k_al, k_rtp, k_baj = st.columns(3)
+        with k_al:
+            render_kpi_card(
+                "Alertas",
+                f"{n_focos}",
+                subtitulo=sub_alertas,
+                icono="warning",
+                color_borde="#ef4444" if n_focos > 0 else ("#f59e0b" if n_iso > 0 else "#10b981"),
+            )
+        with k_rtp:
+            render_kpi_card(
+                "Readaptación",
+                f"{n_rtp}",
+                subtitulo=_resumen_nombres(readaptacion, "Sin jugadores en RTP"),
+                icono="directions_run",
+                color_borde="#f59e0b" if n_rtp > 0 else "#C5A059",
+            )
+        with k_baj:
+            render_kpi_card(
+                "Baja médica",
+                f"{n_baja}",
+                subtitulo=_resumen_nombres(bajas_medicas, "Enfermería vacía"),
+                icono="healing",
+                color_borde="#ef4444" if n_baja > 0 else "#10b981",
+            )
+
+        # 2. Focos de atención hoy (TODOS los jugadores con riesgo real, lenguaje de vestuario sin recomendaciones)
+        sub_focos = "Día libre / descanso · alertas de carga baja suprimidas" if es_dia_descanso else "Riesgo alto, dolor agudo o combinación de alertas"
+        render_section_header("Focos de atención hoy", icono="notifications_active", subtitulo=sub_focos)
+
+        if focos_principales:
+            for idx_f in range(0, len(focos_principales), 2):
+                cols_f = st.columns(2)
+                for off_f in range(2):
+                    if idx_f + off_f < len(focos_principales):
+                        f_item = focos_principales[idx_f + off_f]
+                        with cols_f[off_f]:
+                            render_alert_card(
+                                jugador=f_item["jugador"],
+                                nivel=f_item["nivel"],
+                                alertas=f_item["alertas"],
+                                avatar_html=get_avatar_html(f_item["jugador"]),
+                                meta_txt=f"{f_item['n_banderas']} alertas" if f_item["n_banderas"] >= 2 else f_item["semaforo"],
+                            )
+        else:
+            st.markdown(
+                f'<div class="ll-alert-card" style="border-left: 4px solid #10b981; background: rgba(16,185,129,0.06);">'
+                f'<div style="display:flex; align-items:center; gap:8px; color:#10b981; font-weight:800; font-size:0.9rem;">'
+                f'{material_icon("check_circle", size="1.2rem", color="#10b981")} Sin focos de riesgo activos hoy'
+                f'</div></div>',
+                unsafe_allow_html=True,
+            )
+
+        if avisos_moderados:
+            noms_iso = ", ".join(esc_html(av["jugador"]) for av in avisos_moderados)
+            st.markdown(
+                f'<div class="ll-alert-summary">'
+                f'{material_icon("info", size="1.05rem", color="#f59e0b")}'
+                f'<span><strong style="color:#f59e0b;">{len(avisos_moderados)} aviso(s) moderado(s) aislado(s):</strong> {noms_iso}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+            st.page_link("pages/8_Predicción_de_lesiones.py", label="Ver detalle en Banderas de Riesgo", icon=":material/flag:")
 
     st.markdown("---")
 
-    # --- 3. GRÁFICOS DE EVOLUCIÓN DEL MICROCICLO ---
-    if not df_master.empty:
-        df_sem = df_master[(df_master['FECHA'] >= str(lunes)) & (df_master['FECHA'] <= str(domingo))].copy()
-        
-        if not df_sem.empty:
-            df_sem['TQR'] = df_sem['TQR'].replace(0, np.nan)
-            df_sem['WELLNESS'] = df_sem['WELLNESS'].replace(0, np.nan)
-            
-            # Agrupación interna ampliada
-            cols_int = ['WELLNESS', 'TQR', 'CARGA']
-            for factor in ['W_Fatiga', 'W_Sueño', 'W_Dolor', 'W_Estres', 'W_Humor']:
-                if factor in df_sem.columns: cols_int.append(factor)
-                
-            df_diario_int = df_sem.groupby('FECHA')[cols_int].mean().reset_index()
-            
-            # Agrupación externa ampliada
-            df_sem_gps = df_sem[df_sem['DIS'] > 0]
-            if not df_sem_gps.empty:
-                df_diario_ext = df_sem_gps.groupby('FECHA')[['DIS', 'DIS AI', 'ACC', 'DCC']].mean().reset_index()
-            else:
-                df_diario_ext = pd.DataFrame(columns=['FECHA', 'DIS', 'DIS AI', 'ACC', 'DCC'])
-                
-            df_diario = pd.merge(df_diario_int, df_diario_ext, on='FECHA', how='left').fillna(0)
-            
-            df_diario['DIA_NOMBRE'] = pd.to_datetime(df_diario['FECHA']).dt.weekday.map({
-                0: 'Lunes', 1: 'Martes', 2: 'Miércoles', 3: 'Jueves', 4: 'Viernes', 5: 'Sábado', 6: 'Domingo'
-            })
-            
-            cg1, cg2, cg3 = st.columns(3)
-            
-            with cg1:
-                fig_w = go.Figure()
-                
-                # Barras apiladas para factores de Wellness
-                colores_w = px.colors.qualitative.Set2
-                factores = ['W_Fatiga', 'W_Sueño', 'W_Dolor', 'W_Estres', 'W_Humor']
-                nombres_w = ['Fatiga', 'Sueño', 'Dolor', 'Estrés', 'Humor']
-                for i, factor in enumerate(factores):
-                    if factor in df_diario.columns:
-                        fig_w.add_trace(go.Bar(x=df_diario['DIA_NOMBRE'], y=df_diario[factor], name=nombres_w[i], marker_color=colores_w[i], yaxis="y1"))
-                
-                # Línea Dorada de TQR
-                fig_w.add_trace(go.Scatter(x=df_diario['DIA_NOMBRE'], y=df_diario['TQR'], name="TQR", mode="lines+markers", line=dict(color="#C5A059", width=3), yaxis="y2"))
-                
-                fig_w.update_layout(title="Bienestar", barmode='stack', yaxis=dict(title="Puntos Wellness", range=[0, 35]), yaxis2=dict(title="TQR", overlaying="y", side="right", range=[0, 10]), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig_w, use_container_width=True)
-                
-            with cg2:
-                fig_c = go.Figure()
-                fig_c.add_trace(go.Bar(x=df_diario['DIA_NOMBRE'], y=df_diario['CARGA'], name="Carga (UA)", marker_color="#C5A059"))
-                fig_c.update_layout(title="Carga Interna Acumulada", yaxis_title="UA", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig_c, use_container_width=True)
-                
-            with cg3:
-                fig_ext = go.Figure()
-                if 'DIS' in df_diario.columns:
-                    # Barra dorada sólida al 100% de opacidad
-                    fig_ext.add_trace(go.Bar(x=df_diario['DIA_NOMBRE'], y=df_diario['DIS'], name="Distancia (km)", marker_color="#C5A059", opacity=1.0, yaxis="y1"))
-                    
-                    # Suma de tensión mecánica (ACC + DCC) en color verde de la app
-                    df_diario['TENSION'] = df_diario['ACC'] + df_diario['DCC']
-                    fig_ext.add_trace(go.Scatter(x=df_diario['DIA_NOMBRE'], y=df_diario['TENSION'], name="Tensión (ACC+DCC)", mode="lines+markers", line=dict(color="#10b981", width=3, dash="dot"), yaxis="y2"))
-                    
-                    # Línea plateada (e2e8f0) para HSR
-                    fig_ext.add_trace(go.Scatter(x=df_diario['DIA_NOMBRE'], y=df_diario['DIS AI'], name="HSR (m)", mode="lines+markers", line=dict(color="#e2e8f0", width=3), yaxis="y2"))
-                    
-                fig_ext.update_layout(title="Carga Externa", yaxis=dict(title="km"), yaxis2=dict(title="HSR / Tensión", overlaying="y", side="right"), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig_ext, use_container_width=True)
-        else:
-            st.info("Aún no hay datos de sesión procesados para la semana actual.")
+    # --- 3. PROGRESO DEL MICROCICLO ACTUAL (% DE PARTIDO NORMALIZADO A 90') ---
+    c_prog_head, c_prog_rol = st.columns([2.2, 1.0])
+    with c_prog_head:
+        render_section_header(
+            "Progreso del microciclo actual (% partido 90')",
+            icono="monitoring",
+            subtitulo="Acumulado de entrenamientos de la semana frente a referencia individual de partido (90')",
+            compact=True,
+        )
+    with c_prog_rol:
+        rol_micro_sel = st.segmented_control(
+            "Rol microciclo",
+            options=["Titulares", "Suplentes"],
+            default="Titulares",
+            label_visibility="collapsed",
+            key="inicio_micro_rol_seg",
+        )
+        if rol_micro_sel not in ("Titulares", "Suplentes"):
+            rol_micro_sel = "Titulares"
+
+    prog_micro = calcular_progreso_microciclo_90(
+        df_master=df_master,
+        sesiones=st.session_state.sesiones,
+        plantilla=st.session_state.plantilla,
+        fecha_ref=hoy_dt,
+        rol_objetivo=rol_micro_sel,
+    )
+
+    if prog_micro.get("tiene_datos") and prog_micro.get("metricas"):
+        metricas_m = prog_micro["metricas"]
+        for row_idx in range(0, len(metricas_m), 2):
+            cols_m = st.columns(2)
+            for col_off in range(2):
+                if row_idx + col_off < len(metricas_m):
+                    m_it = metricas_m[row_idx + col_off]
+                    with cols_m[col_off]:
+                        render_microcycle_progress_bar(
+                            titulo=m_it["titulo"],
+                            pct_partido=m_it["pct"],
+                            obj_min=m_it["obj_min"],
+                            obj_max=m_it["obj_max"],
+                            valor_actual_txt=m_it["actual_txt"],
+                            ref_partido_txt=m_it["ref_txt"],
+                            icono=m_it["icono"],
+                        )
+        nota_fb = " · con respaldo por demarcación (90')" if prog_micro.get("uso_fallback_demarcacion") else ""
+        st.caption(
+            f"Grupo **{rol_micro_sel}** ({prog_micro['n_jugadores']} jugadores con GPS en entrenamientos esta semana · "
+            f"referencia de rol: {prog_micro['origen_rol']}{nota_fb})."
+        )
     else:
-        st.info("No hay datos cargados en la base de datos de rendimiento para procesar gráficas.")
+        st.info(f":material/info: Sin datos de entrenamiento GPS en el microciclo actual o sin partidos de referencia para {rol_micro_sel}.")
     
     # --- BOTÓN DE CONFIGURACIÓN ESTRECHO A LA DERECHA ---
     c_vacio, c_btn = st.columns([6, 1])
