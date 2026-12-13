@@ -2697,3 +2697,930 @@ def calcular_microciclo_vivo_90(
         "origen_rol": grupos["origen_rol"],
         "tiene_datos": tiene_datos,
     }
+
+
+# ==============================================================================
+# FASE 10: TEMPORADA, ANTROPOMETRÍA × VMAX Y PERFILES DEL SIMULADOR DE CARGA
+# ==============================================================================
+
+ESTADOS_ACTIVOS_TEMPORADA = frozenset({
+    "Disponible",
+    "Titular",
+    "Suplente",
+    "Recuperación Post-Partido",
+})
+
+ESTADOS_BAJA_DISPONIBILIDAD = frozenset({
+    "Lesionado",
+    "Enfermo",
+    "No disponible",
+    "Falta",
+    "Selección",
+})
+
+ORDEN_MD_ONDULACION = (
+    "MD+1",
+    "MD+1C",
+    "MD+2",
+    "MD-5",
+    "MD-4",
+    "MD-3",
+    "MD-2",
+    "MD-1",
+    "TD",
+)
+
+
+def _normalizar_md_ondulacion(md_raw):
+    """Normaliza la etiqueta de Match Day para análisis de ondulación manteniendo MD+1C y TD."""
+    txt = str(md_raw or "").strip().upper().replace(" ", "")
+    if txt in ORDEN_MD_ONDULACION:
+        return txt
+    if txt in ("POST-PARTIDO", "POSTPARTIDO", "COMPENSACION", "COMPENSACIÓN"):
+        return "MD+1C"
+    if txt in ("MD-6", ""):
+        return "TD"
+    return "TD"
+
+
+def _preparar_df_temporada_base(df_master, plantilla=None):
+    """Normaliza columnas de carga, compensatorios, VMax y demarcación para análisis de temporada."""
+    if df_master is None or df_master.empty:
+        return pd.DataFrame()
+
+    df = _extraer_metricas_carga_df(df_master)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    df["FECHA_DT"] = pd.to_datetime(df["FECHA_STR"], errors="coerce")
+    df = df[df["FECHA_DT"].notna()].copy()
+    if df.empty:
+        return df
+
+    pos_por_jug = {}
+    nom_por_jug = {}
+    for p in (plantilla or []):
+        jc = limpiar_nombre(p.get("JUGADOR", ""))
+        if jc:
+            pos_por_jug[jc] = str(p.get("POS", "DEF") or "DEF").upper()
+            nom_por_jug[jc] = p.get("JUGADOR", "")
+
+    if "POS" in df.columns:
+        df["POS_CLEAN"] = df["POS"].fillna("DEF").astype(str).str.upper()
+    else:
+        df["POS_CLEAN"] = "DEF"
+    df["POS_CLEAN"] = df.apply(lambda r: pos_por_jug.get(r["JUG_CLEAN"], r["POS_CLEAN"]), axis=1)
+    df["JUGADOR_NOM"] = df.apply(lambda r: nom_por_jug.get(r["JUG_CLEAN"], r["JUGADOR"]), axis=1)
+
+    df["CARGA_VAL"] = _num_series(df, "CARGA").clip(lower=0.0)
+    df["TD_TOT"] = df["TD_VAL"] + _num_series(df, "COMP_DIS").clip(lower=0.0)
+    df["HSR_TOT"] = df["HSR_VAL"] + _num_series(df, "COMP_DIS_AI").clip(lower=0.0)
+    df["SPRINT_TOT"] = df["SPRINT_VAL"] + _num_series(df, "COMP_SPR").clip(lower=0.0)
+    df["ACC_DCC_TOT"] = (
+        df["ACC_DCC_VAL"]
+        + _num_series(df, "COMP_ACC").clip(lower=0.0)
+        + _num_series(df, "COMP_DCC").clip(lower=0.0)
+    )
+
+    vmax_s = _num_series(df, "VMAX")
+    if "V_Max" in df.columns:
+        vmax_s = vmax_s.where(vmax_s > 0, _num_series(df, "V_Max"))
+    df["VMAX_VAL"] = vmax_s.clip(lower=0.0)
+
+    if "GPS_VIRTUAL" in df.columns:
+        df["ES_GPS_REAL"] = ~df["GPS_VIRTUAL"].map(lambda x: safe_bool(x, False))
+    else:
+        df["ES_GPS_REAL"] = True
+
+    df["LUNES_DT"] = df["FECHA_DT"] - pd.to_timedelta(df["FECHA_DT"].dt.weekday, unit="D")
+    df["LUNES_STR"] = df["LUNES_DT"].dt.strftime("%Y-%m-%d")
+
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+    df["ES_PARTIDO"] = tipo_col.str.contains("Partido", case=False, na=False)
+    if "ESTADO" in df.columns:
+        df["ES_ACTIVO"] = df["ESTADO"].astype(str).isin(ESTADOS_ACTIVOS_TEMPORADA)
+    else:
+        df["ES_ACTIVO"] = True
+    return df
+
+
+def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None, config_mapeo=None):
+    """
+    Calcula la evolución macro semanal cronológica (carga interna, externa, % partido 90' y disponibilidad),
+    los 4 KPIs globales de temporada y la tabla acumulada por jugador y demarcación.
+    """
+    _ = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    cols_jug = [
+        "JUGADOR",
+        "POS",
+        "Sesiones",
+        "Disponibilidad (%)",
+        "Media Sem. sRPE",
+        "Sem. % TD 90'",
+        "Sem. % HSR 90'",
+        "Sem. % Sprint 90'",
+        "Sem. % ACC+DCC 90'",
+        "Exp. >90% VMax",
+    ]
+    vacio = {
+        "tiene_datos": False,
+        "df_semanas": pd.DataFrame(),
+        "df_jugadores": pd.DataFrame(columns=cols_jug),
+        "kpis": {
+            "semanas_con_datos": 0,
+            "srpe_semanal_medio": 0.0,
+            "pct_hsr_90_medio": None,
+            "disponibilidad_media": None,
+        },
+        "tiene_referencias_90": False,
+    }
+
+    df_base = _preparar_df_temporada_base(df_master, plantilla=plantilla)
+    if df_base.empty:
+        return vacio
+
+    # Semanas con informes generados y disponibilidad semanal desde sesiones
+    lunes_informados = set()
+    disp_por_semana = {}
+    disp_jug_reg = {}
+    n_plantilla = len(plantilla or [])
+
+    for s in (sesiones or []):
+        f_raw = str(s.get("fecha", ""))[:10]
+        if not f_raw:
+            continue
+        try:
+            f_dt = _to_date_safe(f_raw)
+        except Exception:
+            continue
+        lunes_s = (f_dt - timedelta(days=f_dt.weekday())).strftime("%Y-%m-%d")
+        if s.get("informe_generado", False):
+            lunes_informados.add(lunes_s)
+
+        d_map = s.get("disponibilidad") or {}
+        if isinstance(d_map, dict) and d_map:
+            if n_plantilla > 0:
+                bajas_s = sum(1 for v in d_map.values() if str(v) in ESTADOS_BAJA_DISPONIBILIDAD)
+                pct_s = max(0.0, ((n_plantilla - bajas_s) / float(n_plantilla)) * 100.0)
+                disp_por_semana.setdefault(lunes_s, []).append(pct_s)
+            for k_j, v_est in d_map.items():
+                kc = limpiar_nombre(k_j)
+                if not kc:
+                    continue
+                disp_jug_reg.setdefault(kc, [0, 0])
+                disp_jug_reg[kc][1] += 1
+                if str(v_est) not in ESTADOS_BAJA_DISPONIBILIDAD:
+                    disp_jug_reg[kc][0] += 1
+
+    df_act = df_base[df_base["ES_ACTIVO"]].copy()
+    if lunes_informados:
+        df_act = df_act[df_act["LUNES_STR"].isin(lunes_informados)].copy()
+    if df_act.empty:
+        return vacio
+
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla)
+    tiene_refs = bool(refs_90.get("tiene_referencias"))
+
+    semanas_ord = sorted(df_act["LUNES_STR"].unique())
+    filas_sem = []
+    pct_jug_semanales = {}
+
+    for idx_s, lunes_str in enumerate(semanas_ord, start=1):
+        df_w = df_act[df_act["LUNES_STR"] == lunes_str]
+        lunes_dt = _to_date_safe(lunes_str)
+        semana_lbl = f"S{idx_s} ({lunes_dt.strftime('%d/%m')})"
+
+        # Carga interna semanal media por jugador activo
+        srpe_j = df_w.groupby("JUG_CLEAN")["CARGA_VAL"].sum()
+        srpe_j_pos = srpe_j[srpe_j > 0]
+        srpe_med = float(srpe_j_pos.mean()) if not srpe_j_pos.empty else np.nan
+
+        # Carga externa semanal media por jugador de campo (incluye partidos + entrenos)
+        df_w_ext = df_w[(df_w["POS_CLEAN"] != "POR") & (df_w["TD_TOT"] > 0)]
+        if not df_w_ext.empty:
+            ext_j = df_w_ext.groupby("JUG_CLEAN")[["TD_TOT", "HSR_TOT", "SPRINT_TOT", "ACC_DCC_TOT"]].sum()
+            td_med = float(ext_j["TD_TOT"].mean())
+            hsr_med = float(ext_j["HSR_TOT"].mean())
+            spr_med = float(ext_j["SPRINT_TOT"].mean())
+            mec_med = float(ext_j["ACC_DCC_TOT"].mean())
+        else:
+            td_med = hsr_med = spr_med = mec_med = np.nan
+
+        # % Partido 90' semanal medio (solo sesiones de entrenamiento, coherente con Fase 9)
+        td_p90 = hsr_p90 = spr_p90 = mec_p90 = np.nan
+        df_w_ent = df_w[(~df_w["ES_PARTIDO"]) & (df_w["POS_CLEAN"] != "POR") & (df_w["TD_TOT"] > 0)]
+        if tiene_refs and not df_w_ent.empty:
+            ent_j = df_w_ent.groupby(["JUG_CLEAN", "POS_CLEAN"])[["TD_TOT", "HSR_TOT", "SPRINT_TOT", "ACC_DCC_TOT"]].sum()
+            l_td, l_hsr, l_spr, l_mec = [], [], [], []
+            for (jc, pos_j), r_ent in ent_j.iterrows():
+                ref_j = obtener_ref_partido_jugador_90(refs_90, jc, pos=pos_j)
+                p_j_map = pct_jug_semanales.setdefault(jc, {"TD": [], "HSR": [], "SPRINT": [], "ACC_DCC": []})
+                if ref_j.get("TD", 0.0) > 0:
+                    val_pct = float(r_ent["TD_TOT"]) / float(ref_j["TD"]) * 100.0
+                    l_td.append(val_pct)
+                    p_j_map["TD"].append(val_pct)
+                if ref_j.get("HSR", 0.0) > 0:
+                    val_pct = float(r_ent["HSR_TOT"]) / float(ref_j["HSR"]) * 100.0
+                    l_hsr.append(val_pct)
+                    p_j_map["HSR"].append(val_pct)
+                if ref_j.get("SPRINT", 0.0) > 0:
+                    val_pct = float(r_ent["SPRINT_TOT"]) / float(ref_j["SPRINT"]) * 100.0
+                    l_spr.append(val_pct)
+                    p_j_map["SPRINT"].append(val_pct)
+                if ref_j.get("ACC_DCC", 0.0) > 0:
+                    val_pct = float(r_ent["ACC_DCC_TOT"]) / float(ref_j["ACC_DCC"]) * 100.0
+                    l_mec.append(val_pct)
+                    p_j_map["ACC_DCC"].append(val_pct)
+
+            td_p90 = float(np.mean(l_td)) if l_td else np.nan
+            hsr_p90 = float(np.mean(l_hsr)) if l_hsr else np.nan
+            spr_p90 = float(np.mean(l_spr)) if l_spr else np.nan
+            mec_p90 = float(np.mean(l_mec)) if l_mec else np.nan
+
+        vals_disp = disp_por_semana.get(lunes_str, [])
+        disp_sem = float(np.mean(vals_disp)) if vals_disp else np.nan
+
+        filas_sem.append({
+            "Orden": idx_s,
+            "Microciclo": f"Microciclo {idx_s}",
+            "Semana": semana_lbl,
+            "Lunes": lunes_str,
+            "sRPE": srpe_med,
+            "TD": td_med,
+            "HSR": hsr_med,
+            "Sprint": spr_med,
+            "ACC+DCC": mec_med,
+            "TD_pct90": td_p90,
+            "HSR_pct90": hsr_p90,
+            "Sprint_pct90": spr_p90,
+            "ACC_DCC_pct90": mec_p90,
+            "Disponibilidad": disp_sem,
+        })
+
+    df_semanas = pd.DataFrame(filas_sem)
+    if df_semanas.empty:
+        return vacio
+
+    srpe_valid = df_semanas["sRPE"].dropna()
+    hsr_valid = df_semanas["HSR_pct90"].dropna()
+    disp_valid = df_semanas["Disponibilidad"].dropna()
+
+    kpis = {
+        "semanas_con_datos": int(len(df_semanas)),
+        "srpe_semanal_medio": float(srpe_valid.mean()) if not srpe_valid.empty else 0.0,
+        "pct_hsr_90_medio": float(hsr_valid.mean()) if not hsr_valid.empty else None,
+        "disponibilidad_media": float(disp_valid.mean()) if not disp_valid.empty else None,
+    }
+
+    # Acumulado por jugador
+    df_real_gps = df_base[(df_base["ES_GPS_REAL"]) & (df_base["VMAX_VAL"] > 0)].copy()
+    vmax_hist_map = df_real_gps.groupby("JUG_CLEAN")["VMAX_VAL"].max().to_dict() if not df_real_gps.empty else {}
+
+    jugadores_meta = {}
+    for p in (plantilla or []):
+        nom = p.get("JUGADOR", "")
+        jc = limpiar_nombre(nom)
+        if jc:
+            jugadores_meta[jc] = {"JUGADOR": nom, "POS": str(p.get("POS", "DEF") or "DEF").upper()}
+    for _, r_j in df_act[["JUG_CLEAN", "JUGADOR_NOM", "POS_CLEAN"]].drop_duplicates("JUG_CLEAN").iterrows():
+        jc = r_j["JUG_CLEAN"]
+        if jc and jc not in jugadores_meta:
+            jugadores_meta[jc] = {"JUGADOR": r_j["JUGADOR_NOM"], "POS": r_j["POS_CLEAN"]}
+
+    filas_jug = []
+    for jc, meta in sorted(jugadores_meta.items(), key=lambda x: str(x[1]["JUGADOR"]).lower()):
+        pos_j = meta["POS"]
+        df_j = df_act[df_act["JUG_CLEAN"] == jc]
+
+        df_j_ses = df_j[(df_j["CARGA_VAL"] > 0) | (df_j["TD_TOT"] > 0)]
+        n_ses = int(df_j_ses["FECHA_STR"].nunique()) if not df_j_ses.empty else 0
+
+        d_reg = disp_jug_reg.get(jc)
+        disp_j = (float(d_reg[0]) / float(d_reg[1]) * 100.0) if (d_reg and d_reg[1] > 0) else np.nan
+
+        srpe_w_j = df_j.groupby("LUNES_STR")["CARGA_VAL"].sum()
+        srpe_w_pos = srpe_w_j[srpe_w_j > 0]
+        media_srpe_j = float(srpe_w_pos.mean()) if not srpe_w_pos.empty else np.nan
+
+        p_j_map = pct_jug_semanales.get(jc, {})
+        if pos_j == "POR":
+            pct_td_j = pct_hsr_j = pct_spr_j = pct_mec_j = np.nan
+        else:
+            pct_td_j = float(np.mean(p_j_map["TD"])) if p_j_map.get("TD") else np.nan
+            pct_hsr_j = float(np.mean(p_j_map["HSR"])) if p_j_map.get("HSR") else np.nan
+            pct_spr_j = float(np.mean(p_j_map["SPRINT"])) if p_j_map.get("SPRINT") else np.nan
+            pct_mec_j = float(np.mean(p_j_map["ACC_DCC"])) if p_j_map.get("ACC_DCC") else np.nan
+
+        v_hist = float(vmax_hist_map.get(jc, 0.0))
+        if v_hist > 20.0 and not df_real_gps.empty:
+            df_j_vmax = df_real_gps[(df_real_gps["JUG_CLEAN"] == jc) & (df_real_gps["VMAX_VAL"] >= 0.90 * v_hist)]
+            exp_vmax = int(df_j_vmax["FECHA_STR"].nunique()) if not df_j_vmax.empty else 0
+        else:
+            exp_vmax = 0
+
+        filas_jug.append({
+            "JUGADOR": meta["JUGADOR"],
+            "POS": pos_j,
+            "Sesiones": n_ses,
+            "Disponibilidad (%)": disp_j,
+            "Media Sem. sRPE": media_srpe_j,
+            "Sem. % TD 90'": pct_td_j,
+            "Sem. % HSR 90'": pct_hsr_j,
+            "Sem. % Sprint 90'": pct_spr_j,
+            "Sem. % ACC+DCC 90'": pct_mec_j,
+            "Exp. >90% VMax": exp_vmax,
+        })
+
+    df_jugadores = pd.DataFrame(filas_jug, columns=cols_jug)
+    return {
+        "tiene_datos": True,
+        "df_semanas": df_semanas,
+        "df_jugadores": df_jugadores,
+        "kpis": kpis,
+        "tiene_referencias_90": tiene_refs,
+    }
+
+
+def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, config_mapeo=None):
+    """
+    Calcula la distribución por Match Day (absoluta y % Partido 90') y genera 4 insights
+    automáticos en lenguaje de vestuario sobre picos, descarga pre-partido, baremos y dispersión.
+    """
+    baremos = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    vacio = {
+        "tiene_datos": False,
+        "df_md": pd.DataFrame(),
+        "mds_disponibles": [],
+        "baremos": baremos,
+        "tiene_referencias_90": False,
+        "insights": [],
+    }
+
+    df_base = _preparar_df_temporada_base(df_master, plantilla=plantilla)
+    if df_base.empty or "MD" not in df_base.columns:
+        return vacio
+
+    estados_md = {"Disponible", "Recuperación Post-Partido"}
+    mask_estado = df_base["ESTADO"].astype(str).isin(estados_md) if "ESTADO" in df_base.columns else True
+    df_md = df_base[(~df_base["ES_PARTIDO"]) & mask_estado & (df_base["POS_CLEAN"] != "POR")].copy()
+    if df_md.empty:
+        return vacio
+
+    df_md["MD_LABEL"] = df_md["MD"].map(_normalizar_md_ondulacion)
+    df_md["MD_BAREMO"] = df_md["MD_LABEL"].map(normalizar_md_baremo)
+    df_md = df_md[(df_md["CARGA_VAL"] > 0) | (df_md["TD_TOT"] > 0)].copy()
+    if df_md.empty:
+        return vacio
+
+    df_md["sRPE"] = df_md["CARGA_VAL"]
+    df_md["TD"] = df_md["TD_TOT"]
+    df_md["HSR"] = df_md["HSR_TOT"]
+    df_md["Sprint"] = df_md["SPRINT_TOT"]
+    df_md["ACC+DCC"] = df_md["ACC_DCC_TOT"]
+
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla)
+    tiene_refs = bool(refs_90.get("tiene_referencias"))
+
+    td_p90_list, hsr_p90_list, spr_p90_list, mec_p90_list = [], [], [], []
+    for _, row in df_md.iterrows():
+        if not tiene_refs or row["TD_TOT"] <= 0:
+            td_p90_list.append(np.nan)
+            hsr_p90_list.append(np.nan)
+            spr_p90_list.append(np.nan)
+            mec_p90_list.append(np.nan)
+            continue
+        ref_j = obtener_ref_partido_jugador_90(refs_90, row["JUG_CLEAN"], pos=row["POS_CLEAN"])
+        td_p90_list.append((row["TD_TOT"] / ref_j["TD"] * 100.0) if ref_j.get("TD", 0.0) > 0 else np.nan)
+        hsr_p90_list.append((row["HSR_TOT"] / ref_j["HSR"] * 100.0) if ref_j.get("HSR", 0.0) > 0 else np.nan)
+        spr_p90_list.append((row["SPRINT_TOT"] / ref_j["SPRINT"] * 100.0) if ref_j.get("SPRINT", 0.0) > 0 else np.nan)
+        mec_p90_list.append((row["ACC_DCC_TOT"] / ref_j["ACC_DCC"] * 100.0) if ref_j.get("ACC_DCC", 0.0) > 0 else np.nan)
+
+    df_md["TD_pct90"] = td_p90_list
+    df_md["HSR_pct90"] = hsr_p90_list
+    df_md["Sprint_pct90"] = spr_p90_list
+    df_md["ACC_DCC_pct90"] = mec_p90_list
+
+    mds_disponibles = [m for m in ORDEN_MD_ONDULACION if m in set(df_md["MD_LABEL"].unique())]
+
+    def _mediana_md(md_lbl, col):
+        sub = df_md[(df_md["MD_LABEL"] == md_lbl) & (df_md[col].notna()) & (df_md[col] > 0)][col]
+        return float(sub.median()) if not sub.empty else None
+
+    # Insight 1: Identidad de picos (MD-4 neuromuscular / MD-3 extensivo)
+    mds_carga = [m for m in mds_disponibles if m in ("MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD", "MD+1C")]
+    med_mec = {m: _mediana_md(m, "ACC+DCC") for m in mds_carga}
+    med_mec = {k: v for k, v in med_mec.items() if v is not None}
+    med_hsr = {m: _mediana_md(m, "HSR") for m in mds_carga}
+    med_hsr = {k: v for k, v in med_hsr.items() if v is not None}
+    med_td = {m: _mediana_md(m, "TD") for m in mds_carga}
+    med_td = {k: v for k, v in med_td.items() if v is not None}
+
+    pico_mec = max(med_mec, key=med_mec.get) if med_mec else None
+    pico_ext_dict = med_hsr if med_hsr else med_td
+    pico_ext_lbl = "HSR" if med_hsr else "TD"
+    pico_ext = max(pico_ext_dict, key=pico_ext_dict.get) if pico_ext_dict else None
+
+    if pico_mec is None or pico_ext is None:
+        ins_picos = {
+            "titulo": "Identidad de picos (MD-4 / MD-3)",
+            "estado": "info",
+            "icono": "bolt",
+            "resumen": "Faltan registros GPS para evaluar los picos semanales.",
+            "detalle": "Necesitas sesiones con datos de aceleraciones y alta velocidad en varios días del microciclo para comprobar si MD-4 concentra la tensión y MD-3 el trabajo extensivo.",
+        }
+    elif "MD-4" not in med_mec or "MD-3" not in pico_ext_dict:
+        ins_picos = {
+            "titulo": "Identidad de picos (MD-4 / MD-3)",
+            "estado": "info",
+            "icono": "bolt",
+            "resumen": f"Pico mecánico actual en {pico_mec} y extensivo ({pico_ext_lbl}) en {pico_ext}.",
+            "detalle": "No hay suficientes sesiones registradas tanto en MD-4 como en MD-3 para validar el contraste completo entre día de tensión y día extensivo.",
+        }
+    elif pico_mec == "MD-4" and pico_ext == "MD-3":
+        ins_picos = {
+            "titulo": "Identidad de picos (MD-4 / MD-3)",
+            "estado": "ok",
+            "icono": "check_circle",
+            "resumen": "Ondulación clásica bien marcada: tensión en MD-4 y espacio amplio en MD-3.",
+            "detalle": f"MD-4 lidera las acciones de freno y arranque ({med_mec['MD-4']:.0f} ACC+DCC) y MD-3 concentra el máximo estímulo extensivo ({pico_ext_dict['MD-3']:.0f} {'m' if pico_ext_lbl == 'HSR' else 'km'}).",
+        }
+    else:
+        partes = []
+        if pico_mec != "MD-4":
+            partes.append(f"el pico neuromuscular (ACC+DCC) aparece en {pico_mec} ({med_mec[pico_mec]:.0f}) antes que en MD-4 ({med_mec['MD-4']:.0f})")
+        if pico_ext != "MD-3":
+            partes.append(f"el pico extensivo ({pico_ext_lbl}) se da en {pico_ext} ({pico_ext_dict[pico_ext]:.0f}) en lugar de MD-3 ({pico_ext_dict['MD-3']:.0f})")
+        ins_picos = {
+            "titulo": "Identidad de picos (MD-4 / MD-3)",
+            "estado": "warn",
+            "icono": "warning",
+            "resumen": "Los días pico no coinciden del todo con el patrón MD-4 / MD-3.",
+            "detalle": "En tus datos reales, " + " y ".join(partes) + ". Revisa si las tareas de espacios reducidos y amplios están intercambiadas o solapadas.",
+        }
+
+    # Insight 2: Descarga pre-partido (Tapering)
+    med_srpe = {m: _mediana_md(m, "sRPE") for m in mds_disponibles}
+    med_srpe = {k: v for k, v in med_srpe.items() if v is not None}
+    dias_pico_cand = {k: v for k, v in med_srpe.items() if k not in ("MD-2", "MD-1", "MD+1")}
+    if not dias_pico_cand:
+        dias_pico_cand = med_srpe
+
+    if not dias_pico_cand or ("MD-1" not in med_srpe and "MD-2" not in med_srpe):
+        ins_taper = {
+            "titulo": "Descarga pre-partido (Tapering)",
+            "estado": "info",
+            "icono": "route",
+            "resumen": "Sin datos suficientes en MD-2 / MD-1 para medir la descarga.",
+            "detalle": "Registra al menos un día pico de carga y sesiones en MD-2 o MD-1 para cuantificar el porcentaje de bajada antes del partido.",
+        }
+    else:
+        dia_pico_srpe = max(dias_pico_cand, key=dias_pico_cand.get)
+        val_pico_srpe = dias_pico_cand[dia_pico_srpe]
+        if val_pico_srpe <= 0.0:
+            ins_taper = {
+                "titulo": "Descarga pre-partido (Tapering)",
+                "estado": "info",
+                "icono": "route",
+                "resumen": "Carga pico igual a 0; no se puede calcular el tapering.",
+                "detalle": "Revisa los valores de RPE y duración en las sesiones de carga de la semana.",
+            }
+        else:
+            bajada_md2 = ((val_pico_srpe - med_srpe["MD-2"]) / val_pico_srpe * 100.0) if "MD-2" in med_srpe else None
+            bajada_md1 = ((val_pico_srpe - med_srpe["MD-1"]) / val_pico_srpe * 100.0) if "MD-1" in med_srpe else None
+            ref_bajada = bajada_md1 if bajada_md1 is not None else bajada_md2
+            txt_partes = []
+            if bajada_md2 is not None:
+                txt_partes.append(f"MD-2 baja un {bajada_md2:.0f}%")
+            if bajada_md1 is not None:
+                txt_partes.append(f"MD-1 baja un {bajada_md1:.0f}%")
+            resumen_tap = " y ".join(txt_partes) + f" respecto a {dia_pico_srpe} ({val_pico_srpe:.0f} UA)."
+
+            if ref_bajada < 25.0:
+                est_tap, ico_tap = "warn", "warning"
+                eval_tap = "Descarga escasa: el equipo llega con demasiada carga acumulada al final de semana."
+            elif ref_bajada > 75.0:
+                est_tap, ico_tap = "warn", "warning"
+                eval_tap = "Descarga muy pronunciada: vigila no perder chispa ni ritmo competitivo antes del partido."
+            else:
+                est_tap, ico_tap = "ok", "check_circle"
+                eval_tap = "Descarga adecuada para llegar fresco al partido manteniendo activación."
+
+            ins_taper = {
+                "titulo": "Descarga pre-partido (Tapering)",
+                "estado": est_tap,
+                "icono": ico_tap,
+                "resumen": eval_tap,
+                "detalle": resumen_tap,
+            }
+
+    # Insight 3: Cumplimiento de objetivos (% Partido 90') frente a baremos Fase 9
+    if not tiene_refs or df_md["HSR_pct90"].dropna().empty:
+        ins_baremo = {
+            "titulo": "Cumplimiento de baremos (% Partido 90')",
+            "estado": "info",
+            "icono": "flag",
+            "resumen": "Sin referencias de partido o GPS suficiente para comparar contra baremos.",
+            "detalle": "Cuando haya partidos con GPS real y entrenamientos etiquetados por MD, se comparará cada día frente a tus horquillas configuradas.",
+        }
+    else:
+        col_pct_map = {"TD": "TD_pct90", "HSR": "HSR_pct90", "Sprint": "Sprint_pct90", "ACC+DCC": "ACC_DCC_pct90"}
+        key_baremo_map = {"TD": "TD", "HSR": "HSR", "Sprint": "SPRINT", "ACC+DCC": "ACC_DCC"}
+        cortos, pasados, ok_mds = [], [], []
+        for md_lbl in mds_disponibles:
+            md_bar = normalizar_md_baremo(md_lbl)
+            rng_dict = baremos.get(md_bar, {})
+            desv_bajo, desv_alto = [], []
+            n_eval_m = 0
+            for m_lbl, col_pct in col_pct_map.items():
+                med_val = _mediana_md(md_lbl, col_pct)
+                if med_val is None:
+                    continue
+                lo, hi = rng_dict.get(key_baremo_map[m_lbl], [0, 100])
+                n_eval_m += 1
+                if med_val < float(lo):
+                    desv_bajo.append(f"{m_lbl} {med_val:.0f}% (<{lo}%)")
+                elif med_val > float(hi):
+                    desv_alto.append(f"{m_lbl} {med_val:.0f}% (>{hi}%)")
+            if n_eval_m > 0:
+                if desv_bajo:
+                    cortos.append(f"{md_lbl} ({', '.join(desv_bajo[:2])})")
+                if desv_alto:
+                    pasados.append(f"{md_lbl} ({', '.join(desv_alto[:2])})")
+                if not desv_bajo and not desv_alto:
+                    ok_mds.append(md_lbl)
+
+        if not cortos and not pasados:
+            ins_baremo = {
+                "titulo": "Cumplimiento de baremos (% Partido 90')",
+                "estado": "ok",
+                "icono": "verified",
+                "resumen": "Todas las medianas por Match Day encajan en los baremos configurados.",
+                "detalle": f"Días validados dentro de rango objetivo: {', '.join(ok_mds)}." if ok_mds else "Cumplimiento estable en los días registrados.",
+            }
+        else:
+            trozos = []
+            if cortos:
+                trozos.append("Por debajo: " + "; ".join(cortos[:3]))
+            if pasados:
+                trozos.append("Por encima: " + "; ".join(pasados[:3]))
+            ins_baremo = {
+                "titulo": "Cumplimiento de baremos (% Partido 90')",
+                "estado": "warn" if len(cortos) + len(pasados) <= 2 else "alert",
+                "icono": "flag",
+                "resumen": "Algunos Match Days se desvían del % de partido 90' objetivo.",
+                "detalle": " | ".join(trozos) + ".",
+            }
+
+    # Insight 4: Variabilidad interna (IQR en sRPE)
+    iqr_por_md = {}
+    for md_lbl in mds_disponibles:
+        sub_s = df_md[(df_md["MD_LABEL"] == md_lbl) & (df_md["sRPE"] > 0)]["sRPE"]
+        if len(sub_s) >= 3:
+            q25, q50, q75 = np.percentile(sub_s, [25, 50, 75])
+            iqr_por_md[md_lbl] = {"iqr": float(q75 - q25), "q25": float(q25), "q50": float(q50), "q75": float(q75)}
+
+    if not iqr_por_md:
+        ins_var = {
+            "titulo": "Variabilidad interna de la plantilla",
+            "estado": "info",
+            "icono": "groups",
+            "resumen": "Se necesitan al menos 3 registros por MD para medir la dispersión.",
+            "detalle": "Cuando acumules varias sesiones con carga interna, verás qué día genera mayor diferencia de estímulo entre jugadores.",
+        }
+    else:
+        md_top_iqr = max(iqr_por_md, key=lambda k: iqr_por_md[k]["iqr"])
+        info_iqr = iqr_por_md[md_top_iqr]
+        ratio_iqr = (info_iqr["iqr"] / info_iqr["q50"] * 100.0) if info_iqr["q50"] > 0 else 0.0
+        ins_var = {
+            "titulo": "Variabilidad interna de la plantilla",
+            "estado": "warn" if ratio_iqr >= 45.0 else "ok",
+            "icono": "groups",
+            "resumen": f"{md_top_iqr} presenta la mayor dispersión interna (rango central de {info_iqr['iqr']:.0f} UA).",
+            "detalle": f"La mitad central de los jugadores se mueve entre {info_iqr['q25']:.0f} y {info_iqr['q75']:.0f} UA (mediana {info_iqr['q50']:.0f} UA). Vigila si hay brecha entre titulares y suplentes o roles en tareas.",
+        }
+
+    return {
+        "tiene_datos": True,
+        "df_md": df_md,
+        "mds_disponibles": mds_disponibles,
+        "baremos": baremos,
+        "tiene_referencias_90": tiene_refs,
+        "insights": [ins_picos, ins_taper, ins_baremo, ins_var],
+    }
+
+
+def calcular_cruce_antropometria_vmax(antropometria, df_master, plantilla):
+    """
+    Cruza controles antropométricos (inicial vs más reciente) con el pico real de VMax
+    (excluyendo GPS_VIRTUAL == True y porteros) para graficar por cuadrantes sin líneas cruzadas
+    y detectar cambios relevantes según los umbrales de Fase 5.
+    """
+    vacio = {
+        "tiene_datos": False,
+        "df_peso": pd.DataFrame(),
+        "df_pliegues": pd.DataFrame(),
+        "df_tabla": pd.DataFrame(),
+    }
+    if not antropometria or df_master is None or df_master.empty:
+        return vacio
+
+    df_gps = df_master.copy()
+    if "GPS_VIRTUAL" in df_gps.columns:
+        df_gps = df_gps[~df_gps["GPS_VIRTUAL"].map(lambda x: safe_bool(x, False))].copy()
+    if df_gps.empty:
+        return vacio
+
+    vmax_s = _num_series(df_gps, "VMAX")
+    if "V_Max" in df_gps.columns:
+        vmax_s = vmax_s.where(vmax_s > 0, _num_series(df_gps, "V_Max"))
+    df_gps["VMAX_VAL"] = vmax_s
+    df_gps["FECHA_DT"] = pd.to_datetime(df_gps["FECHA"], errors="coerce")
+    df_gps["JUG_CLEAN"] = df_gps["JUGADOR"].map(limpiar_nombre)
+    df_gps = df_gps[(df_gps["FECHA_DT"].notna()) & (df_gps["VMAX_VAL"] > 22.0)].copy()
+    if df_gps.empty:
+        return vacio
+
+    dict_alt_m = {limpiar_nombre(p.get("JUGADOR", "")): (safe_float(p.get("altura", 178)) or 178.0) / 100.0 for p in (plantilla or [])}
+    dict_pos_p = {limpiar_nombre(p.get("JUGADOR", "")): str(p.get("POS", "DEF") or "DEF").upper() for p in (plantilla or [])}
+    dict_nom_p = {limpiar_nombre(p.get("JUGADOR", "")): p.get("JUGADOR", "") for p in (plantilla or [])}
+
+    registros = []
+    for a in antropometria:
+        j_raw = a.get("jugador", "")
+        jc = limpiar_nombre(j_raw)
+        if not jc or dict_pos_p.get(jc) == "POR":
+            continue
+        f_dt = pd.to_datetime(a.get("fecha"), errors="coerce")
+        peso_v = safe_float(a.get("Peso", 0))
+        if pd.isna(f_dt) or peso_v <= 0.0:
+            continue
+
+        sum_p = (
+            safe_float(a.get("P_Tricipital"))
+            + safe_float(a.get("P_Subescapular"))
+            + safe_float(a.get("P_Suprailiaco"))
+            + safe_float(a.get("P_Abdominal"))
+        )
+        alt_m = dict_alt_m.get(jc, 1.78)
+        if sum_p > 0.0:
+            sum_p_val = round(sum_p, 1)
+            pct_graso = round((sum_p * 0.153) + 5.783, 2)
+            kg_magros = round(peso_v * (1.0 - (pct_graso / 100.0)), 2)
+            ffmi_v = round(kg_magros / (alt_m ** 2), 2) if alt_m > 0.0 else np.nan
+        else:
+            sum_p_val = pct_graso = kg_magros = ffmi_v = np.nan
+
+        sub_g = df_gps[
+            (df_gps["JUG_CLEAN"] == jc)
+            & (df_gps["FECHA_DT"] >= f_dt - pd.Timedelta(days=15))
+            & (df_gps["FECHA_DT"] <= f_dt + pd.Timedelta(days=21))
+        ]
+        if sub_g.empty:
+            sub_g = df_gps[
+                (df_gps["JUG_CLEAN"] == jc)
+                & (df_gps["FECHA_DT"].dt.to_period("M") == f_dt.to_period("M"))
+            ]
+        if sub_g.empty:
+            continue
+
+        registros.append({
+            "JUG_CLEAN": jc,
+            "JUGADOR": dict_nom_p.get(jc, j_raw),
+            "POS": dict_pos_p.get(jc, "DEF"),
+            "FECHA": f_dt.strftime("%Y-%m-%d"),
+            "FECHA_DT": f_dt,
+            "Peso": round(peso_v, 1),
+            "Suma_Pliegues": sum_p_val,
+            "% Graso": pct_graso,
+            "Kg Magros": kg_magros,
+            "FFMI": ffmi_v,
+            "VMax": round(float(sub_g["VMAX_VAL"].max()), 2),
+        })
+
+    if not registros:
+        return vacio
+
+    df_cruce = pd.DataFrame(registros).sort_values(["JUG_CLEAN", "FECHA_DT"]).reset_index(drop=True)
+
+    def _clasificar_cambio(d_vmax, d_vmax_pct, d_peso, d_pliegues, d_magro, d_ffmi, d_grasa):
+        caida_vmax = (d_vmax <= -1.2) or (d_vmax_pct <= -3.5)
+        mejora_vmax = (d_vmax >= 0.5) or (d_vmax_pct >= 1.5)
+        sube_peso = d_peso >= 1.0
+        suben_pliegues = pd.notna(d_pliegues) and d_pliegues >= 4.0
+
+        if caida_vmax and sube_peso and pd.notna(d_magro) and d_magro >= 0.8 and (pd.isna(d_grasa) or d_grasa < 0.8):
+            return "Riesgo", "Posible hipertrofia no funcional (+Peso/+Masa magra y caída VMax)"
+        if caida_vmax and ((pd.notna(d_grasa) and d_grasa >= 0.6 and d_peso >= 0.5) or suben_pliegues):
+            return "Riesgo", "Posible pérdida de velocidad al ganar peso/pliegues"
+        if caida_vmax and d_peso >= 1.5 and pd.isna(d_magro):
+            return "Riesgo", "Caída relevante de VMax con aumento de peso (sin pliegues)"
+        if mejora_vmax and pd.notna(d_ffmi) and d_ffmi >= 0.1:
+            return "Óptimo", "Mejora funcional: potenciación neuromuscular (+FFMI y +VMax)"
+        if mejora_vmax and ((pd.notna(d_grasa) and d_grasa <= -0.3) or (pd.notna(d_pliegues) and d_pliegues <= -2.0) or d_peso <= -0.5):
+            return "Óptimo", "Mejora funcional: mejor relación potencia/peso (+VMax)"
+        if mejora_vmax:
+            return "Óptimo", "Mejora funcional destacada de VMax"
+        if caida_vmax:
+            return "Atención", "Caída relevante de VMax sin lastre corporal (vigilar fatiga)"
+        return "Estable", "Estable / equilibrio biodinámico"
+
+    filas_peso, filas_pliegues, filas_tabla = [], [], []
+    for _, df_j in df_cruce.groupby("JUG_CLEAN"):
+        if len(df_j) < 2:
+            continue
+        ini_w, fin_w = df_j.iloc[0], df_j.iloc[-1]
+        d_peso = round(float(fin_w["Peso"] - ini_w["Peso"]), 2)
+        d_vmax_w = round(float(fin_w["VMax"] - ini_w["VMax"]), 2)
+        d_vmax_w_pct = (d_vmax_w / float(ini_w["VMax"])) * 100.0 if ini_w["VMax"] > 0 else 0.0
+
+        df_j_pl = df_j[df_j["Suma_Pliegues"].notna()].copy()
+        if len(df_j_pl) >= 2:
+            ini_p, fin_p = df_j_pl.iloc[0], df_j_pl.iloc[-1]
+            d_pliegues = round(float(fin_p["Suma_Pliegues"] - ini_p["Suma_Pliegues"]), 1)
+            d_grasa = round(float(fin_p["% Graso"] - ini_p["% Graso"]), 2)
+            d_magro = round(float(fin_p["Kg Magros"] - ini_p["Kg Magros"]), 2)
+            d_ffmi = round(float(fin_p["FFMI"] - ini_p["FFMI"]), 2) if pd.notna(fin_p["FFMI"]) and pd.notna(ini_p["FFMI"]) else np.nan
+            d_vmax_pl = round(float(fin_p["VMax"] - ini_p["VMax"]), 2)
+            d_vmax_pl_pct = (d_vmax_pl / float(ini_p["VMax"])) * 100.0 if ini_p["VMax"] > 0 else 0.0
+            d_peso_pl = round(float(fin_p["Peso"] - ini_p["Peso"]), 2)
+
+            est_pl, diag_pl = _clasificar_cambio(d_vmax_pl, d_vmax_pl_pct, d_peso_pl, d_pliegues, d_magro, d_ffmi, d_grasa)
+            filas_pliegues.append({
+                "JUGADOR": fin_p["JUGADOR"],
+                "POS": fin_p["POS"],
+                "Controles": int(len(df_j_pl)),
+                "Fecha Ini": ini_p["FECHA"],
+                "Fecha Fin": fin_p["FECHA"],
+                "Pliegues Ini": ini_p["Suma_Pliegues"],
+                "Pliegues Fin": fin_p["Suma_Pliegues"],
+                "Δ 4 Pliegues (mm)": d_pliegues,
+                "Δ % Graso": d_grasa,
+                "Δ Kg Magros": d_magro,
+                "Δ FFMI": d_ffmi,
+                "VMax Ini": ini_p["VMax"],
+                "VMax Fin": fin_p["VMax"],
+                "Δ VMax (km/h)": d_vmax_pl,
+                "Δ VMax (%)": round(d_vmax_pl_pct, 2),
+                "Estado": est_pl,
+                "Diagnóstico": diag_pl,
+                "Relevante": est_pl != "Estable",
+            })
+        else:
+            d_pliegues = d_grasa = d_magro = d_ffmi = np.nan
+
+        est_w, diag_w = _clasificar_cambio(d_vmax_w, d_vmax_w_pct, d_peso, d_pliegues, d_magro, d_ffmi, d_grasa)
+        filas_peso.append({
+            "JUGADOR": fin_w["JUGADOR"],
+            "POS": fin_w["POS"],
+            "Controles": int(len(df_j)),
+            "Fecha Ini": ini_w["FECHA"],
+            "Fecha Fin": fin_w["FECHA"],
+            "Peso Ini": ini_w["Peso"],
+            "Peso Fin": fin_w["Peso"],
+            "Δ Peso (kg)": d_peso,
+            "VMax Ini": ini_w["VMax"],
+            "VMax Fin": fin_w["VMax"],
+            "Δ VMax (km/h)": d_vmax_w,
+            "Δ VMax (%)": round(d_vmax_w_pct, 2),
+            "Estado": est_w,
+            "Diagnóstico": diag_w,
+            "Relevante": est_w != "Estable",
+        })
+
+        filas_tabla.append({
+            "JUGADOR": fin_w["JUGADOR"],
+            "POS": fin_w["POS"],
+            "Controles": int(len(df_j)),
+            "Periodo": f"{ini_w['FECHA']} → {fin_w['FECHA']}",
+            "Δ Peso (kg)": d_peso,
+            "Δ 4 Pliegues (mm)": d_pliegues,
+            "Δ % Graso": d_grasa,
+            "Δ Kg Magros": d_magro,
+            "VMax Actual": fin_w["VMax"],
+            "Δ VMax (km/h)": d_vmax_w,
+            "Estado": est_w,
+            "Diagnóstico": diag_w,
+            "Relevante": est_w != "Estable",
+        })
+
+    df_peso = pd.DataFrame(filas_peso).sort_values("Δ VMax (km/h)", ascending=True).reset_index(drop=True) if filas_peso else pd.DataFrame()
+    df_pliegues = pd.DataFrame(filas_pliegues).sort_values("Δ VMax (km/h)", ascending=True).reset_index(drop=True) if filas_pliegues else pd.DataFrame()
+    df_tabla = pd.DataFrame(filas_tabla).sort_values("Δ VMax (km/h)", ascending=True).reset_index(drop=True) if filas_tabla else pd.DataFrame()
+
+    return {
+        "tiene_datos": not df_tabla.empty,
+        "df_peso": df_peso,
+        "df_pliegues": df_pliegues,
+        "df_tabla": df_tabla,
+    }
+
+
+def obtener_perfil_simulador_md(md_perfil, df_hist_real, refs_90, baremos_xmd=None, config_mapeo=None):
+    """
+    Devuelve los controles iniciales de Minutos, RPE y % Partido 90' (HSR, Sprint, ACC+DCC)
+    para el perfil rápido de sesión elegido, usando el historial real del equipo o los baremos Fase 9.
+    """
+    defaults_md = {
+        "MD-4": {"minutos": 70, "rpe": 7.0},
+        "MD-3": {"minutos": 75, "rpe": 7.5},
+        "MD-2": {"minutos": 55, "rpe": 5.0},
+        "MD-1": {"minutos": 45, "rpe": 4.0},
+        "MD+1C": {"minutos": 60, "rpe": 6.5},
+        "Personalizado": {"minutos": 65, "rpe": 6.0},
+    }
+    perfil = str(md_perfil or "MD-4").strip()
+    if perfil not in defaults_md:
+        perfil = "Personalizado"
+
+    baremos = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    md_bar_key = normalizar_md_baremo("MD-5" if perfil == "Personalizado" else perfil)
+    bar_md = baremos.get(md_bar_key, DEFAULT_BAREMOS_XMD["MD-4"])
+
+    def _mid_baremo(k_m):
+        rng = bar_md.get(k_m, [20, 40])
+        return int(max(0, min(150, round((safe_float(rng[0]) + safe_float(rng[1])) / 10.0) * 5)))
+
+    min_def = defaults_md[perfil]["minutos"]
+    rpe_def = defaults_md[perfil]["rpe"]
+    pct_hsr_def = _mid_baremo("HSR")
+    pct_spr_def = _mid_baremo("SPRINT")
+    pct_mec_def = _mid_baremo("ACC_DCC")
+
+    if perfil == "Personalizado" or df_hist_real is None or df_hist_real.empty:
+        return {
+            "md": perfil,
+            "minutos": int(min_def),
+            "rpe": float(rpe_def),
+            "pct_hsr": int(pct_hsr_def),
+            "pct_sprint": int(pct_spr_def),
+            "pct_acc_dcc": int(pct_mec_def),
+            "origen": "baremos",
+            "n_sesiones": 0,
+        }
+
+    df = _preparar_df_temporada_base(df_hist_real)
+    if df.empty or "MD" not in df.columns:
+        return {
+            "md": perfil,
+            "minutos": int(min_def),
+            "rpe": float(rpe_def),
+            "pct_hsr": int(pct_hsr_def),
+            "pct_sprint": int(pct_spr_def),
+            "pct_acc_dcc": int(pct_mec_def),
+            "origen": "baremos",
+            "n_sesiones": 0,
+        }
+
+    df["MD_NORM"] = df["MD"].map(_normalizar_md_ondulacion)
+    df_md = df[(~df["ES_PARTIDO"]) & (df["ES_ACTIVO"]) & (df["POS_CLEAN"] != "POR") & (df["MD_NORM"] == perfil)].copy()
+    if "GPS_VIRTUAL" in df_md.columns:
+        df_md = df_md[df_md["ES_GPS_REAL"]].copy()
+
+    df_md_valid = df_md[(df_md["MIN_EF"] > 0) | (df_md["CARGA_VAL"] > 0)].copy()
+    if df_md_valid.empty:
+        return {
+            "md": perfil,
+            "minutos": int(min_def),
+            "rpe": float(rpe_def),
+            "pct_hsr": int(pct_hsr_def),
+            "pct_sprint": int(pct_spr_def),
+            "pct_acc_dcc": int(pct_mec_def),
+            "origen": "baremos",
+            "n_sesiones": 0,
+        }
+
+    n_ses = int(df_md_valid["FECHA_STR"].nunique())
+    mins_s = df_md_valid[df_md_valid["MIN_EF"] > 0]["MIN_EF"]
+    min_val = int(max(10, min(120, round(float(mins_s.mean()) / 5.0) * 5))) if not mins_s.empty else min_def
+
+    rpe_s = _num_series(df_md_valid, "RPE")
+    rpe_pos = rpe_s[rpe_s > 0]
+    rpe_val = float(max(1.0, min(10.0, round(float(rpe_pos.mean()) * 2.0) / 2.0))) if not rpe_pos.empty else rpe_def
+
+    pct_hsr, pct_spr, pct_mec = pct_hsr_def, pct_spr_def, pct_mec_def
+    if refs_90 and refs_90.get("tiene_referencias"):
+        l_h, l_s, l_m = [], [], []
+        for _, r_h in df_md_valid[df_md_valid["TD_TOT"] > 0].iterrows():
+            rj = obtener_ref_partido_jugador_90(refs_90, r_h["JUG_CLEAN"], pos=r_h["POS_CLEAN"])
+            if rj.get("HSR", 0.0) > 0:
+                l_h.append(r_h["HSR_TOT"] / rj["HSR"] * 100.0)
+            if rj.get("SPRINT", 0.0) > 0:
+                l_s.append(r_h["SPRINT_TOT"] / rj["SPRINT"] * 100.0)
+            if rj.get("ACC_DCC", 0.0) > 0:
+                l_m.append(r_h["ACC_DCC_TOT"] / rj["ACC_DCC"] * 100.0)
+        if l_h:
+            pct_hsr = int(max(0, min(150, round(float(np.mean(l_h)) / 5.0) * 5)))
+        if l_s:
+            pct_spr = int(max(0, min(150, round(float(np.mean(l_s)) / 5.0) * 5)))
+        if l_m:
+            pct_mec = int(max(0, min(150, round(float(np.mean(l_m)) / 5.0) * 5)))
+
+    return {
+        "md": perfil,
+        "minutos": int(min_val),
+        "rpe": float(rpe_val),
+        "pct_hsr": int(pct_hsr),
+        "pct_sprint": int(pct_spr),
+        "pct_acc_dcc": int(pct_mec),
+        "origen": "historial",
+        "n_sesiones": n_ses,
+    }

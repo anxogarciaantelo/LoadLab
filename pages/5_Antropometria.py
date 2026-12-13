@@ -8,10 +8,10 @@ from collections import Counter
 
 # Importar nuestras herramientas y base de datos compartida
 from utils.auth_guard import verificar_acceso_pagina
-from utils.load_engine import limpiar_nombre, safe_float
+from utils.load_engine import calcular_cruce_antropometria_vmax, limpiar_nombre, safe_float
 from utils.math_helpers import emparejar_nombre, esc_html, leer_archivo_tabular, render_kpi_elite
 from utils.pdf_generator import generar_pdf_antropometria_jugador
-from utils.ui_components import material_icon
+from utils.ui_components import material_icon, render_empty_state, render_section_header
 from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -325,6 +325,164 @@ with tab_antro_res:
                 fig_p4.add_trace(go.Scatter(x=df_evo_per['Anio_Mes'], y=df_evo_per['Per_Pierna_I'], name='Pierna I', mode='lines+markers', line=dict(dash='dash'), connectgaps=True))
                 fig_p4.update_layout(title="Pierna (D/I)", xaxis=dict(type='category', categoryorder='array', categoryarray=orden_am_filt, title="Año-Mes"), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
                 st.plotly_chart(fig_p4, use_container_width=True, key="res_per_4")
+
+            st.markdown("---")
+            render_section_header(
+                "Relación Composición Corporal × Velocidad Máxima (GPS)",
+                icono="speed",
+                subtitulo="Comparativa entre control inicial y más reciente con pico real de VMax (excluye GPS virtual)",
+            )
+            res_cruce = calcular_cruce_antropometria_vmax(
+                antro_data,
+                st.session_state.get("df_master_informes", pd.DataFrame()),
+                st.session_state.get("plantilla", []),
+            )
+            if not res_cruce.get("tiene_datos"):
+                render_empty_state(
+                    "speed",
+                    "Sin cruce Antropometría × VMax disponible",
+                    "Se necesitan al menos 2 controles antropométricos por futbolista con sesiones GPS reales cercanas en ambos periodos (excluyendo GPS virtual).",
+                )
+            else:
+                eje_x_sel = st.radio(
+                    "Variable de cambio en Eje X:",
+                    ["Δ Peso (kg)", "Δ Sumatorio 4 pliegues (mm)"],
+                    horizontal=True,
+                    key="antro_vmax_eje_x",
+                )
+                es_pliegues = eje_x_sel == "Δ Sumatorio 4 pliegues (mm)"
+                df_plot_av = res_cruce["df_pliegues"] if es_pliegues else res_cruce["df_peso"]
+                col_x_av = "Δ 4 Pliegues (mm)" if es_pliegues else "Δ Peso (kg)"
+
+                if df_plot_av.empty:
+                    st.info("No hay jugadores con al menos dos controles con pliegues válidos y GPS real cercano (los pesajes sin pliegues se omiten en esta vista).")
+                else:
+                    hover_cols = ["POS", "Fecha Ini", "Fecha Fin", "VMax Ini", "VMax Fin", "Δ VMax (%)", "Diagnóstico"]
+                    if es_pliegues:
+                        hover_cols = ["POS", "Fecha Ini", "Fecha Fin", "Pliegues Ini", "Pliegues Fin", "Δ % Graso", "Δ Kg Magros", "VMax Ini", "VMax Fin", "Diagnóstico"]
+                    else:
+                        hover_cols = ["POS", "Fecha Ini", "Fecha Fin", "Peso Ini", "Peso Fin", "VMax Ini", "VMax Fin", "Diagnóstico"]
+
+                    fig_av = px.scatter(
+                        df_plot_av,
+                        x=col_x_av,
+                        y="Δ VMax (km/h)",
+                        color="Estado",
+                        hover_name="JUGADOR",
+                        hover_data=hover_cols,
+                        text="JUGADOR",
+                        title=f"Cuadrantes de Cambio: {eje_x_sel} vs. Δ VMax (km/h)",
+                        color_discrete_map={
+                            "Riesgo": "#ef4444",
+                            "Atención": "#f59e0b",
+                            "Óptimo": "#10b981",
+                            "Estable": "#94a3b8",
+                        },
+                    )
+                    fig_av.update_traces(
+                        textposition="top center",
+                        marker=dict(size=13, opacity=0.92, line=dict(width=1.5, color="#0b0e14")),
+                    )
+                    fig_av.add_vline(x=0.0, line_dash="dot", line_color="rgba(148, 163, 184, 0.65)", line_width=1.5)
+                    fig_av.add_hline(y=0.0, line_dash="dot", line_color="rgba(148, 163, 184, 0.65)", line_width=1.5)
+
+                    x_vals = pd.to_numeric(df_plot_av[col_x_av], errors="coerce").dropna()
+                    y_vals = pd.to_numeric(df_plot_av["Δ VMax (km/h)"], errors="coerce").dropna()
+                    if not x_vals.empty:
+                        x_abs = max(float(x_vals.abs().max()) * 1.25, 4.0 if es_pliegues else 1.5)
+                        fig_av.update_xaxes(range=[-x_abs, x_abs], zeroline=False)
+                    if not y_vals.empty:
+                        y_abs = max(float(y_vals.abs().max()) * 1.25, 1.8)
+                        fig_av.update_yaxes(range=[-y_abs, y_abs], zeroline=False)
+
+                    fig_av.add_annotation(
+                        x=0.02, y=0.98, xref="paper", yref="paper", xanchor="left", yanchor="top",
+                        text="Mejora funcional (-corporal / +VMax)", showarrow=False,
+                        font=dict(color="#10b981", size=11), opacity=0.72,
+                    )
+                    fig_av.add_annotation(
+                        x=0.98, y=0.98, xref="paper", yref="paper", xanchor="right", yanchor="top",
+                        text="Potenciación (+corporal / +VMax)", showarrow=False,
+                        font=dict(color="#38bdf8", size=11), opacity=0.72,
+                    )
+                    fig_av.add_annotation(
+                        x=0.02, y=0.02, xref="paper", yref="paper", xanchor="left", yanchor="bottom",
+                        text="Zona de fatiga / descarga (-corporal / -VMax)", showarrow=False,
+                        font=dict(color="#f59e0b", size=11), opacity=0.72,
+                    )
+                    fig_av.add_annotation(
+                        x=0.98, y=0.02, xref="paper", yref="paper", xanchor="right", yanchor="bottom",
+                        text="Posible pérdida de velocidad al ganar peso/pliegues", showarrow=False,
+                        font=dict(color="#ef4444", size=11), opacity=0.72,
+                    )
+                    fig_av.update_layout(
+                        height=440,
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                        margin=dict(l=20, r=20, t=60, b=30),
+                    )
+                    st.plotly_chart(fig_av, use_container_width=True, key="antro_vmax_quadrant")
+
+                st.markdown("##### Cambios relevantes (Composición Corporal vs. VMax)")
+                mostrar_todos_vmax = st.checkbox(
+                    "Mostrar toda la plantilla",
+                    value=False,
+                    key="antro_vmax_mostrar_todos",
+                )
+                df_tab_av = res_cruce["df_tabla"].copy()
+                df_tab_show = df_tab_av if mostrar_todos_vmax else df_tab_av[df_tab_av["Relevante"] == True].copy()
+
+                if df_tab_show.empty:
+                    st.success("Sin cambios adversos ni desviaciones relevantes en VMax respecto a composición corporal. Marca 'Mostrar toda la plantilla' para revisar todos los jugadores.")
+                else:
+                    cols_tab_av = [
+                        "JUGADOR",
+                        "POS",
+                        "Controles",
+                        "Periodo",
+                        "Δ Peso (kg)",
+                        "Δ 4 Pliegues (mm)",
+                        "Δ % Graso",
+                        "Δ Kg Magros",
+                        "VMax Actual",
+                        "Δ VMax (km/h)",
+                        "Estado",
+                        "Diagnóstico",
+                    ]
+                    df_tab_show = df_tab_show[cols_tab_av].reset_index(drop=True)
+
+                    def _color_est_av(val):
+                        if val == "Riesgo":
+                            return "color: #ef4444; font-weight: 800;"
+                        if val == "Atención":
+                            return "color: #f59e0b; font-weight: 800;"
+                        if val == "Óptimo":
+                            return "color: #10b981; font-weight: 800;"
+                        return "color: #94a3b8; font-weight: 700;"
+
+                    estilo_av = (
+                        df_tab_show.style.hide(axis="index")
+                        .format(escape="html")
+                        .format({
+                            "Δ Peso (kg)": lambda x: f"{x:+.1f} kg" if pd.notna(x) else "—",
+                            "Δ 4 Pliegues (mm)": lambda x: f"{x:+.1f} mm" if pd.notna(x) else "—",
+                            "Δ % Graso": lambda x: f"{x:+.2f}%" if pd.notna(x) else "—",
+                            "Δ Kg Magros": lambda x: f"{x:+.2f} kg" if pd.notna(x) else "—",
+                            "VMax Actual": "{:.1f} km/h",
+                            "Δ VMax (km/h)": "{:+.2f} km/h",
+                        })
+                        .format_index(escape="html", axis=1)
+                        .map(
+                            lambda x: "color: #ef4444; font-weight: 800;"
+                            if isinstance(x, (int, float)) and pd.notna(x) and x <= -1.2
+                            else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x >= 0.5 else ""),
+                            subset=["Δ VMax (km/h)"],
+                        )
+                        .map(_color_est_av, subset=["Estado"])
+                        .set_table_attributes('class="modern-dark-table"')
+                    )
+                    st.markdown(estilo_av.to_html(), unsafe_allow_html=True)
 
 with tab_antro_jug:
     if not st.session_state.plantilla:

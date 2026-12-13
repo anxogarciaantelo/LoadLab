@@ -14,12 +14,14 @@ from utils.load_engine import (
     ACWR_DANGER,
     ACWR_LOW,
     ACWR_SWEET_MAX,
+    analizar_ondulacion_md_temporada,
     calcular_auto_md_semana,
     calcular_eficiencia_media_df,
     calcular_microciclo_vivo_90,
     calcular_monotonia_7d,
     calcular_readiness_df,
     calcular_referencias_partido_90,
+    calcular_resumen_temporada,
     calcular_zscore_wellness,
     calcular_zscores_eficiencia,
     color_ratio_ac,
@@ -35,8 +37,10 @@ from utils.load_engine import (
     obtener_baremos_xmd,
     obtener_estado_simulador_ewma,
     obtener_ewma_fecha,
+    obtener_perfil_simulador_md,
     obtener_ref_partido_jugador_90,
     proyectar_sesion_ewma,
+    safe_bool,
     safe_float,
 )
 from utils.math_helpers import (
@@ -59,7 +63,13 @@ from utils.math_helpers import (
     validar_columnas_excel,
 )
 from utils.pdf_generator import generar_pdf_completo, generar_pdf_microciclo
-from utils.ui_components import material_icon
+from utils.ui_components import (
+    material_icon,
+    render_alert_card,
+    render_empty_state,
+    render_kpi_card,
+    render_section_header,
+)
 from database.db_manager import guardar_datos, reconstruir_dataframes_globales
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -659,406 +669,379 @@ if vista_ent_sel == vistas_ent[0]:
                         st.rerun()
 
 elif vista_ent_sel == vistas_ent[1]:
-    st.markdown("### Análisis de la Temporada")
     if not st.session_state.sesiones:
-        st.info("No hay datos suficientes para generar el informe de temporada.")
+        render_empty_state(
+            "monitoring",
+            "Sin datos de temporada",
+            "Procesa informes en las sesiones para analizar la evolución semanal, la ondulación por Match Day y el acumulado de la plantilla.",
+        )
     else:
-        lista_micro = []
-        for s in st.session_state.sesiones:
-            if s.get("informe_generado", False):
-                num_sem = obtener_numero_semana(s["fecha"])
-                _, _, lunes, domingo = obtener_rango_fechas_semana(s["fecha"])
-                lista_micro.append({"num_semana": num_sem, "lunes_dt": lunes})
-        
-        if not lista_micro:
-            st.warning("Debes procesar datos en las sesiones para ver la evolución de la temporada.")
+        df_master_temp = st.session_state.get("df_master_informes", pd.DataFrame())
+        baremos_temp = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
+        firma_temp = obtener_firma_datos_sesion()
+        cache_temp = st.session_state.get("_cache_temporada_f10")
+
+        if (
+            isinstance(cache_temp, dict)
+            and cache_temp.get("firma") == firma_temp
+            and cache_temp.get("baremos") == baremos_temp
+        ):
+            resumen_temp = cache_temp["resumen"]
+            ondulacion_temp = cache_temp["ondulacion"]
         else:
-            firma_temp = obtener_firma_datos_sesion()
-            cache_temp = st.session_state.get("_cache_df_temporada")
-            if isinstance(cache_temp, dict) and cache_temp.get("firma") == firma_temp:
-                kpis_temporada = cache_temp["rows"]
+            resumen_temp = calcular_resumen_temporada(
+                df_master_temp,
+                st.session_state.sesiones,
+                st.session_state.plantilla,
+                baremos_xmd=baremos_temp,
+            )
+            ondulacion_temp = analizar_ondulacion_md_temporada(
+                df_master_temp,
+                st.session_state.plantilla,
+                baremos_xmd=baremos_temp,
+            )
+            st.session_state["_cache_temporada_f10"] = {
+                "firma": firma_temp,
+                "baremos": baremos_temp,
+                "resumen": resumen_temp,
+                "ondulacion": ondulacion_temp,
+            }
+
+        if not resumen_temp.get("tiene_datos"):
+            render_empty_state(
+                "monitoring",
+                "Sin datos de temporada",
+                "Debes generar informes en al menos una sesión para visualizar la evolución semanal y el acumulado de la plantilla.",
+            )
+        else:
+            df_sem_t = resumen_temp["df_semanas"]
+            df_jug_t = resumen_temp["df_jugadores"]
+            kpis_t = resumen_temp["kpis"]
+            tiene_refs_t = bool(resumen_temp.get("tiene_referencias_90"))
+
+            # ------------------------------------------------------------------
+            # BLOQUE 1 — EVOLUCIÓN MACRO SEMANAL (CARGA × DISPONIBILIDAD)
+            # ------------------------------------------------------------------
+            render_section_header(
+                "Evolución Macro Semanal (Carga × Disponibilidad)",
+                icono="monitoring",
+                subtitulo="Progresión cronológica de la carga semanal media frente a la disponibilidad de plantilla",
+            )
+
+            kt1, kt2, kt3, kt4 = st.columns(4)
+            with kt1:
+                render_kpi_card(
+                    "Semanas con datos",
+                    f"{int(kpis_t.get('semanas_con_datos', 0))}",
+                    subtitulo="Microciclos con informe",
+                    icono="calendar_month",
+                    color_borde="#C5A059",
+                )
+            with kt2:
+                render_kpi_card(
+                    "Carga interna semanal media",
+                    f"{kpis_t.get('srpe_semanal_medio', 0.0):.0f} UA",
+                    subtitulo="sRPE medio por semana",
+                    icono="local_fire_department",
+                    color_borde="#f59e0b",
+                )
+            with kt3:
+                pct_hsr_k = kpis_t.get("pct_hsr_90_medio")
+                render_kpi_card(
+                    "% Partido 90' semanal (HSR)",
+                    f"{pct_hsr_k:.0f}%" if pct_hsr_k is not None else "S/D",
+                    subtitulo="Media semanal en entrenos",
+                    icono="speed",
+                    color_borde="#0ea5e9",
+                )
+            with kt4:
+                disp_k = kpis_t.get("disponibilidad_media")
+                render_kpi_card(
+                    "Disponibilidad media",
+                    f"{disp_k:.0f}%" if disp_k is not None else "S/D",
+                    subtitulo="Plantilla disponible",
+                    icono="groups",
+                    color_borde="#10b981",
+                )
+
+            st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+            cb1_1, cb1_2 = st.columns([1.5, 1.2])
+            metricas_b1 = ["sRPE", "TD", "HSR", "Sprint", "ACC+DCC"]
+            met_b1 = cb1_1.selectbox("Métrica semanal:", metricas_b1, key="temp_b1_metrica")
+            es_ext_b1 = met_b1 != "sRPE"
+            modo_b1 = cb1_2.radio(
+                "Escala de carga:",
+                ["Valor absoluto", "% Partido 90'"],
+                horizontal=True,
+                key="temp_b1_modo",
+                disabled=not (es_ext_b1 and tiene_refs_t),
+            )
+            modo_eff_b1 = "% Partido 90'" if (es_ext_b1 and tiene_refs_t and modo_b1 == "% Partido 90'") else "Valor absoluto"
+            if es_ext_b1 and not tiene_refs_t:
+                st.caption("Sin partidos con GPS real para calcular el % Partido 90'; mostrando valor absoluto.")
+
+            cfg_b1 = {
+                "sRPE": ("sRPE", None, None, "UA", "Carga interna semanal (UA)"),
+                "TD": ("TD", "TD_pct90", "TD", "km", "Distancia total semanal"),
+                "HSR": ("HSR", "HSR_pct90", "HSR", "m", "HSR (>21 km/h) semanal"),
+                "Sprint": ("Sprint", "Sprint_pct90", "SPRINT", "m", "Sprint (>24 km/h) semanal"),
+                "ACC+DCC": ("ACC+DCC", "ACC_DCC_pct90", "ACC_DCC", "acc", "ACC + DCC (>3 m/s²) semanal"),
+            }
+            col_abs_1, col_pct_1, bar_key_1, unit_1, tit_1 = cfg_b1[met_b1]
+            y_col_1 = col_pct_1 if modo_eff_b1 == "% Partido 90'" else col_abs_1
+            y_unit_1 = "% Partido 90'" if modo_eff_b1 == "% Partido 90'" else unit_1
+
+            fig_b1 = go.Figure()
+            fig_b1.add_trace(
+                go.Bar(
+                    x=df_sem_t["Semana"],
+                    y=df_sem_t[y_col_1].fillna(0.0),
+                    name=f"{met_b1} ({y_unit_1})",
+                    marker_color="#C5A059",
+                    opacity=0.88,
+                    yaxis="y",
+                    hovertemplate="%{x}<br>" + esc_html(met_b1) + ": %{y:.1f} " + esc_html(y_unit_1) + "<extra></extra>",
+                )
+            )
+            if modo_eff_b1 == "% Partido 90'" and bar_key_1 and bar_key_1 in baremos_temp.get("SEMANAL", {}):
+                lo_s, hi_s = baremos_temp["SEMANAL"][bar_key_1]
+                fig_b1.add_hrect(
+                    y0=lo_s,
+                    y1=hi_s,
+                    fillcolor="rgba(16, 185, 129, 0.14)",
+                    line_width=1,
+                    line_color="rgba(16, 185, 129, 0.45)",
+                    annotation_text=f"Objetivo semanal entrenos ({lo_s}–{hi_s}%)",
+                    annotation_position="top left",
+                )
+
+            if df_sem_t["Disponibilidad"].notna().any():
+                fig_b1.add_trace(
+                    go.Scatter(
+                        x=df_sem_t["Semana"],
+                        y=df_sem_t["Disponibilidad"],
+                        name="% Disponibilidad",
+                        mode="lines+markers",
+                        line=dict(color="#10b981", width=3),
+                        marker=dict(size=7, color="#10b981", line=dict(width=1.5, color="#0b0e14")),
+                        connectgaps=False,
+                        yaxis="y2",
+                        hovertemplate="%{x}<br>Disponibilidad: %{y:.0f}%<extra></extra>",
+                    )
+                )
+
+            fig_b1.update_xaxes(
+                type="category",
+                categoryorder="array",
+                categoryarray=df_sem_t["Semana"].tolist(),
+                title="Semana (orden cronológico)",
+            )
+            fig_b1.update_layout(
+                title=f"{tit_1} ({y_unit_1}) vs % Disponibilidad de Plantilla",
+                yaxis=dict(title=f"{met_b1} ({y_unit_1})", rangemode="tozero"),
+                yaxis2=dict(
+                    title="% Disponibilidad",
+                    overlaying="y",
+                    side="right",
+                    range=[0, 105],
+                    showgrid=False,
+                ),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                height=390,
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+                margin=dict(l=20, r=20, t=55, b=30),
+            )
+            st.plotly_chart(fig_b1, use_container_width=True, key="temp_macro_semanal")
+
+            st.markdown("---")
+
+            # ------------------------------------------------------------------
+            # BLOQUE 2 — ONDULACIÓN POR MATCH DAY + INTERPRETACIÓN AUTOMÁTICA
+            # ------------------------------------------------------------------
+            render_section_header(
+                "Ondulación y Distribución por Match Day (Cajas y Violín)",
+                icono="bar_chart",
+                subtitulo="Diferenciación entre días de carga, tapering pre-partido y baremos configurados",
+            )
+
+            if not ondulacion_temp.get("tiene_datos"):
+                render_empty_state(
+                    "bar_chart",
+                    "Sin sesiones de entrenamiento por Match Day",
+                    "Registra entrenamientos con datos de carga y etiqueta MD para analizar la ondulación del microciclo.",
+                )
             else:
-                df_m = pd.DataFrame(lista_micro).drop_duplicates(subset=["num_semana"]).sort_values("lunes_dt", ascending=True).reset_index(drop=True)
-                
-                kpis_temporada = []
-                for i, row in df_m.iterrows():
-                    num_sem = row["num_semana"]
-                    nombre_micro = f"Microciclo {i+1}"
-                    ses_sem = [s for s in st.session_state.sesiones if obtener_numero_semana(s["fecha"]) == num_sem and s.get("informe_generado", False)]
-                    
-                    fechas_semana = [s["fecha"] for s in ses_sem]
-                    df_master = st.session_state.df_master_informes
-                    
-                    df_sem = df_master[
-                        (df_master['FECHA'].isin(fechas_semana)) & 
-                        (df_master['ESTADO'].isin(["Disponible", "Titular", "Suplente", "Recuperación Post-Partido"]))
-                    ].copy()
-                    
-                    if 'HID >21' in df_sem.columns: df_sem['DIS AI'] = df_sem['HID >21']
-                    if 'SPR >24' in df_sem.columns: df_sem['Nº SPR'] = df_sem['SPR >24']
-                    if 'ACC >3' in df_sem.columns: df_sem['ACC'] = df_sem['ACC >3']
-                    if 'DCC >3' in df_sem.columns: df_sem['DCC'] = df_sem['DCC >3']
-                    
-                    # Sumar cargas compensatorias post-partido al acumulado semanal del jugador
-                    for col_base, col_comp in [('DIS', 'COMP_DIS'), ('DIS AI', 'COMP_DIS_AI'), ('Nº SPR', 'COMP_SPR'), ('ACC', 'COMP_ACC'), ('DCC', 'COMP_DCC')]:
-                        if col_base in df_sem.columns and col_comp in df_sem.columns:
-                            df_sem[col_base] = pd.to_numeric(df_sem[col_base], errors='coerce').fillna(0.0) + pd.to_numeric(df_sem[col_comp], errors='coerce').fillna(0.0)
-                    
-                    if not df_sem.empty:
-                        df_sem['TQR'] = df_sem['TQR'].replace(0, np.nan)
-                        df_sem['WELLNESS'] = df_sem['WELLNESS'].replace(0, np.nan)
-                        df_sem['RPE'] = df_sem['RPE'].replace(0, np.nan)
-                        
-                        df_jug_sum_int = df_sem.groupby('JUGADOR')[['MIN', 'CARGA']].sum().reset_index()
-                        df_sem_gps = df_sem[df_sem['DIS'] > 0]
-                        
-                        if not df_sem_gps.empty:
-                            df_jug_sum_ext = df_sem_gps.groupby('JUGADOR')[['DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC']].sum().reset_index()
-                        else:
-                            df_jug_sum_ext = pd.DataFrame(columns=['JUGADOR', 'DIS', 'DIS AI', 'Nº SPR', 'ACC', 'DCC'])
-                            
-                        cols_w = ['W_Fatiga', 'W_Sueño', 'W_Dolor', 'W_Estres', 'W_Humor']
-                        for c in cols_w:
-                            if c not in df_sem.columns: df_sem[c] = 0.0
-                            
-                        df_no_ceros = df_sem.replace({'TQR': 0, 'WELLNESS': 0, 'RPE': 0}, np.nan)
-                        df_jug_mean = df_no_ceros.groupby('JUGADOR')[['TQR', 'WELLNESS', 'RPE'] + cols_w].mean().reset_index().fillna(0)
-                        
-                        kpis_temporada.append({
-                            "ID": i+1,
-                            "Microciclo": nombre_micro,
-                            "Wellness": df_jug_mean['WELLNESS'].mean(),
-                            "TQR": df_jug_mean['TQR'].mean(),
-                            "Fatiga": df_jug_mean['W_Fatiga'].mean(),
-                            "Sueño": df_jug_mean['W_Sueño'].mean(),
-                            "Dolor": df_jug_mean['W_Dolor'].mean(),
-                            "Estrés": df_jug_mean['W_Estres'].mean(),
-                            "Humor": df_jug_mean['W_Humor'].mean(),
-                            "RPE": df_jug_mean['RPE'].mean(),
-                            "Minutos": df_jug_sum_int['MIN'].mean() if not df_jug_sum_int.empty else 0,
-                            "Carga": df_jug_sum_int['CARGA'].mean() if not df_jug_sum_int.empty else 0,
-                            "DIS": df_jug_sum_ext['DIS'].mean() if not df_jug_sum_ext.empty else 0,
-                            "HSR": df_jug_sum_ext['DIS AI'].mean() if not df_jug_sum_ext.empty else 0,
-                            "Sprints": df_jug_sum_ext['Nº SPR'].mean() if not df_jug_sum_ext.empty else 0,
-                            "ACC": df_jug_sum_ext['ACC'].mean() if not df_jug_sum_ext.empty else 0,
-                            "DCC": df_jug_sum_ext['DCC'].mean() if not df_jug_sum_ext.empty else 0
-                        })
-                st.session_state["_cache_df_temporada"] = {"firma": firma_temp, "rows": kpis_temporada}
-            
-            if not kpis_temporada:
-                st.warning("No hay suficientes datos válidos para generar la temporada.")
+                df_md_t = ondulacion_temp["df_md"]
+                mds_disp_t = ondulacion_temp["mds_disponibles"]
+                tiene_refs_md = bool(ondulacion_temp.get("tiene_referencias_90"))
+
+                cb2_1, cb2_2 = st.columns([1.5, 1.2])
+                met_b2 = cb2_1.selectbox("Métrica por Match Day:", metricas_b1, key="temp_b2_metrica")
+                es_ext_b2 = met_b2 != "sRPE"
+                modo_b2 = cb2_2.radio(
+                    "Escala Match Day:",
+                    ["Valor absoluto", "% Partido 90'"],
+                    horizontal=True,
+                    key="temp_b2_modo",
+                    disabled=not (es_ext_b2 and tiene_refs_md),
+                )
+                modo_eff_b2 = "% Partido 90'" if (es_ext_b2 and tiene_refs_md and modo_b2 == "% Partido 90'") else "Valor absoluto"
+
+                col_abs_2, col_pct_2, bar_key_2, unit_2, _ = cfg_b1[met_b2]
+                y_col_2 = col_pct_2 if modo_eff_b2 == "% Partido 90'" else col_abs_2
+                y_unit_2 = "% Partido 90'" if modo_eff_b2 == "% Partido 90'" else unit_2
+
+                fig_md = go.Figure()
+                colores_md = {
+                    "MD+1": "#64748b",
+                    "MD+1C": "#0ea5e9",
+                    "MD+2": "#38bdf8",
+                    "MD-5": "#a855f7",
+                    "MD-4": "#f59e0b",
+                    "MD-3": "#ef4444",
+                    "MD-2": "#10b981",
+                    "MD-1": "#22c55e",
+                    "TD": "#C5A059",
+                }
+
+                if modo_eff_b2 == "% Partido 90'" and bar_key_2:
+                    los_b, his_b = [], []
+                    for md_l in mds_disp_t:
+                        rng_m = baremos_temp.get(normalizar_md_baremo(md_l), {}).get(bar_key_2, [0, 0])
+                        los_b.append(float(rng_m[0]))
+                        his_b.append(float(rng_m[1]))
+                    fig_md.add_trace(
+                        go.Bar(
+                            x=mds_disp_t,
+                            y=[max(0.0, hi_v - lo_v) for lo_v, hi_v in zip(los_b, his_b)],
+                            base=los_b,
+                            name="Banda objetivo Fase 9 (% Partido 90')",
+                            marker_color="rgba(16, 185, 129, 0.18)",
+                            marker_line=dict(color="rgba(16, 185, 129, 0.55)", width=1),
+                            width=0.72,
+                            customdata=his_b,
+                            hovertemplate="<b>%{x}</b><br>Objetivo Fase 9: %{base:.0f}% – %{customdata:.0f}%<extra></extra>",
+                        )
+                    )
+
+                hay_traza_md = False
+                for md_l in mds_disp_t:
+                    sub_md = df_md_t[(df_md_t["MD_LABEL"] == md_l) & (df_md_t[y_col_2].notna()) & (df_md_t[y_col_2] > 0)][y_col_2]
+                    if sub_md.empty:
+                        continue
+                    hay_traza_md = True
+                    col_m = colores_md.get(md_l, "#C5A059")
+                    fig_md.add_trace(
+                        go.Violin(
+                            x=[md_l] * len(sub_md),
+                            y=sub_md,
+                            name=md_l,
+                            box_visible=True,
+                            meanline_visible=True,
+                            points="outliers",
+                            line_color=col_m,
+                            fillcolor=col_m,
+                            opacity=0.55,
+                            showlegend=False,
+                        )
+                    )
+
+                if not hay_traza_md:
+                    st.info(f"No hay registros positivos válidos de {met_b2} para los Match Days de la temporada.")
+                else:
+                    fig_md.update_xaxes(type="category", categoryorder="array", categoryarray=mds_disp_t, title="Match Day")
+                    fig_md.update_yaxes(title=f"{met_b2} ({y_unit_2})", rangemode="tozero")
+                    fig_md.update_layout(
+                        title=f"Distribución por Match Day — {met_b2} ({y_unit_2})",
+                        height=380,
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        barmode="overlay",
+                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                        margin=dict(l=20, r=20, t=55, b=30),
+                    )
+                    st.plotly_chart(fig_md, use_container_width=True, key="temp_ondulacion_md")
+
+                # Panel de Interpretación Automática (4 tarjetas en grid 2x2)
+                st.markdown("##### Panel de Interpretación Automática")
+                insights_t = ondulacion_temp.get("insights", [])
+                estado_cfg_ins = {
+                    "ok": ("#10b981", "rgba(16, 185, 129, 0.12)", "Óptimo"),
+                    "warn": ("#f59e0b", "rgba(245, 158, 11, 0.12)", "Revisar"),
+                    "alert": ("#ef4444", "rgba(239, 68, 68, 0.12)", "Atención"),
+                    "info": ("#94a3b8", "rgba(148, 163, 184, 0.12)", "Sin datos"),
+                }
+                for i_row in range(0, len(insights_t), 2):
+                    cols_ins = st.columns(2, gap="medium")
+                    for j_col, ins_item in enumerate(insights_t[i_row:i_row + 2]):
+                        col_b, bg_b, lbl_b = estado_cfg_ins.get(ins_item.get("estado", "info"), estado_cfg_ins["info"])
+                        ico_ins_html = material_icon(ins_item.get("icono", "info"), size="1.05rem", color=col_b)
+                        card_ins_html = (
+                            f"<div style='background: radial-gradient(120% 100% at 100% 0%, {bg_b} 0%, #111318 75%); "
+                            f"border: 1px solid {col_b}40; border-left: 4px solid {col_b}; border-radius: 10px; "
+                            f"padding: 13px 15px; margin-bottom: 10px; height: 100%; box-shadow: 0 6px 16px rgba(0,0,0,0.32);'>"
+                            f"<div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;'>"
+                            f"<span style='display:inline-flex; align-items:center; gap:7px; color:#f8fafc; font-size:0.88rem; font-weight:800;'>{ico_ins_html}<span>{esc_html(ins_item.get('titulo', ''))}</span></span>"
+                            f"<span style='font-size:0.66rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px; color:{col_b}; background:{bg_b}; border:1px solid {col_b}45; border-radius:999px; padding:2px 8px; white-space:nowrap;'>{esc_html(lbl_b)}</span>"
+                            f"</div>"
+                            f"<p style='color:#f8fafc; font-size:0.85rem; font-weight:700; margin:0 0 5px 0; line-height:1.35;'>{esc_html(ins_item.get('resumen', ''))}</p>"
+                            f"<p style='color:#94a3b8; font-size:0.79rem; margin:0; line-height:1.42;'>{esc_html(ins_item.get('detalle', ''))}</p>"
+                            f"</div>"
+                        )
+                        with cols_ins[j_col]:
+                            st.markdown(card_ins_html, unsafe_allow_html=True)
+
+            st.markdown("---")
+
+            # ------------------------------------------------------------------
+            # BLOQUE 3 — ACUMULADO DE TEMPORADA POR JUGADOR Y DEMARCACIÓN
+            # ------------------------------------------------------------------
+            render_section_header(
+                "Acumulado de Temporada por Jugador y Demarcación",
+                icono="groups",
+                subtitulo="Media semanal de carga interna, % Partido 90' en entrenamientos y exposiciones >90% VMax",
+            )
+
+            pos_disp_b3 = ["Todas"] + [p for p in ("POR", "DEF", "MED", "ATA") if p in set(df_jug_t["POS"].astype(str))]
+            pos_sel_b3 = st.segmented_control(
+                "Filtrar por demarcación:",
+                pos_disp_b3,
+                default="Todas",
+                selection_mode="single",
+                required=True,
+                key="temp_b3_pos",
+            ) or "Todas"
+
+            df_jug_show = df_jug_t if pos_sel_b3 == "Todas" else df_jug_t[df_jug_t["POS"] == pos_sel_b3].copy()
+            if df_jug_show.empty:
+                st.info("No hay jugadores para la demarcación seleccionada.")
             else:
-                # 1. ORDENACIÓN NUMÉRICA ABSOLUTA PARA EVITAR FALLOS DE STRING (Micro 10 antes que 2)
-                df_temporada = pd.DataFrame(kpis_temporada).sort_values("ID", ascending=True).reset_index(drop=True)
-                
-                # --- CÁLCULO DE MEDIAS Y TENDENCIAS (Actual vs Media Temporada) ---
-                ultimo_m = df_temporada.iloc[-1]
-                medias_temp = df_temporada.mean(numeric_only=True)
-                
-                def calc_tendencia_temporada(col):
-                    media = medias_temp[col]
-                    actual = ultimo_m[col]
-                    
-                    if media == 0: 
-                        return {'valor': 0, 'inverso': False, 'texto': 'esta semana'}
-                    
-                    # Corrección científica: En Wellness (5-35), la fatiga real empieza en 5.
-                    if col == 'Wellness' and media > 5:
-                        diff_pct = ((actual - media) / (media - 5)) * 100
-                    else:
-                        diff_pct = ((actual - media) / media) * 100
-                    
-                    if col == 'Wellness':
-                        texto = "peor esta semana" if diff_pct > 0 else "mejor esta semana"
-                        inverso = True
-                    elif col == 'TQR':
-                        texto = "mejor esta semana" if diff_pct > 0 else "peor esta semana"
-                        inverso = False
-                    else:
-                        texto = "más esta semana" if diff_pct > 0 else "menos esta semana"
-                        inverso = False  # RPE ahora es directo: más = verde, menos = rojo
-                        
-                    return {'valor': diff_pct, 'inverso': inverso, 'texto': texto}
-                
-                # --- KPIs COMPACTOS EN UNA SOLA FILA ---
-                st.markdown(f"#### Promedios de la Temporada (Tendencia vs {ultimo_m['Microciclo']})")
-                cols_kpi = st.columns(10)
-                with cols_kpi[0]: render_kpi_elite("Wellness", f"{medias_temp['Wellness']:.1f}", tendencia=calc_tendencia_temporada('Wellness'))
-                with cols_kpi[1]: render_kpi_elite("TQR", f"{medias_temp['TQR']:.1f}", tendencia=calc_tendencia_temporada('TQR'))
-                with cols_kpi[2]: render_kpi_elite("RPE", f"{medias_temp['RPE']:.1f}", tendencia=calc_tendencia_temporada('RPE'))
-                with cols_kpi[3]: render_kpi_elite("Minutos", f"{medias_temp['Minutos']:.0f}", tendencia=calc_tendencia_temporada('Minutos'))
-                with cols_kpi[4]: render_kpi_elite("Carga", f"{medias_temp['Carga']:.0f}", tendencia=calc_tendencia_temporada('Carga'))
-                with cols_kpi[5]: render_kpi_elite("DISTANCIA", f"{medias_temp['DIS']:.1f}", tendencia=calc_tendencia_temporada('DIS'))
-                with cols_kpi[6]: render_kpi_elite("HSR", f"{medias_temp['HSR']:.0f}", tendencia=calc_tendencia_temporada('HSR'))
-                with cols_kpi[7]: render_kpi_elite("Sprints", f"{medias_temp['Sprints']:.1f}", tendencia=calc_tendencia_temporada('Sprints'))
-                with cols_kpi[8]: render_kpi_elite("ACC", f"{medias_temp['ACC']:.0f}", tendencia=calc_tendencia_temporada('ACC'))
-                with cols_kpi[9]: render_kpi_elite("DCC", f"{medias_temp['DCC']:.0f}", tendencia=calc_tendencia_temporada('DCC'))
-                
-                st.markdown("---")
-                
-                # --- GRÁFICOS SUPERIORES Y MEJORADOS ---
-                st.markdown("#### :material/psychology: Evolución de Bienestar y Recuperación")
-                cg_b1, cg_b2 = st.columns(2)
-                
-                with cg_b1:
-                    fig_tqr = px.bar(df_temporada, x='Microciclo', y='TQR', color='TQR', color_continuous_scale="RdYlGn", range_color=[1, 10], title="Calidad de Recuperación (TQR)")
-                    fig_tqr.update_layout(plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_tqr.update_yaxes(range=[1, 10])
-                    st.plotly_chart(fig_tqr, use_container_width=True)
-                    
-                with cg_b2:
-                    fig_well = go.Figure()
-                    colores_w = px.colors.qualitative.Set2
-                    factores = ['Fatiga', 'Sueño', 'Dolor', 'Estrés', 'Humor']
-                    for i, factor in enumerate(factores):
-                        fig_well.add_trace(go.Bar(x=df_temporada['Microciclo'], y=df_temporada[factor], name=factor, marker_color=colores_w[i]))
-                    fig_well.update_layout(title="Evolución Wellness (Factores)", barmode='stack', yaxis_title="Puntos", yaxis_range=[0, 35], hovermode="x unified", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    fig_well.add_hline(y=18, line_dash="dot", line_color="orange", annotation_text="Moderado (18)")
-                    fig_well.add_hline(y=24, line_dash="dash", line_color="red", annotation_text="Crítico (24)")
-                    st.plotly_chart(fig_well, use_container_width=True)
-                
-                st.markdown("#### :material/local_fire_department: Carga Interna y Externa")
-                cg1, cg2, cg3 = st.columns(3)
-                with cg1:
-                    fig_carga = go.Figure()
-                    fig_carga.add_trace(go.Bar(x=df_temporada['Microciclo'], y=df_temporada['Carga'], name="Carga (UA)", marker_color="#C5A059"))
-                    media_carga = df_temporada['Carga'].mean()
-                    fig_carga.add_hline(y=media_carga, line_dash="dash", line_color="#f59e0b", annotation_text=f"Media Acumulada: {media_carga:.0f} UA")
-                    fig_carga.update_layout(title="Carga Interna", yaxis_title="UA", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    st.plotly_chart(fig_carga, use_container_width=True)
-                with cg2:
-                    fig_ext = go.Figure()
-                    fig_ext.add_trace(go.Bar(x=df_temporada['Microciclo'], y=df_temporada['DIS'], name="Volumen (km)", marker_color="rgba(197, 160, 89, 0.6)", yaxis="y1"))
-                    fig_ext.add_trace(go.Scatter(x=df_temporada['Microciclo'], y=df_temporada['HSR'], name="HSR (>21km/h)", mode="lines+markers", line=dict(color="#f59e0b", width=3), yaxis="y2"))
-                    fig_ext.update_layout(title="Volumen vs HSR", yaxis=dict(title="Distancia (km)"), yaxis2=dict(title="HSR (m)", overlaying="y", side="right"), legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    st.plotly_chart(fig_ext, use_container_width=True)
-                with cg3:
-                    fig_mec = go.Figure()
-                    fig_mec.add_trace(go.Scatter(x=df_temporada['Microciclo'], y=df_temporada['ACC'], name="Aceleraciones", mode="lines+markers", line=dict(color="#10b981", width=2)))
-                    fig_mec.add_trace(go.Scatter(x=df_temporada['Microciclo'], y=df_temporada['DCC'], name="Deceleraciones", mode="lines+markers", line=dict(color="#ef4444", width=2)))
-                    fig_mec.update_layout(title="Carga Mecánica", yaxis_title="Cantidad", plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
-                    st.plotly_chart(fig_mec, use_container_width=True)
-                st.markdown("---")
-                st.markdown("#### :material/equalizer: Ondulación y Distribución por Match Day (Cajas y Violín)")
-                st.caption("Verifica que los días de carga (MD-4 / MD-3) y los días de tapering (MD-2 / MD-1) mantengan una diferenciación fisiológica clara sin solaparse.")
-                df_md_dist = st.session_state.df_master_informes[
-                    (st.session_state.df_master_informes['TIPO_SESION'] == 'Entrenamiento') &
-                    (st.session_state.df_master_informes['ESTADO'].isin(['Disponible', 'Recuperación Post-Partido'])) &
-                    (st.session_state.df_master_informes['POS'] != 'POR')
-                ].copy()
-                if not df_md_dist.empty and 'MD' in df_md_dist.columns:
-                    orden_mds_v = ["MD+1", "MD+2", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD"]
-                    mds_disp_v = [m for m in orden_mds_v if m in df_md_dist['MD'].unique()]
-                    cv1, cv2 = st.columns(2)
-                    with cv1:
-                        fig_v_carga = px.violin(
-                            df_md_dist[df_md_dist['CARGA'] > 0], x='MD', y='CARGA', color='MD',
-                            box=True, points="outliers", category_orders={"MD": mds_disp_v},
-                            title="Distribución de Carga Interna (UA) por Match Day"
-                        )
-                        fig_v_carga.update_layout(showlegend=False, plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=340)
-                        st.plotly_chart(fig_v_carga, use_container_width=True)
-                    with cv2:
-                        fig_v_hsr = px.box(
-                            df_md_dist[df_md_dist['DIS'] > 0], x='MD', y='DIS AI', color='MD',
-                            notched=True, category_orders={"MD": mds_disp_v},
-                            title="Distribución de HSR (>21 km/h) por Match Day"
-                        )
-                        fig_v_hsr.update_layout(showlegend=False, plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', height=340)
-                        st.plotly_chart(fig_v_hsr, use_container_width=True)
-                st.markdown("---")
-                
-                # --- TABLA INTERACTIVA (FILTRABLE Y ORDENABLE) ---
-                st.markdown("#### :material/list_alt: Base de Datos de Microciclos")
-                st.caption("Puedes clickar en el nombre de cualquier columna para ordenar los datos de mayor a menor, o usar la lupa para buscar.")
-                
-                df_temporada_show = df_temporada.sort_values("ID", ascending=False).drop(columns=["ID"])
-                cols_mostrar = [c for c in df_temporada_show.columns if c not in ['Fatiga', 'Sueño', 'Dolor', 'Estrés', 'Humor']]
-                
-                estilo_temporada = (df_temporada_show[cols_mostrar].style.hide(axis="index")
+                df_jug_show = df_jug_show.sort_values(["Sesiones", "Media Sem. sRPE"], ascending=[False, False]).reset_index(drop=True)
+
+                def _fmt_num_t(val, suf="", dec=0):
+                    if pd.isna(val):
+                        return "—"
+                    return f"{float(val):.{dec}f}{suf}"
+
+                estilo_jug_t = (
+                    df_jug_show.style.hide(axis="index")
                     .format(escape="html")
                     .format({
-                        "Wellness": "{:.1f}", "TQR": "{:.1f}", "RPE": "{:.1f}", 
-                        "Minutos": "{:.0f}", "Carga": "{:.0f}", 
-                        "DIS": "{:.1f}", "HSR": "{:.0f}", 
-                        "Sprints": "{:.1f}", "ACC": "{:.0f}", "DCC": "{:.0f}"
+                        "Sesiones": lambda x: f"{int(x)}" if pd.notna(x) else "0",
+                        "Disponibilidad (%)": lambda x: _fmt_num_t(x, "%", 0),
+                        "Media Sem. sRPE": lambda x: _fmt_num_t(x, " UA", 0),
+                        "Sem. % TD 90'": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % HSR 90'": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % Sprint 90'": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % ACC+DCC 90'": lambda x: _fmt_num_t(x, "%", 0),
+                        "Exp. >90% VMax": lambda x: f"{int(x)}" if pd.notna(x) else "0",
                     })
                     .format_index(escape="html", axis=1)
-                    .background_gradient(subset=['Wellness'], cmap='Reds', vmin=5, vmax=35)
-                    .background_gradient(subset=['TQR'], cmap='RdYlGn', vmin=1, vmax=10)
-                    .background_gradient(subset=['RPE'], cmap='Reds', vmin=1, vmax=10)
-                    .background_gradient(subset=['Minutos', 'Carga', 'DIS', 'HSR', 'Sprints', 'ACC', 'DCC'], cmap='Blues')
-                    .set_table_attributes('class="modern-dark-table"'))
-                
-                st.markdown(estilo_temporada.to_html(), unsafe_allow_html=True)
+                    .set_table_attributes('class="modern-dark-table"')
+                )
+                st.markdown(estilo_jug_t.to_html(), unsafe_allow_html=True)
 
-                # =========================================================================
-                # 🧬 CRUCE ANTROPOMETRÍA x GPS: DECADENCIA DE VMAX POR ALTERACIÓN CORPORAL
-                # =========================================================================
-                st.markdown("---")
-                st.markdown("#### :material/monitor_weight: Impacto de la Composición Corporal en la Velocidad Máxima (Antropometría × GPS)")
-                st.caption("Cruza cada control antropométrico con el pico real de VMax (±15 días, excluyendo GPS virtual) para detectar si la hipertrofia (Kg Magros / FFMI) o el aumento de % Graso están restando velocidad punta al futbolista.")
-
-                antros_raw = st.session_state.get("antropometria", [])
-                df_gps_vmax = st.session_state.df_master_informes.copy()
-                if not df_gps_vmax.empty and 'GPS_VIRTUAL' in df_gps_vmax.columns:
-                    df_gps_vmax = df_gps_vmax[df_gps_vmax['GPS_VIRTUAL'] != True]
-
-                if not antros_raw or df_gps_vmax.empty or 'VMAX' not in df_gps_vmax.columns:
-                    st.info(":material/info: Se requieren registros en el módulo de Antropometría y datos GPS reales para cruzar la evolución corporal con la VMax.")
-                else:
-                    dict_alt_m = {limpiar_nombre(p["JUGADOR"]): safe_float(p.get("altura", 178)) / 100.0 for p in st.session_state.plantilla}
-                    dict_pos_p = {limpiar_nombre(p["JUGADOR"]): p.get("POS", "DEF") for p in st.session_state.plantilla}
-                    df_gps_vmax['FECHA_DT'] = pd.to_datetime(df_gps_vmax['FECHA'], errors='coerce')
-                    df_gps_vmax['JUG_CLEAN'] = df_gps_vmax['JUGADOR'].apply(limpiar_nombre)
-
-                    cruce_rows = []
-                    for a in antros_raw:
-                        j_nom = a.get("jugador", "")
-                        jc = limpiar_nombre(j_nom)
-                        if dict_pos_p.get(jc) == "POR":
-                            continue
-                        f_ant_dt = pd.to_datetime(a.get("fecha"), errors='coerce')
-                        peso_v = safe_float(a.get("Peso", 0))
-                        if pd.isna(f_ant_dt) or peso_v <= 0:
-                            continue
-                        sum_p = safe_float(a.get("P_Tricipital")) + safe_float(a.get("P_Subescapular")) + safe_float(a.get("P_Suprailiaco")) + safe_float(a.get("P_Abdominal"))
-                        alt_m = dict_alt_m.get(jc, 1.78)
-                        if sum_p > 0:
-                            sum_p_val = round(sum_p, 1)
-                            pct_graso = round((sum_p * 0.153) + 5.783, 2)
-                            kg_magros = round(peso_v * (1.0 - (pct_graso / 100.0)), 2)
-                            ffmi_v = round(kg_magros / (alt_m ** 2), 2) if alt_m > 0 else np.nan
-                        else:
-                            sum_p_val = np.nan
-                            pct_graso = np.nan
-                            kg_magros = np.nan
-                            ffmi_v = np.nan
-
-                        # Ventana [-15, +21] días alrededor del pesaje (fallback: mismo mes)
-                        sub_g = df_gps_vmax[
-                            (df_gps_vmax['JUG_CLEAN'] == jc) &
-                            (df_gps_vmax['VMAX'] > 22.0) &
-                            (df_gps_vmax['FECHA_DT'] >= f_ant_dt - pd.Timedelta(days=15)) &
-                            (df_gps_vmax['FECHA_DT'] <= f_ant_dt + pd.Timedelta(days=21))
-                        ]
-                        if sub_g.empty:
-                            sub_g = df_gps_vmax[
-                                (df_gps_vmax['JUG_CLEAN'] == jc) &
-                                (df_gps_vmax['VMAX'] > 22.0) &
-                                (df_gps_vmax['FECHA_DT'].dt.to_period('M') == f_ant_dt.to_period('M'))
-                            ]
-                        if not sub_g.empty:
-                            vmax_pico = float(sub_g['VMAX'].max())
-                            cruce_rows.append({
-                                "JUGADOR": j_nom, "POS": dict_pos_p.get(jc, "DEF"), "FECHA": f_ant_dt.strftime("%Y-%m-%d"),
-                                "FECHA_DT": f_ant_dt, "Peso (kg)": round(peso_v, 1),
-                                "∑ 4 Pliegues (mm)": sum_p_val,
-                                "Kg Magros": kg_magros,
-                                "FFMI": ffmi_v, "% Graso": pct_graso, "VMax (km/h)": round(vmax_pico, 2)
-                            })
-
-                    if not cruce_rows:
-                        st.info(":material/info: Aún no coinciden controles antropométricos con sesiones GPS reales cercanas en el tiempo.")
-                    else:
-                        df_cruce = pd.DataFrame(cruce_rows).sort_values(["JUGADOR", "FECHA_DT"]).reset_index(drop=True)
-                        c_bi1, c_bi2 = st.columns([1.3, 1.7])
-                        var_x_bio = c_bi1.radio("Variable Corporal en Eje X:", ["∑ 4 Pliegues (mm)", "Kg Magros", "FFMI", "% Graso", "Peso (kg)"], horizontal=True, key="rad_bio_vmax")
-                        jug_bio_filtro = c_bi2.selectbox("Aislar trayectoria de futbolista:", ["Toda la Plantilla (Vista Global)"] + sorted(df_cruce["JUGADOR"].unique().tolist()), key="sel_jug_bio_vmax")
-
-                        df_plot_bio = df_cruce if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else df_cruce[df_cruce["JUGADOR"] == jug_bio_filtro]
-                        df_plot_bio_val = df_plot_bio[df_plot_bio[var_x_bio].notna()].copy()
-
-                        if df_plot_bio_val.empty:
-                            st.info(f":material/info: No hay mediciones con '{var_x_bio}' válido para esta selección (los pesajes sin pliegues se excluyen de las métricas de composición).")
-                        else:
-                            fig_bio = px.scatter(
-                                df_plot_bio_val, x=var_x_bio, y="VMax (km/h)", color="JUGADOR" if jug_bio_filtro != "Toda la Plantilla (Vista Global)" else "POS",
-                                hover_name="JUGADOR", hover_data=["FECHA", "Peso (kg)", "∑ 4 Pliegues (mm)", "Kg Magros", "FFMI", "% Graso", "VMax (km/h)"],
-                                text="JUGADOR" if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else "FECHA",
-                                title=f"Relación Biodinámica: {var_x_bio} vs. Velocidad Máxima (km/h)",
-                                color_discrete_map={"DEF": "#00b4d8", "MED": "#10b981", "ATA": "#ef4444"} if jug_bio_filtro == "Toda la Plantilla (Vista Global)" else None
-                            )
-                            fig_bio.update_traces(textposition="top center", marker=dict(size=12, opacity=0.9, line=dict(width=1.5, color="#0b0e14")))
-
-                            # Conectar los puntos cronológicos de cada jugador para ver su vector evolutivo
-                            for j_tr, df_j_tr in df_plot_bio_val.groupby("JUGADOR"):
-                                if len(df_j_tr) >= 2:
-                                    fig_bio.add_trace(go.Scatter(
-                                        x=df_j_tr[var_x_bio], y=df_j_tr["VMax (km/h)"], mode="lines",
-                                        line=dict(color="rgba(197, 160, 89, 0.55)", width=2, dash="dot"),
-                                        showlegend=False, hoverinfo="skip"
-                                    ))
-
-                            fig_bio.update_layout(height=380, plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
-                            st.plotly_chart(fig_bio, use_container_width=True)
-
-                        # Diagnóstico longitudinal (Comparativa 1er Control vs Último Control por jugador)
-                        diag_bio_rows = []
-                        for j_nom_b, df_jb in df_cruce.groupby("JUGADOR"):
-                            if len(df_jb) >= 2:
-                                ini_b, fin_b = df_jb.iloc[0], df_jb.iloc[-1]
-                                d_peso = fin_b["Peso (kg)"] - ini_b["Peso (kg)"]
-                                d_vmax = fin_b["VMax (km/h)"] - ini_b["VMax (km/h)"]
-                                d_vmax_pct = (d_vmax / ini_b["VMax (km/h)"]) * 100.0 if ini_b["VMax (km/h)"] > 0 else 0.0
-
-                                df_jb_pl = df_jb[df_jb["Kg Magros"].notna()]
-                                if len(df_jb_pl) >= 2:
-                                    ini_pl, fin_pl = df_jb_pl.iloc[0], df_jb_pl.iloc[-1]
-                                    d_magro = float(fin_pl["Kg Magros"] - ini_pl["Kg Magros"])
-                                    d_ffmi = float(fin_pl["FFMI"] - ini_pl["FFMI"])
-                                    d_grasa = float(fin_pl["% Graso"] - ini_pl["% Graso"])
-                                    ffmi_actual = float(fin_pl["FFMI"])
-                                    magro_actual = float(fin_pl["Kg Magros"])
-                                else:
-                                    d_magro, d_ffmi, d_grasa = np.nan, np.nan, np.nan
-                                    ffmi_actual = float(df_jb_pl.iloc[-1]["FFMI"]) if not df_jb_pl.empty else np.nan
-                                    magro_actual = float(df_jb_pl.iloc[-1]["Kg Magros"]) if not df_jb_pl.empty else np.nan
-
-                                caida_vmax_relevante = (d_vmax <= -1.2) or (d_vmax_pct <= -3.5)
-                                mejora_vmax_relevante = (d_vmax >= 0.5) or (d_vmax_pct >= 1.5)
-
-                                if caida_vmax_relevante and d_peso >= 1.0 and pd.notna(d_magro) and d_magro >= 0.8 and (pd.isna(d_grasa) or d_grasa < 0.8):
-                                    diag_txt = "[Riesgo] Posible Hipertrofia No Funcional (+Peso/+Masa Magra y caída relevante VMax)"
-                                elif caida_vmax_relevante and pd.notna(d_grasa) and d_grasa >= 0.6 and d_peso >= 0.5:
-                                    diag_txt = "[Riesgo] Decadencia por Lastre Adiposo (+% Graso y caída relevante VMax)"
-                                elif caida_vmax_relevante and d_peso >= 1.5 and pd.isna(d_magro):
-                                    diag_txt = "[Riesgo] Caída Relevante de VMax con Aumento de Peso (sin pliegues)"
-                                elif mejora_vmax_relevante and pd.notna(d_ffmi) and d_ffmi >= 0.1:
-                                    diag_txt = "[Óptimo] Potenciación Neuromuscular (+FFMI y +VMax)"
-                                elif mejora_vmax_relevante and pd.notna(d_grasa) and d_grasa <= -0.3:
-                                    diag_txt = "[Óptimo] Optimización Relación Potencia/Peso (-% Graso / +VMax)"
-                                elif caida_vmax_relevante:
-                                    diag_txt = "[Atención] Caída Relevante de VMax (Fatiga Neuromuscular / Sin lastre corporal)"
-                                else:
-                                    diag_txt = "[Estable] Estable / Equilibrio Biodinámico"
-
-                                diag_bio_rows.append({
-                                    "JUGADOR": j_nom_b, "Controles": len(df_jb),
-                                    "Δ Peso": d_peso,
-                                    "Kg Magros (Actual)": magro_actual, "Δ Kg Magros": d_magro,
-                                    "FFMI (Actual)": ffmi_actual, "Δ % Graso": d_grasa,
-                                    "VMax Actual": fin_b["VMax (km/h)"], "Δ VMax (km/h)": d_vmax,
-                                    "Diagnóstico Biodinámico": diag_txt
-                                })
-
-                        if diag_bio_rows:
-                            st.markdown("##### :material/biotech: Diagnóstico Longitudinal de Alteración Corporal vs. VMax")
-                            df_diag_bio = pd.DataFrame(diag_bio_rows).sort_values("Δ VMax (km/h)", ascending=True)
-                            estilo_bio = (df_diag_bio.style.hide(axis="index")
-                                .format(escape="html")
-                                .format({
-                                    "Δ Peso": lambda x: f"{x:+.1f} kg" if pd.notna(x) else "-",
-                                    "Kg Magros (Actual)": lambda x: f"{x:.1f} kg" if pd.notna(x) else "-",
-                                    "Δ Kg Magros": lambda x: f"{x:+.2f} kg" if pd.notna(x) else "-",
-                                    "FFMI (Actual)": lambda x: f"{x:.2f}" if pd.notna(x) else "-",
-                                    "Δ % Graso": lambda x: f"{x:+.2f}%" if pd.notna(x) else "-",
-                                    "VMax Actual": "{:.1f} km/h", "Δ VMax (km/h)": "{:+.2f} km/h"
-                                })
-                                .format_index(escape="html", axis=1)
-                                .map(lambda x: "color: #ef4444; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x <= -1.2 else ("color: #10b981; font-weight: 800;" if isinstance(x, (int, float)) and pd.notna(x) and x >= 0.5 else ""), subset=["Δ VMax (km/h)"])
-                                .set_table_attributes('class="modern-dark-table"'))
-                            st.markdown(estilo_bio.to_html(), unsafe_allow_html=True)
 
 elif vista_ent_sel == vistas_ent[2]:
     if not st.session_state.sesiones:
@@ -3906,206 +3889,429 @@ elif vista_ent_sel == vistas_ent[3]:
 elif vista_ent_sel == vistas_ent[4]:
     @st.fragment
     def _render_simulador_carga_fragment():
-        st.markdown("### :material/science: Simulador de Carga Pre-Sesión (Forecasting ACWR)")
-        st.caption("Proyecta matemáticamente cómo quedarán los Ratios Agudo/Crónico (Uncoupled EWMA) de Carga Interna, HSR (>21 km/h), Tensión Mecánica (ACC/DCC >3 m/s²) y Sprint (>24 km/h) actualizando la carga crónica real (shift 7d) y apuntando al Sweet Spot (A/C ≤ 1.30).")
+        render_section_header(
+            "Simulador de Carga Pre-Sesión (Forecasting ACWR)",
+            icono="monitoring",
+            subtitulo="Uncoupled EWMA causal · crónica shift(7) · techo seguro ACWR ≤ 1.30",
+        )
 
         if not st.session_state.plantilla:
-            st.info("Añade jugadores en la sección Plantilla para utilizar el simulador.")
-        else:
-            with st.container(border=True):
-                cs_1, cs_2, cs_3, cs_4 = st.columns([1.6, 1, 1, 1.2])
-                Perfiles_Tarea = {
-                    "Espacios Reducidos / Tensión (MD-4)": {"md_codes": ["MD-4"], "rpe_def": 7.0, "hsr_pm": 3.2, "acc_pm": 0.95, "dcc_pm": 0.90, "spr_pm": 0.6},
-                    "Espacios Amplios / Intensidad (MD-3)": {"md_codes": ["MD-3"], "rpe_def": 7.5, "hsr_pm": 6.8, "acc_pm": 0.65, "dcc_pm": 0.65, "spr_pm": 2.1},
-                    "Técnico-Táctico / Mixto (TD)": {"md_codes": ["TD", "MD-5"], "rpe_def": 6.0, "hsr_pm": 4.5, "acc_pm": 0.70, "dcc_pm": 0.65, "spr_pm": 1.1},
-                    "Activación / Tapering (MD-2 / MD-1)": {"md_codes": ["MD-2", "MD-1"], "rpe_def": 4.0, "hsr_pm": 2.2, "acc_pm": 0.45, "dcc_pm": 0.45, "spr_pm": 0.5},
-                    "Compensatorio / Post-Partido (MD+1)": {"md_codes": ["MD+1", "Post-Partido"], "rpe_def": 6.5, "hsr_pm": 5.5, "acc_pm": 0.80, "dcc_pm": 0.75, "spr_pm": 1.4},
-                    "Partido Competitivo (MD)": {"md_codes": ["MD"], "rpe_def": 8.5, "hsr_pm": 7.5, "acc_pm": 0.85, "dcc_pm": 0.85, "spr_pm": 2.5},
-                }
-                tipo_tarea_sim = cs_1.selectbox("1. Orientación de la Tarea / Sesión:", list(Perfiles_Tarea.keys()), key="sim_tipo_tarea")
-                cfg_t = Perfiles_Tarea[tipo_tarea_sim]
-                min_sim = cs_2.number_input("2. Duración (Minutos):", min_value=10, max_value=120, value=65, step=5, key="sim_min")
-                rpe_sim = cs_3.slider("3. RPE Esperado (1-10):", min_value=1.0, max_value=10.0, value=float(cfg_t["rpe_def"]), step=0.5, key="sim_rpe")
-                factor_int_sim = cs_4.slider("4. Intensidad GPS vs Media (%):", min_value=60, max_value=140, value=100, step=5, key="sim_f_int") / 100.0
+            render_empty_state(
+                "groups",
+                "Plantilla vacía",
+                "Añade jugadores en la sección Plantilla para utilizar el simulador de carga.",
+            )
+            return
 
-            hoy_sim_str = str(date.today())
-            df_hist_sim = st.session_state.get("df_master_informes", pd.DataFrame()).copy()
-            estados_sim, has_sprint_sim = obtener_estado_simulador_ewma(
-                hoy_sim_str, df_master=df_hist_sim, sesiones=st.session_state.sesiones
+        hoy_sim_str = str(date.today())
+        df_hist_sim = st.session_state.get("df_master_informes", pd.DataFrame()).copy()
+        estados_sim, has_sprint_sim = obtener_estado_simulador_ewma(
+            hoy_sim_str, df_master=df_hist_sim, sesiones=st.session_state.sesiones
+        )
+
+        if not df_hist_sim.empty and "GPS_VIRTUAL" in df_hist_sim.columns:
+            df_hist_real = df_hist_sim[~df_hist_sim["GPS_VIRTUAL"].map(lambda x: safe_bool(x, False))].copy()
+        else:
+            df_hist_real = df_hist_sim.copy()
+
+        refs_90_sim = calcular_referencias_partido_90(df_hist_sim, plantilla=st.session_state.plantilla)
+        baremos_sim = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
+
+        md_perfiles = ["MD-4", "MD-3", "MD-2", "MD-1", "MD+1C", "Personalizado"]
+        with st.container(border=True):
+            if st.session_state.get("sim_md_perfil") not in md_perfiles:
+                st.session_state["sim_md_perfil"] = "MD-4"
+
+            md_perfil_sel = st.segmented_control(
+                "Perfil rápido de sesión (MD):",
+                md_perfiles,
+                default="MD-4",
+                selection_mode="single",
+                required=True,
+                width="stretch",
+                key="sim_md_perfil",
+            ) or "MD-4"
+
+            perfil_precarga = obtener_perfil_simulador_md(
+                md_perfil_sel,
+                df_hist_real,
+                refs_90_sim,
+                baremos_xmd=baremos_sim,
             )
 
-            if not df_hist_sim.empty and 'GPS_VIRTUAL' in df_hist_sim.columns:
-                df_hist_sim = df_hist_sim[df_hist_sim['GPS_VIRTUAL'] != True]
-
-            # Calcular densidades históricas reales (excluyendo GPS virtual) por jugador y posición
-            den_jug_hist = {}
-            den_pos_hist = {}
-            if not df_hist_sim.empty:
-                df_h_valid = df_hist_sim[(df_hist_sim['DIS'] > 0) & (df_hist_sim['MIN'] > 0) & (df_hist_sim['MD'].isin(cfg_t["md_codes"]))].copy()
-                if df_h_valid.empty:
-                    df_h_valid = df_hist_sim[(df_hist_sim['DIS'] > 0) & (df_hist_sim['MIN'] > 0)].copy()
-                if not df_h_valid.empty:
-                    min_ef_h = np.where(df_h_valid.get('MIN_GPS', df_h_valid['MIN']) > 0, df_h_valid.get('MIN_GPS', df_h_valid['MIN']), df_h_valid['MIN'])
-                    df_h_valid['hsr_pm'] = df_h_valid['DIS AI'] / min_ef_h
-                    df_h_valid['acc_pm'] = df_h_valid['ACC'] / min_ef_h
-                    df_h_valid['dcc_pm'] = df_h_valid['DCC'] / min_ef_h if 'DCC' in df_h_valid.columns else cfg_t["dcc_pm"]
-                    df_h_valid['spr_pm'] = extraer_distancia_sprint_df(df_h_valid) / min_ef_h
-                    den_jug_hist = df_h_valid.groupby('JUGADOR')[['hsr_pm', 'acc_pm', 'dcc_pm', 'spr_pm']].mean().to_dict('index')
-                    den_pos_hist = df_h_valid.groupby('POS')[['hsr_pm', 'acc_pm', 'dcc_pm', 'spr_pm']].mean().to_dict('index')
-
-            les_act_sim = {limpiar_nombre(l["jugador"]) for l in st.session_state.get("lesiones", []) if l.get("estado") == "Activa"}
-
-            sim_rows = []
-            for p in st.session_state.plantilla:
-                j_nom = p["JUGADOR"]
-                pos_j = p.get("POS", "DEF")
-                if limpiar_nombre(j_nom) in les_act_sim:
-                    continue
-
-                est_j = estados_sim.get(j_nom, {})
-                d_hsr = den_jug_hist.get(j_nom, {}).get('hsr_pm', den_pos_hist.get(pos_j, {}).get('hsr_pm', cfg_t["hsr_pm"]))
-                d_acc = den_jug_hist.get(j_nom, {}).get('acc_pm', den_pos_hist.get(pos_j, {}).get('acc_pm', cfg_t["acc_pm"]))
-                d_dcc = den_jug_hist.get(j_nom, {}).get('dcc_pm', den_pos_hist.get(pos_j, {}).get('dcc_pm', cfg_t["dcc_pm"]))
-                d_spr = den_jug_hist.get(j_nom, {}).get('spr_pm', den_pos_hist.get(pos_j, {}).get('spr_pm', cfg_t["spr_pm"]))
-
-                carga_proy = min_sim * rpe_sim
-                hsr_proy = (min_sim * d_hsr * factor_int_sim) if pos_j != "POR" else 0.0
-                acc_proy = (min_sim * d_acc * factor_int_sim) if pos_j != "POR" else (min_sim * 0.25 * factor_int_sim)
-                dcc_proy = (min_sim * d_dcc * factor_int_sim) if pos_j != "POR" else (min_sim * 0.20 * factor_int_sim)
-                spr_proy = (min_sim * d_spr * factor_int_sim) if (pos_j != "POR" and has_sprint_sim) else 0.0
-
-                p_int = proyectar_sesion_ewma(est_j.get("CARGA", {}), carga_proy, c_min=10.0)
-                p_hsr = proyectar_sesion_ewma(est_j.get("EWMA_DIS_AI", {}), hsr_proy, c_min=1.0)
-                p_acc = proyectar_sesion_ewma(est_j.get("EWMA_ACC", {}), acc_proy, c_min=1.0)
-                p_dcc = proyectar_sesion_ewma(est_j.get("EWMA_DCC", {}), dcc_proy, c_min=1.0)
-                p_spr = proyectar_sesion_ewma(est_j.get("EWMA_SPRINT", {}), spr_proy, c_min=1.0)
-
-                ac_int_pre = safe_float(est_j.get("CARGA", {}).get("ratio_pre", 1.0))
-                ac_hsr_pre = safe_float(est_j.get("EWMA_DIS_AI", {}).get("ratio_pre", 1.0))
-                ac_acc_pre = safe_float(est_j.get("EWMA_ACC", {}).get("ratio_pre", 1.0))
-                ac_dcc_pre = safe_float(est_j.get("EWMA_DCC", {}).get("ratio_pre", 1.0))
-                ac_spr_pre = safe_float(est_j.get("EWMA_SPRINT", {}).get("ratio_pre", 1.0))
-
-                ac_int_post = p_int["ratio_post"]
-                ac_hsr_post = p_hsr["ratio_post"] if pos_j != "POR" else 1.0
-                ac_acc_post = p_acc["ratio_post"]
-                ac_dcc_post = p_dcc["ratio_post"]
-                ac_spr_post = p_spr["ratio_post"] if (pos_j != "POR" and has_sprint_sim) else 1.0
-
-                # Techo de Minutos Seguro apuntando estrictamente al Sweet Spot (A/C <= 1.30)
-                limites_min = [120.0]
-                if p_int["max_carga_segura"] is not None and rpe_sim > 0:
-                    limites_min.append(p_int["max_carga_segura"] / rpe_sim)
-                if pos_j != "POR":
-                    if p_hsr["max_carga_segura"] is not None and d_hsr * factor_int_sim > 0:
-                        limites_min.append(p_hsr["max_carga_segura"] / (d_hsr * factor_int_sim))
-                    if p_acc["max_carga_segura"] is not None and d_acc * factor_int_sim > 0:
-                        limites_min.append(p_acc["max_carga_segura"] / (d_acc * factor_int_sim))
-                    if p_dcc["max_carga_segura"] is not None and d_dcc * factor_int_sim > 0:
-                        limites_min.append(p_dcc["max_carga_segura"] / (d_dcc * factor_int_sim))
-                    if has_sprint_sim and p_spr["max_carga_segura"] is not None and d_spr * factor_int_sim > 0:
-                        limites_min.append(p_spr["max_carga_segura"] / (d_spr * factor_int_sim))
-                techo_min = max(0.0, min(limites_min))
-
-                ratios_eval = [ac_int_post, ac_hsr_post, ac_acc_post, ac_dcc_post]
-                if has_sprint_sim:
-                    ratios_eval.append(ac_spr_post)
-                max_ac_post = max(ratios_eval)
-
-                if max_ac_post >= ACWR_DANGER:
-                    pauta = f"RIESGO SPIKE: Limitar a máx. {techo_min:.0f}' (Comodín / Fuera en últimas series)"
-                elif max_ac_post > ACWR_SWEET_MAX:
-                    pauta = f"PRECAUCIÓN (>1.30): Techo Sweet Spot {techo_min:.0f}'"
-                elif ac_int_post < ACWR_LOW:
-                    pauta = "SUBCARGA: Admite bloque compensatorio extra"
-                else:
-                    pauta = "SWEET SPOT: Carga óptima asimilable"
-
-                row_sim = {
-                    "JUGADOR": j_nom, "POS": pos_j,
-                    "Carga Proy.": carga_proy, "HSR Proy. (m)": hsr_proy, "ACC Proy.": acc_proy, "DCC Proy.": dcc_proy,
-                    "A/C INT (Actual)": ac_int_pre, "A/C INT (Post)": ac_int_post,
-                    "A/C HSR (Actual)": ac_hsr_pre, "A/C HSR (Post)": ac_hsr_post,
-                    "A/C ACC (Actual)": ac_acc_pre, "A/C ACC (Post)": ac_acc_post,
-                    "A/C DCC (Actual)": ac_dcc_pre, "A/C DCC (Post)": ac_dcc_post,
-                    "Techo Seguro (min)": min(techo_min, 120.0), "Pauta Fisiológica": pauta
-                }
-                if has_sprint_sim:
-                    row_sim["A/C SPR (Actual)"] = ac_spr_pre
-                    row_sim["A/C SPR (Post)"] = ac_spr_post
-                sim_rows.append(row_sim)
-
-            df_sim = pd.DataFrame(sim_rows)
-            if not df_sim.empty:
-                cond_sweet = (
-                    (df_sim["A/C INT (Post)"] >= ACWR_LOW)
-                    & (df_sim["A/C INT (Post)"] <= ACWR_SWEET_MAX)
-                    & (df_sim["A/C HSR (Post)"] <= ACWR_SWEET_MAX)
-                    & (df_sim["A/C ACC (Post)"] <= ACWR_SWEET_MAX)
-                    & (df_sim["A/C DCC (Post)"] <= ACWR_SWEET_MAX)
+            necesita_precarga = (
+                st.session_state.get("_sim_md_perfil_aplicado") != md_perfil_sel
+                or "sim_min" not in st.session_state
+                or "sim_rpe" not in st.session_state
+                or "sim_pct_hsr" not in st.session_state
+                or "sim_pct_spr" not in st.session_state
+                or "sim_pct_mec" not in st.session_state
+            )
+            if necesita_precarga:
+                st.session_state["sim_min"] = int(max(10, min(120, perfil_precarga["minutos"])))
+                st.session_state["sim_rpe"] = float(max(1.0, min(10.0, perfil_precarga["rpe"])))
+                st.session_state["sim_pct_hsr"] = int(max(0, min(150, perfil_precarga["pct_hsr"])))
+                st.session_state["sim_pct_spr"] = int(max(0, min(150, perfil_precarga["pct_sprint"])))
+                st.session_state["sim_pct_mec"] = int(max(0, min(150, perfil_precarga["pct_acc_dcc"])))
+                st.session_state["_sim_md_perfil_aplicado"] = md_perfil_sel
+                st.session_state["_sim_md_origen_txt"] = (
+                    f"Precargado con la media histórica real de {md_perfil_sel} ({perfil_precarga['n_sesiones']} sesiones)."
+                    if perfil_precarga["origen"] == "historial"
+                    else (
+                        "Ajuste manual libre sobre los valores actuales."
+                        if md_perfil_sel == "Personalizado"
+                        else f"Sin historial en {md_perfil_sel}: precargado con el punto medio de tus baremos % partido 90' (Fase 9)."
+                    )
                 )
-                cond_riesgo = (
-                    (df_sim["A/C INT (Post)"] >= ACWR_DANGER)
-                    | (df_sim["A/C HSR (Post)"] >= ACWR_DANGER)
-                    | (df_sim["A/C ACC (Post)"] >= ACWR_DANGER)
-                    | (df_sim["A/C DCC (Post)"] >= ACWR_DANGER)
-                )
-                if has_sprint_sim:
-                    cond_sweet = cond_sweet & (df_sim["A/C SPR (Post)"] <= ACWR_SWEET_MAX)
-                    cond_riesgo = cond_riesgo | (df_sim["A/C SPR (Post)"] >= ACWR_DANGER)
 
-                en_sweet = len(df_sim[cond_sweet])
-                en_riesgo = len(df_sim[cond_riesgo])
+            origen_cap = st.session_state.get("_sim_md_origen_txt", "")
+            if origen_cap:
+                st.caption(origen_cap)
 
-                ks1, ks2, ks3, ks4 = st.columns(4)
-                with ks1: render_kpi_elite("En Sweet Spot (≤1.30)", f"{en_sweet}/{len(df_sim)}", color_borde="#10b981")
-                with ks2: render_kpi_elite("Jugadores en Spike (≥1.5)", f"{en_riesgo}", color_borde="#ef4444" if en_riesgo > 0 else "#10b981")
-                with ks3: render_kpi_elite("A/C Interno Medio (Post)", f"{df_sim['A/C INT (Post)'].mean():.2f}", subtitulo=f"Pre: {df_sim['A/C INT (Actual)'].mean():.2f}", color_borde="#C5A059")
-                with ks4: render_kpi_elite("A/C HSR Medio (Post)", f"{df_sim[df_sim['POS']!='POR']['A/C HSR (Post)'].mean():.2f}", subtitulo=f"HSR medio: {df_sim[df_sim['POS']!='POR']['HSR Proy. (m)'].mean():.0f} m", color_borde="#0ea5e9")
+            cs_r1_1, cs_r1_2 = st.columns(2)
+            min_sim = cs_r1_1.number_input(
+                "Duración de la sesión (Minutos):",
+                min_value=10,
+                max_value=120,
+                step=5,
+                key="sim_min",
+            )
+            rpe_sim = cs_r1_2.slider(
+                "RPE esperado (1-10):",
+                min_value=1.0,
+                max_value=10.0,
+                step=0.5,
+                key="sim_rpe",
+            )
 
-                st.markdown("---")
-                df_sim_sort = df_sim.sort_values("A/C INT (Post)", ascending=True)
-                fig_sim = go.Figure()
-                fig_sim.add_vrect(x0=0.80, x1=1.30, fillcolor="rgba(16, 185, 129, 0.12)", line_width=0, annotation_text="Sweet Spot (0.8-1.3)", annotation_position="top left")
-                fig_sim.add_vrect(x0=1.50, x1=max(2.0, df_sim_sort["A/C INT (Post)"].max() * 1.1), fillcolor="rgba(239, 68, 68, 0.12)", line_width=0, annotation_text="Zona Peligro (>1.5)", annotation_position="top right")
+            cs_r2_1, cs_r2_2, cs_r2_3 = st.columns(3)
+            pct_hsr_sim = cs_r2_1.slider(
+                "% Partido 90' HSR (>21 km/h):",
+                min_value=0,
+                max_value=150,
+                step=5,
+                key="sim_pct_hsr",
+            )
+            pct_spr_sim = cs_r2_2.slider(
+                "% Partido 90' Sprint (>24 km/h):",
+                min_value=0,
+                max_value=150,
+                step=5,
+                key="sim_pct_spr",
+            )
+            pct_mec_sim = cs_r2_3.slider(
+                "% Partido 90' ACC+DCC (>3 m/s²):",
+                min_value=0,
+                max_value=150,
+                step=5,
+                key="sim_pct_mec",
+            )
 
-                fig_sim.add_trace(go.Scatter(
-                    x=df_sim_sort["A/C INT (Actual)"], y=df_sim_sort["JUGADOR"], mode="markers",
-                    name="A/C Actual (Pre-Sesión)", marker=dict(color="#94a3b8", size=9, symbol="circle")
-                ))
-                fig_sim.add_trace(go.Scatter(
-                    x=df_sim_sort["A/C INT (Post)"], y=df_sim_sort["JUGADOR"], mode="markers",
-                    name="A/C Proyectado (Post-Sesión)", marker=dict(color="#C5A059", size=12, symbol="diamond", line=dict(width=1.5, color="#0b0e14"))
-                ))
-                fig_sim.update_layout(
-                    title="Desplazamiento Proyectado del Ratio A/C (Pre → Post Sesión)",
-                    xaxis_title="Ratio Agudo/Crónico (ACWR)", yaxis_title="",
-                    height=max(360, len(df_sim_sort) * 24), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-                )
-                st.plotly_chart(fig_sim, use_container_width=True)
+        les_act_sim = {
+            limpiar_nombre(l.get("jugador", ""))
+            for l in st.session_state.get("lesiones", [])
+            if l.get("estado") == "Activa"
+        }
 
-                df_sim_table = df_sim.sort_values("A/C INT (Post)", ascending=False)
-                cols_post_sim = ["A/C INT (Post)", "A/C HSR (Post)", "A/C ACC (Post)", "A/C DCC (Post)"]
-                fmt_sim = {
-                    "Carga Proy.": "{:.0f} UA", "HSR Proy. (m)": "{:.0f} m", "ACC Proy.": "{:.0f}", "DCC Proy.": "{:.0f}",
-                    "A/C INT (Actual)": "{:.2f}", "A/C INT (Post)": "{:.2f}",
-                    "A/C HSR (Actual)": "{:.2f}", "A/C HSR (Post)": "{:.2f}",
-                    "A/C ACC (Actual)": "{:.2f}", "A/C ACC (Post)": "{:.2f}",
-                    "A/C DCC (Actual)": "{:.2f}", "A/C DCC (Post)": "{:.2f}",
-                    "Techo Seguro (min)": "{:.0f}'"
-                }
-                if has_sprint_sim:
-                    cols_post_sim.append("A/C SPR (Post)")
-                    fmt_sim["A/C SPR (Actual)"] = "{:.2f}"
-                    fmt_sim["A/C SPR (Post)"] = "{:.2f}"
+        fallback_ref_90 = {"TD": 10.2, "HSR": 550.0, "SPRINT": 180.0, "ACC": 45.0, "DCC": 45.0, "ACC_DCC": 90.0}
+        uso_ref_orientativa = False
+        sim_rows = []
 
-                estilo_sim = (df_sim_table.style.hide(axis="index")
-                    .format(escape="html")
-                    .format(fmt_sim)
-                    .format_index(escape="html", axis=1)
-                    .map(lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;" if isinstance(x, (int, float)) else "", subset=cols_post_sim)
-                    .set_table_attributes('class="modern-dark-table"'))
-                st.markdown(estilo_sim.to_html(), unsafe_allow_html=True)
+        for p in st.session_state.plantilla:
+            j_nom = p["JUGADOR"]
+            pos_j = str(p.get("POS", "DEF") or "DEF").upper()
+            if limpiar_nombre(j_nom) in les_act_sim:
+                continue
+
+            est_j = estados_sim.get(j_nom, {})
+            r_j = obtener_ref_partido_jugador_90(refs_90_sim, j_nom, pos=pos_j)
+            if pos_j != "POR" and r_j.get("TD", 0.0) <= 0.0:
+                r_j = {**fallback_ref_90, "origen": "orientativa", "n_partidos": 0}
+                uso_ref_orientativa = True
+
+            carga_proy = float(min_sim) * float(rpe_sim)
+            if pos_j != "POR":
+                hsr_proy = float(r_j.get("HSR", 0.0)) * (float(pct_hsr_sim) / 100.0)
+                spr_proy = (float(r_j.get("SPRINT", 0.0)) * (float(pct_spr_sim) / 100.0)) if has_sprint_sim else 0.0
+                acc_proy = float(r_j.get("ACC", 0.0)) * (float(pct_mec_sim) / 100.0)
+                dcc_proy = float(r_j.get("DCC", 0.0)) * (float(pct_mec_sim) / 100.0)
+            else:
+                hsr_proy = 0.0
+                spr_proy = 0.0
+                acc_proy = float(min_sim) * 0.25
+                dcc_proy = float(min_sim) * 0.20
+
+            p_int = proyectar_sesion_ewma(est_j.get("CARGA", {}), carga_proy, c_min=10.0)
+            p_hsr = proyectar_sesion_ewma(est_j.get("EWMA_DIS_AI", {}), hsr_proy, c_min=1.0)
+            p_acc = proyectar_sesion_ewma(est_j.get("EWMA_ACC", {}), acc_proy, c_min=1.0)
+            p_dcc = proyectar_sesion_ewma(est_j.get("EWMA_DCC", {}), dcc_proy, c_min=1.0)
+            p_spr = proyectar_sesion_ewma(est_j.get("EWMA_SPRINT", {}), spr_proy, c_min=1.0)
+
+            ac_int_pre = safe_float(est_j.get("CARGA", {}).get("ratio_pre", 1.0))
+            ac_hsr_pre = safe_float(est_j.get("EWMA_DIS_AI", {}).get("ratio_pre", 1.0))
+            ac_acc_pre = safe_float(est_j.get("EWMA_ACC", {}).get("ratio_pre", 1.0))
+            ac_dcc_pre = safe_float(est_j.get("EWMA_DCC", {}).get("ratio_pre", 1.0))
+            ac_spr_pre = safe_float(est_j.get("EWMA_SPRINT", {}).get("ratio_pre", 1.0))
+
+            ac_int_post = p_int["ratio_post"]
+            ac_hsr_post = p_hsr["ratio_post"] if pos_j != "POR" else 1.0
+            ac_acc_post = p_acc["ratio_post"]
+            ac_dcc_post = p_dcc["ratio_post"]
+            ac_spr_post = p_spr["ratio_post"] if (pos_j != "POR" and has_sprint_sim) else 1.0
+
+            # Techo máximo seguro (ACWR <= 1.30) respetando fórmulas de Fase 3
+            limites_metrica = [("Cap max", 120.0)]
+            if p_int["max_carga_segura"] is not None and rpe_sim > 0:
+                limites_metrica.append(("Carga interna", p_int["max_carga_segura"] / float(rpe_sim)))
+            if pos_j != "POR":
+                if p_hsr["max_carga_segura"] is not None and hsr_proy > 0:
+                    limites_metrica.append(("HSR", float(min_sim) * (p_hsr["max_carga_segura"] / hsr_proy)))
+                if p_acc["max_carga_segura"] is not None and acc_proy > 0:
+                    limites_metrica.append(("ACC", float(min_sim) * (p_acc["max_carga_segura"] / acc_proy)))
+                if p_dcc["max_carga_segura"] is not None and dcc_proy > 0:
+                    limites_metrica.append(("DCC", float(min_sim) * (p_dcc["max_carga_segura"] / dcc_proy)))
+                if has_sprint_sim and p_spr["max_carga_segura"] is not None and spr_proy > 0:
+                    limites_metrica.append(("Sprint", float(min_sim) * (p_spr["max_carga_segura"] / spr_proy)))
+
+            metrica_lim, techo_min_raw = min(limites_metrica, key=lambda x: x[1])
+            techo_min = max(0.0, min(120.0, float(techo_min_raw)))
+            techo_carga_ua = p_int["max_carga_segura"]
+
+            metricas_eval = [
+                ("Carga interna", ac_int_post),
+                ("HSR", ac_hsr_post),
+                ("ACC", ac_acc_post),
+                ("DCC", ac_dcc_post),
+            ]
+            if has_sprint_sim:
+                metricas_eval.append(("Sprint", ac_spr_post))
+            max_ac_post = max(v for _, v in metricas_eval)
+            superadas = [(m_n, m_v) for m_n, m_v in metricas_eval if m_v > ACWR_SWEET_MAX]
+
+            if max_ac_post > ACWR_DANGER:
+                pauta = f"RIESGO (>1.50): Limitar a máx. {techo_min:.0f}' ({metrica_lim})"
+            elif max_ac_post > ACWR_SWEET_MAX:
+                pauta = f"PRECAUCIÓN (1.30-1.50): Techo {techo_min:.0f}' ({metrica_lim})"
+            elif ac_int_post < ACWR_LOW:
+                pauta = "SUBCARGA: Admite bloque compensatorio extra"
+            else:
+                pauta = "ZONA ÓPTIMA: Carga asimilable"
+
+            row_sim = {
+                "JUGADOR": j_nom,
+                "POS": pos_j,
+                "Carga Proy.": carga_proy,
+                "HSR Proy. (m)": hsr_proy,
+                "ACC Proy.": acc_proy,
+                "DCC Proy.": dcc_proy,
+                "A/C INT (Actual)": ac_int_pre,
+                "A/C INT (Post)": ac_int_post,
+                "A/C HSR (Actual)": ac_hsr_pre,
+                "A/C HSR (Post)": ac_hsr_post,
+                "A/C ACC (Actual)": ac_acc_pre,
+                "A/C ACC (Post)": ac_acc_post,
+                "A/C DCC (Actual)": ac_dcc_pre,
+                "A/C DCC (Post)": ac_dcc_post,
+                "Max A/C (Post)": max_ac_post,
+                "Techo Seguro (min)": techo_min,
+                "Techo Carga (UA)": techo_carga_ua if techo_carga_ua is not None else np.nan,
+                "Limitante": metrica_lim,
+                "Superadas": superadas,
+                "Pauta Fisiológica": pauta,
+            }
+            if has_sprint_sim:
+                row_sim["A/C SPR (Actual)"] = ac_spr_pre
+                row_sim["A/C SPR (Post)"] = ac_spr_post
+            sim_rows.append(row_sim)
+
+        if uso_ref_orientativa:
+            st.caption("Algunos jugadores aún no tienen partidos con GPS real; su proyección externa usa una referencia 90' orientativa.")
+
+        df_sim = pd.DataFrame(sim_rows)
+        if df_sim.empty:
+            render_empty_state(
+                "healing",
+                "Sin jugadores disponibles para simular",
+                "Todos los futbolistas de la plantilla figuran actualmente en baja activa.",
+            )
+            return
+
+        n_tot_sim = len(df_sim)
+        n_opt_sim = int((df_sim["Max A/C (Post)"] <= ACWR_SWEET_MAX).sum())
+        n_prec_sim = int(((df_sim["Max A/C (Post)"] > ACWR_SWEET_MAX) & (df_sim["Max A/C (Post)"] <= ACWR_DANGER)).sum())
+        n_riesgo_sim = int((df_sim["Max A/C (Post)"] > ACWR_DANGER).sum())
+
+        ks1, ks2, ks3 = st.columns(3)
+        with ks1:
+            render_kpi_card(
+                "En zona óptima (≤ 1.30)",
+                f"{n_opt_sim}/{n_tot_sim}",
+                subtitulo="Asimilan la sesión sin superar 1.30",
+                icono="check_circle",
+                color_borde="#10b981",
+            )
+        with ks2:
+            render_kpi_card(
+                "En precaución (1.30 – 1.50)",
+                f"{n_prec_sim}",
+                subtitulo="Ajustar volumen o últimas series",
+                icono="warning",
+                color_borde="#f59e0b" if n_prec_sim > 0 else "#10b981",
+            )
+        with ks3:
+            render_kpi_card(
+                "Superan techo / riesgo (> 1.50)",
+                f"{n_riesgo_sim}",
+                subtitulo="Recortar minutos o adaptar tarea",
+                icono="error",
+                color_borde="#ef4444" if n_riesgo_sim > 0 else "#10b981",
+            )
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        render_section_header(
+            "Jugadores por encima del techo seguro (ACWR > 1.30)",
+            icono="shield",
+            subtitulo="Límite máximo de carga y minutos para mantenerse en ≤ 1.30",
+        )
+
+        df_sobre_techo = df_sim[df_sim["Max A/C (Post)"] > ACWR_SWEET_MAX].sort_values("Max A/C (Post)", ascending=False)
+        if df_sobre_techo.empty:
+            st.success("Ningún futbolista rebasa el techo seguro (ACWR > 1.30) con los parámetros simulados.")
+        else:
+            filas_al = df_sobre_techo.to_dict("records")
+            for idx_a in range(0, len(filas_al), 2):
+                cols_al = st.columns(2, gap="medium")
+                for col_i, r_al in enumerate(filas_al[idx_a:idx_a + 2]):
+                    es_rojo = r_al["Max A/C (Post)"] > ACWR_DANGER
+                    lvl_al = "rojo" if es_rojo else "amarillo"
+                    det_sup = ", ".join(f"{m_n} {m_v:.2f}" for m_n, m_v in r_al["Superadas"])
+                    techo_ua_txt = (
+                        f" · Máx. carga interna: {r_al['Techo Carga (UA)']:.0f} UA"
+                        if pd.notna(r_al["Techo Carga (UA)"])
+                        else ""
+                    )
+                    alertas_card = [
+                        {
+                            "desc": f"Métricas > 1.30: {det_sup}",
+                            "metric": f"Máx {r_al['Max A/C (Post)']:.2f}",
+                            "lvl": lvl_al,
+                        },
+                        {
+                            "desc": f"Techo seguro recomendado: máx. {r_al['Techo Seguro (min)']:.0f} min{techo_ua_txt}",
+                            "metric": f"Limitante: {r_al['Limitante']}",
+                            "lvl": "contexto",
+                        },
+                    ]
+                    with cols_al[col_i]:
+                        render_alert_card(
+                            r_al["JUGADOR"],
+                            lvl_al,
+                            alertas_card,
+                            meta_txt=f"{r_al['POS']} · A/C {r_al['Max A/C (Post)']:.2f}",
+                        )
+
+        st.markdown("---")
+        df_sim_sort = df_sim.sort_values("A/C INT (Post)", ascending=True)
+        fig_sim = go.Figure()
+        fig_sim.add_vrect(
+            x0=0.80,
+            x1=1.30,
+            fillcolor="rgba(16, 185, 129, 0.12)",
+            line_width=0,
+            annotation_text="Zona óptima (0.8-1.3)",
+            annotation_position="top left",
+        )
+        fig_sim.add_vrect(
+            x0=1.50,
+            x1=max(2.0, float(df_sim_sort["A/C INT (Post)"].max()) * 1.1),
+            fillcolor="rgba(239, 68, 68, 0.12)",
+            line_width=0,
+            annotation_text="Riesgo (>1.5)",
+            annotation_position="top right",
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=df_sim_sort["A/C INT (Actual)"],
+                y=df_sim_sort["JUGADOR"],
+                mode="markers",
+                name="A/C Actual (Pre-Sesión)",
+                marker=dict(color="#94a3b8", size=9, symbol="circle"),
+            )
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=df_sim_sort["A/C INT (Post)"],
+                y=df_sim_sort["JUGADOR"],
+                mode="markers",
+                name="A/C Proyectado (Post-Sesión)",
+                marker=dict(color="#C5A059", size=12, symbol="diamond", line=dict(width=1.5, color="#0b0e14")),
+            )
+        )
+        fig_sim.update_layout(
+            title="Desplazamiento Proyectado del Ratio A/C Interno (Pre → Post Sesión)",
+            xaxis_title="Ratio Agudo/Crónico (ACWR)",
+            yaxis_title="",
+            height=max(360, len(df_sim_sort) * 24),
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        )
+        st.plotly_chart(fig_sim, use_container_width=True, key="sim_acwr_chart")
+
+        cols_ver_sim = [
+            "JUGADOR",
+            "POS",
+            "Carga Proy.",
+            "HSR Proy. (m)",
+            "ACC Proy.",
+            "DCC Proy.",
+            "A/C INT (Actual)",
+            "A/C INT (Post)",
+            "A/C HSR (Actual)",
+            "A/C HSR (Post)",
+            "A/C ACC (Actual)",
+            "A/C ACC (Post)",
+            "A/C DCC (Actual)",
+            "A/C DCC (Post)",
+        ]
+        cols_post_sim = ["A/C INT (Post)", "A/C HSR (Post)", "A/C ACC (Post)", "A/C DCC (Post)"]
+        fmt_sim = {
+            "Carga Proy.": "{:.0f} UA",
+            "HSR Proy. (m)": "{:.0f} m",
+            "ACC Proy.": "{:.0f}",
+            "DCC Proy.": "{:.0f}",
+            "A/C INT (Actual)": "{:.2f}",
+            "A/C INT (Post)": "{:.2f}",
+            "A/C HSR (Actual)": "{:.2f}",
+            "A/C HSR (Post)": "{:.2f}",
+            "A/C ACC (Actual)": "{:.2f}",
+            "A/C ACC (Post)": "{:.2f}",
+            "A/C DCC (Actual)": "{:.2f}",
+            "A/C DCC (Post)": "{:.2f}",
+            "Techo Seguro (min)": "{:.0f}'",
+            "Techo Carga (UA)": lambda x: f"{x:.0f} UA" if pd.notna(x) else "—",
+        }
+        if has_sprint_sim:
+            cols_ver_sim.extend(["A/C SPR (Actual)", "A/C SPR (Post)"])
+            cols_post_sim.append("A/C SPR (Post)")
+            fmt_sim["A/C SPR (Actual)"] = "{:.2f}"
+            fmt_sim["A/C SPR (Post)"] = "{:.2f}"
+        cols_ver_sim.extend(["Techo Seguro (min)", "Techo Carga (UA)", "Pauta Fisiológica"])
+
+        df_sim_table = df_sim.sort_values("Max A/C (Post)", ascending=False)[cols_ver_sim].reset_index(drop=True)
+        estilo_sim = (
+            df_sim_table.style.hide(axis="index")
+            .format(escape="html")
+            .format(fmt_sim)
+            .format_index(escape="html", axis=1)
+            .map(
+                lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;"
+                if isinstance(x, (int, float))
+                else "",
+                subset=cols_post_sim,
+            )
+            .set_table_attributes('class="modern-dark-table"')
+        )
+        st.markdown(estilo_sim.to_html(), unsafe_allow_html=True)
 
     _render_simulador_carga_fragment()
