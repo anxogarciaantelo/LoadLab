@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
@@ -572,14 +573,39 @@ def cargar_imagen_base64(ruta_archivo):
         return None
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+_GOOGLE_FONTS_LINKS = (
+    '<link rel="preconnect" href="https://fonts.googleapis.com" />'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />'
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" />'
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" />'
+)
+
+
+@st.cache_data(show_spinner=False)
+def _leer_style_css(mtime_ns):
+    """Lee style.css invalidando la caché automáticamente en cuanto cambia el archivo."""
+    with open("style.css", "r", encoding="utf-8") as f:
+        return f.read()
+
+
 def cargar_css_global():
-    """Lee el archivo CSS en tiempo real (Caché eliminada para evitar bloqueos visuales)"""
+    """Devuelve exclusivamente el bloque <style> de style.css (columna 0) sin mezclar <link>."""
     try:
-        with open("style.css", "r", encoding="utf-8") as f:
-            return f"<style>{f.read()}</style>"
+        mtime_ns = os.stat("style.css").st_mtime_ns
+        css_text = _leer_style_css(mtime_ns).strip()
+        if not css_text:
+            return ""
+        return f"<style>\n{css_text}\n</style>"
     except Exception:
         return ""
+
+
+def inyectar_css_global():
+    """Inyecta por separado los <link> de Google Fonts y el bloque <style> puro de style.css."""
+    st.markdown(_GOOGLE_FONTS_LINKS, unsafe_allow_html=True)
+    css_bloque = cargar_css_global()
+    if css_bloque:
+        st.markdown(css_bloque, unsafe_allow_html=True)
 
 def aplicar_color_sidebar():
     """Inyecta el color dinámico, la tipografía, el CSS global, el escudo y los botones de sesión en orden estricto."""
@@ -636,7 +662,8 @@ def aplicar_color_sidebar():
             display: inline-block; animation: pulse-green 2s infinite; margin-right: 6px;
         }
         [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3,
-        [data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stSidebar"] span {
+        [data-testid="stSidebar"] label, [data-testid="stSidebar"] p,
+        [data-testid="stSidebar"] span:not(.material-symbols-outlined):not(.material-symbols-rounded):not([data-testid="stIconMaterial"]):not(.ll-svg-icon) {
             color: #f8fafc !important; 
             font-weight: 800 !important;
         }
@@ -645,8 +672,8 @@ def aplicar_color_sidebar():
     # 1. Inyectar CSS dinámico del sidebar
     st.markdown(css_dinamico, unsafe_allow_html=True)
     
-    # 2. Inyectar CSS global
-    st.markdown(cargar_css_global(), unsafe_allow_html=True)
+    # 2. Inyectar Google Fonts y CSS global en bloques separados
+    inyectar_css_global()
 
     # Modifica la sección de inyección de imagen y nombre en la barra lateral en math_helpers.py
     if st.session_state.get("equipo_seleccionado", False):
@@ -666,10 +693,11 @@ def aplicar_color_sidebar():
                     </div>
                 """, unsafe_allow_html=True)
             else:
+                ico_escudo = material_icon("shield", size="45px", color="#C5A059", extra_style="margin-right: 0;")
                 st.markdown(f"""
                     <div style='text-align: center; margin-bottom: 30px; margin-top: 10px;'>
                         <div style='display: flex; justify-content: center; align-items: center; height: 95px; width: 95px; margin: 0 auto; border-radius: 50%; border: 2px solid #C5A059; background: #111318;'>
-                            <span class='material-symbols-outlined' style='font-size: 45px; color: #C5A059;'>shield</span>
+                            {ico_escudo}
                         </div>
                         <h3 style='color: #E2E8F0; margin-top: 15px; margin-bottom: 0; font-size: 1.15rem; text-transform: uppercase; letter-spacing: 0.5px;'>{nombre_esc}</h3>
                     </div>
@@ -679,7 +707,7 @@ def aplicar_color_sidebar():
             st.markdown("""
             <style>
             [data-testid="stSidebar"] a[data-testid="stPageLink-NavLink"] p, 
-            [data-testid="stSidebar"] a[data-testid="stPageLink-NavLink"] span {
+            [data-testid="stSidebar"] a[data-testid="stPageLink-NavLink"] span:not(.material-symbols-outlined):not(.material-symbols-rounded):not([data-testid="stIconMaterial"]):not(.ll-svg-icon) {
                 font-weight: 700 !important;
                 font-size: 0.95rem !important;
                 letter-spacing: 0.3px !important;

@@ -17,7 +17,7 @@ from utils.load_engine import (
     safe_float,
 )
 from utils.math_helpers import categorizar_duracion, esc_html, meses_esp, mostrar_tabla_moderna
-from utils.ui_components import render_kpi_card
+from utils.ui_components import material_icon, render_kpi_card
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -741,13 +741,16 @@ else:
                     
                     if idx < fase_actual: 
                         bg, border = "#064e3b", "#10b981" # Completado
-                        estado = "<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>check_circle</span> COMPLETADO"
+                        ico_st = material_icon("check_circle", size="1rem", color="#10b981", extra_style="margin-right: 4px;")
+                        estado = f"{ico_st} COMPLETADO"
                     elif idx == fase_actual: 
                         bg, border = "#111318", "#C5A059" # En curso
-                        estado = f"<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>sync</span> EN CURSO ({esc_html(comp_txt)}/{esc_html(req_txt)})"
+                        ico_st = material_icon("sync", size="1rem", color="#C5A059", extra_style="margin-right: 4px;")
+                        estado = f"{ico_st} EN CURSO ({esc_html(comp_txt)}/{esc_html(req_txt)})"
                     else: 
                         bg, border = "#0b0e14", "#1c1f26" # Pendiente
-                        estado = f"<span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;'>hourglass_empty</span> PENDIENTE (0/{esc_html(req_txt)})"
+                        ico_st = material_icon("hourglass_empty", size="1rem", color="#94a3b8", extra_style="margin-right: 4px;")
+                        estado = f"{ico_st} PENDIENTE (0/{esc_html(req_txt)})"
                         
                     col.markdown(f"""
                     <div style="background-color: {bg}; border: 1px solid {border}; border-top: 4px solid {border}; padding: 10px; border-radius: 8px; height: 100%; box-shadow: 0 4px 6px rgba(0,0,0,0.2);">
@@ -906,9 +909,10 @@ else:
                     icon = "check_circle" if cumple else "cancel"
                     color = "#10b981" if cumple else "#ef4444"
                     bg = "rgba(16, 185, 129, 0.1)" if cumple else "rgba(239, 68, 68, 0.1)"
+                    ico_crit = material_icon(icon, size="1.5rem", color=color, extra_style="margin-right: 12px;")
                     st.markdown(f"""
                     <div style="background-color: {bg}; border-left: 4px solid {color}; padding: 12px; margin-bottom: 8px; border-radius: 6px; display: flex; align-items: center;">
-                        <span class="material-symbols-outlined" style="font-size: 1.5rem; margin-right: 12px; color: {color};">{icon}</span>
+                        {ico_crit}
                         <div>
                             <strong style="color: #f8fafc; font-size: 0.9rem; display: block;">{esc_html(titulo)}</strong>
                             <span style="color: #94a3b8; font-size: 0.8rem;">{esc_html(detalle)}</span>

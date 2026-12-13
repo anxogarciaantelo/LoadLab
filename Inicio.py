@@ -18,9 +18,9 @@ from utils.load_engine import (
 )
 from utils.math_helpers import (
     aplicar_color_sidebar,
-    cargar_css_global,
     cargar_imagen_base64,
     esc_html,
+    inyectar_css_global,
     obtener_clima,
     set_login_background,
     sincronizar_plantilla_sesiones,
@@ -236,13 +236,13 @@ if (
 # ==========================================
 # 0. CARGA DE CSS GLOBAL
 # ==========================================
-# Cuando hay equipo seleccionado, aplicar_color_sidebar() ya inyecta cargar_css_global() una única vez.
+# Cuando hay equipo seleccionado, aplicar_color_sidebar() ya inyecta inyectar_css_global() una única vez.
 if (
     st.session_state.get("modo_recuperacion_password", False)
     or not st.session_state.get("autenticado", False)
     or not st.session_state.get("equipo_seleccionado", False)
 ):
-    st.markdown(cargar_css_global(), unsafe_allow_html=True)
+    inyectar_css_global()
 
 # ==========================================
 # 1. LANDING PAGE COMERCIAL Y PANTALLA DE LOGIN / REGISTRO
@@ -355,11 +355,12 @@ if not st.session_state.autenticado:
         with c_nav1:
             st.markdown(f"<div style='padding-top: 4px;'>{logo_html_nav}</div>", unsafe_allow_html=True)
         with c_nav2:
-            st.markdown("""
-            <div style="display: flex; justify-content: center; gap: 28px; padding-top: 14px; font-size: 0.85rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.8px;">
-                <span>Carga EWMA</span><span>•</span><span>Banderas de Riesgo</span><span>•</span><span>Valoraciones</span><span>•</span><span>Análisis de rendimiento</span>
-            </div>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                '<div style="display:flex; justify-content:center; gap:28px; padding-top:14px; font-size:0.85rem; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.8px;">'
+                '<span>Carga EWMA</span><span>•</span><span>Banderas de Riesgo</span><span>•</span><span>Valoraciones</span><span>•</span><span>Análisis de rendimiento</span>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
         with c_nav3:
             if st.button(":material/login: INICIAR SESIÓN", key="btn_nav_login", use_container_width=True):
                 st.session_state.mostrar_login_view = True
@@ -370,18 +371,19 @@ if not st.session_state.autenticado:
         # HERO SECTION + HUD 3D PREVIEW
         col_hero_txt, col_hero_hud = st.columns([1.15, 1.1], gap="large")
         with col_hero_txt:
-            st.markdown("""
-            <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(197, 160, 89, 0.1); border: 1px solid rgba(197, 160, 89, 0.35); padding: 6px 14px; border-radius: 999px; margin-bottom: 18px;">
-                <span class="live-dot"></span>
-                <span style="color: #C5A059; font-size: 0.75rem; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;">ECOSISTEMA DE RENDIMIENTO DEPORTIVO DE ÉLITE</span>
-            </div>
-            <h1 style="font-size: 3.1rem; font-weight: 800; line-height: 1.08; color: #f8fafc; letter-spacing: -1px; margin-bottom: 18px;">
-                Domina el rendimiento.<br>Anticipa lesiones.<br><span style="background: linear-gradient(90deg, #C5A059, #f3e5ab); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Gana el fin de semana.</span>
-            </h1>
-            <p style="color: #94a3b8; font-size: 1.05rem; line-height: 1.6; margin-bottom: 28px; max-width: 92%;">
-                El sistema operativo integral para preparadores físicos, readaptadores y cuerpos técnicos profesionales. Unifica tus datos individuales y de equipo en una exclusiva plataforma.
-            </p>
-            """, unsafe_allow_html=True)
+            st.markdown(
+                '<div style="display:inline-flex; align-items:center; gap:8px; background:rgba(197,160,89,0.1); border:1px solid rgba(197,160,89,0.35); padding:6px 14px; border-radius:999px; margin-bottom:18px;">'
+                '<span class="live-dot"></span>'
+                '<span style="color:#C5A059; font-size:0.75rem; font-weight:800; letter-spacing:1px; text-transform:uppercase;">ECOSISTEMA DE RENDIMIENTO DEPORTIVO DE ÉLITE</span>'
+                '</div>'
+                '<h1 style="font-size:3.1rem; font-weight:800; line-height:1.08; color:#f8fafc; letter-spacing:-1px; margin-bottom:18px;">'
+                'Domina el rendimiento.<br>Anticipa lesiones.<br><span style="background:linear-gradient(90deg, #C5A059, #f3e5ab); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">Gana el fin de semana.</span>'
+                '</h1>'
+                '<p style="color:#94a3b8; font-size:1.05rem; line-height:1.6; margin-bottom:28px; max-width:92%;">'
+                'El sistema operativo integral para preparadores físicos, readaptadores y cuerpos técnicos profesionales. Unifica tus datos individuales y de equipo en una exclusiva plataforma.'
+                '</p>',
+                unsafe_allow_html=True,
+            )
             
             c_cta1, c_cta2 = st.columns([1.2, 1])
             with c_cta1:
@@ -389,67 +391,72 @@ if not st.session_state.autenticado:
                     st.session_state.mostrar_login_view = True
                     st.rerun()
             with c_cta2:
-                st.markdown("""
-                <div style="display: flex; align-items: center; height: 46px; padding-left: 10px; color: #cbd5e1; font-size: 0.85rem; font-weight: 700;">
-                    <span class="material-symbols-outlined" style="color: #10b981; margin-right: 6px;">verified</span> Estándar UEFA ECIS & FIFA EPTS
-                </div>
-                """, unsafe_allow_html=True)
+                ico_verif = material_icon("verified", size="1.15rem", color="#10b981")
+                st.markdown(
+                    f'<div style="display:flex; align-items:center; gap:7px; height:46px; padding-left:10px; color:#cbd5e1; font-size:0.85rem; font-weight:700;">'
+                    f'{ico_verif}<span>Estándar UEFA ECIS &amp; FIFA EPTS</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
 
         with col_hero_hud:
-            st.markdown("""
-            <div style="background: radial-gradient(120% 120% at 50% 0%, rgba(197, 160, 89, 0.16) 0%, rgba(11, 14, 20, 0.95) 75%); border: 1px solid rgba(197, 160, 89, 0.3); border-top: 2px solid #C5A059; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px -15px rgba(0,0,0,0.85), 0 0 30px rgba(197,160,89,0.12); transform: perspective(1000px) rotateY(-4deg) rotateX(2deg);">
-                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px; margin-bottom: 14px;">
-                    <div style="display: flex; gap: 6px; align-items: center;">
-                        <span style="width: 10px; height: 10px; border-radius: 50%; background: #ef4444; display: inline-block;"></span>
-                        <span style="width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; display: inline-block;"></span>
-                        <span style="width: 10px; height: 10px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
-                        <span class="font-mono-hud" style="color: #94a3b8; font-size: 0.72rem; margin-left: 8px;">LOADLAB // TELEMETRY_HUD_V2.6</span>
-                    </div>
-                    <span class="font-mono-hud" style="color: #10b981; font-size: 0.72rem; background: rgba(16,185,129,0.12); padding: 2px 8px; border-radius: 4px; font-weight: 800; display:inline-flex; align-items:center;"><span class="live-dot"></span> LIVE SYNC</span>
-                </div>
-                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;">
-                    <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #10b981; padding: 10px; border-radius: 8px; text-align: center;">
-                        <span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">READINESS PLANTILLA</span>
-                        <span class="font-mono-hud" style="font-size: 1.45rem; color: #10b981; font-weight: 800;">88.4%</span>
-                        <span class="font-mono-hud" style="font-size: 0.65rem; color: #10b981; display: block;">+4.2% vs MD-3</span>
-                    </div>
-                    <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #C5A059; padding: 10px; border-radius: 8px; text-align: center;">
-                        <span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">ACWR UNCOUPLED</span>
-                        <span class="font-mono-hud" style="font-size: 1.45rem; color: #f8fafc; font-weight: 800;">1.08</span>
-                        <span style="font-size: 0.65rem; color: #C5A059; font-weight: 700; display: block;">SWEET SPOT ZONE</span>
-                    </div>
-                    <div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #0ea5e9; padding: 10px; border-radius: 8px; text-align: center;">
-                        <span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">CUMPLIMIENTO HSR</span>
-                        <span class="font-mono-hud" style="font-size: 1.45rem; color: #0ea5e9; font-weight: 800;">94.1%</span>
-                        <span class="font-mono-hud" style="font-size: 0.65rem; color: #94a3b8; display: block;">642m (>21 km/h)</span>
-                    </div>
-                </div>
-                <div style="background: #0b0e14; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px; margin-bottom: 10px;">
-                    <div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #cbd5e1; font-weight: 800; margin-bottom: 8px;">
-                        <span style="display:inline-flex; align-items:center; gap:5px;"><span class="material-symbols-outlined" style="font-size:1rem; color:#C5A059;">flag</span> PANEL DE BANDERAS EXPLICABLES — RIESGO RELATIVO</span>
-                        <span class="font-mono-hud" style="color: #C5A059;">Z-SCORE + EWMA + VMAX</span>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(239,68,68,0.1); border-left: 3px solid #ef4444; border-radius: 4px; margin-bottom: 6px;">
-                        <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#10 M. Oyarzabal <span style="color:#94a3b8; font-weight:600;">(EXT)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 → 3/6 BANDERAS (ALTO)</span>
-                    </div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(16,185,129,0.08); border-left: 3px solid #10b981; border-radius: 4px;">
-                        <span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#8 M. Merino <span style="color:#94a3b8; font-weight:600;">(MED)</span></span>
-                        <span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax >91% → 0/6 BANDERAS (BAJO)</span>
-                    </div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+            ico_flag = material_icon("flag", size="1rem", color="#C5A059")
+            st.markdown(
+                f'<div style="background: radial-gradient(120% 120% at 50% 0%, rgba(197, 160, 89, 0.16) 0%, rgba(11, 14, 20, 0.95) 75%); border: 1px solid rgba(197, 160, 89, 0.3); border-top: 2px solid #C5A059; border-radius: 16px; padding: 20px; box-shadow: 0 30px 60px -15px rgba(0,0,0,0.85), 0 0 30px rgba(197,160,89,0.12); transform: perspective(1000px) rotateY(-4deg) rotateX(2deg);">'
+                '<div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px; margin-bottom: 14px;">'
+                '<div style="display: flex; gap: 6px; align-items: center;">'
+                '<span style="width: 10px; height: 10px; border-radius: 50%; background: #ef4444; display: inline-block;"></span>'
+                '<span style="width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; display: inline-block;"></span>'
+                '<span style="width: 10px; height: 10px; border-radius: 50%; background: #10b981; display: inline-block;"></span>'
+                '<span class="font-mono-hud" style="color: #94a3b8; font-size: 0.72rem; margin-left: 8px;">LOADLAB // TELEMETRY_HUD_V2.6</span>'
+                '</div>'
+                '<span class="font-mono-hud" style="color: #10b981; font-size: 0.72rem; background: rgba(16,185,129,0.12); padding: 2px 8px; border-radius: 4px; font-weight: 800; display:inline-flex; align-items:center;"><span class="live-dot"></span> LIVE SYNC</span>'
+                '</div>'
+                '<div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;">'
+                '<div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #10b981; padding: 10px; border-radius: 8px; text-align: center;">'
+                '<span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">READINESS PLANTILLA</span>'
+                '<span class="font-mono-hud" style="font-size: 1.45rem; color: #10b981; font-weight: 800;">88.4%</span>'
+                '<span class="font-mono-hud" style="font-size: 0.65rem; color: #10b981; display: block;">+4.2% vs MD-3</span>'
+                '</div>'
+                '<div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #C5A059; padding: 10px; border-radius: 8px; text-align: center;">'
+                '<span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">ACWR UNCOUPLED</span>'
+                '<span class="font-mono-hud" style="font-size: 1.45rem; color: #f8fafc; font-weight: 800;">1.08</span>'
+                '<span style="font-size: 0.65rem; color: #C5A059; font-weight: 700; display: block;">SWEET SPOT ZONE</span>'
+                '</div>'
+                '<div style="background: #111318; border: 1px solid rgba(255,255,255,0.06); border-top: 2px solid #0ea5e9; padding: 10px; border-radius: 8px; text-align: center;">'
+                '<span style="font-size: 0.65rem; color: #94a3b8; font-weight: 800; display: block;">CUMPLIMIENTO HSR</span>'
+                '<span class="font-mono-hud" style="font-size: 1.45rem; color: #0ea5e9; font-weight: 800;">94.1%</span>'
+                '<span class="font-mono-hud" style="font-size: 0.65rem; color: #94a3b8; display: block;">642m (&gt;21 km/h)</span>'
+                '</div>'
+                '</div>'
+                '<div style="background: #0b0e14; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 12px; margin-bottom: 10px;">'
+                '<div style="display: flex; justify-content: space-between; font-size: 0.72rem; color: #cbd5e1; font-weight: 800; margin-bottom: 8px;">'
+                f'<span style="display:inline-flex; align-items:center; gap:5px;">{ico_flag}<span>PANEL DE BANDERAS EXPLICABLES — RIESGO RELATIVO</span></span>'
+                '<span class="font-mono-hud" style="color: #C5A059;">Z-SCORE + EWMA + VMAX</span>'
+                '</div>'
+                '<div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(239,68,68,0.1); border-left: 3px solid #ef4444; border-radius: 4px; margin-bottom: 6px;">'
+                '<span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#10 M. Oyarzabal <span style="color:#94a3b8; font-weight:600;">(EXT)</span></span>'
+                '<span class="font-mono-hud" style="font-size: 0.72rem; color: #ef4444; font-weight: 800;">A/C HSR: 1.54 | Z-Dolor: +1.8 → 3/6 BANDERAS (ALTO)</span>'
+                '</div>'
+                '<div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: rgba(16,185,129,0.08); border-left: 3px solid #10b981; border-radius: 4px;">'
+                '<span style="font-size: 0.78rem; font-weight: 800; color: #f8fafc;">#8 M. Merino <span style="color:#94a3b8; font-weight:600;">(MED)</span></span>'
+                '<span class="font-mono-hud" style="font-size: 0.72rem; color: #10b981; font-weight: 800;">A/C INT: 1.04 | VMax &gt;91% → 0/6 BANDERAS (BAJO)</span>'
+                '</div>'
+                '</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
 
         # CINTA DE AUTORIDAD CIENTÍFICA
-        st.markdown("""
-        <div style="background: rgba(17, 19, 24, 0.75); border-top: 1px solid rgba(197,160,89,0.15); border-bottom: 1px solid rgba(197,160,89,0.15); padding: 14px 20px; margin: 40px 0 35px 0; display: flex; justify-content: space-around; flex-wrap: wrap; gap: 15px; text-align: center;">
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">MODELO DE CARGA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Uncoupled EWMA (Williams & Gabbett) · sRPE, Monotonía y Strain (Foster, 1998/2001)</span></div>
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">WELLNESS Y READINESS</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Z-Score / SWC Intra-Sujeto (Hopkins / Thorpe / Saw)</span></div>
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">VALORACIONES</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">ROM, CMJ, Isometría y Perfil Carga-Velocidad (VBT) en Sentadilla</span></div>
-            <div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">EPIDEMIOLOGÍA CLÍNICA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Consenso UEFA ECIS</span></div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(
+            '<div style="background: rgba(17, 19, 24, 0.75); border-top: 1px solid rgba(197,160,89,0.15); border-bottom: 1px solid rgba(197,160,89,0.15); padding: 14px 20px; margin: 40px 0 35px 0; display: flex; justify-content: space-around; flex-wrap: wrap; gap: 15px; text-align: center;">'
+            '<div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">MODELO DE CARGA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Uncoupled EWMA (Williams &amp; Gabbett) · sRPE, Monotonía y Strain (Foster, 1998/2001)</span></div>'
+            '<div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">WELLNESS Y READINESS</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Z-Score / SWC Intra-Sujeto (Hopkins / Thorpe / Saw)</span></div>'
+            '<div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">VALORACIONES</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">ROM, CMJ, Isometría y Perfil Carga-Velocidad (VBT) en Sentadilla</span></div>'
+            '<div><span style="color: #C5A059; font-weight: 800; font-size: 0.75rem; text-transform: uppercase;">EPIDEMIOLOGÍA CLÍNICA</span><br><span style="color: #f8fafc; font-weight: 800; font-size: 0.9rem;">Consenso UEFA ECIS</span></div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
 
         # BENTO GRID DE MÓDULOS
         st.markdown("<h2 style='text-align: center; color: #f8fafc; font-weight: 800; font-size: 2rem; margin-bottom: 8px;'>Arquitectura de <span style='color: #C5A059;'>Grado Profesional</span></h2><p style='text-align: center; color: #94a3b8; margin-bottom: 30px;'>6 módulos interconectados en tiempo real para cubrir cada eslabón del rendimiento en fútbol.</p>", unsafe_allow_html=True)
@@ -465,15 +472,17 @@ if not st.session_state.autenticado:
         ]
         for col_b, ic_b, tit_b, desc_b in bento_items:
             with col_b:
-                st.markdown(f"""
-                <div style="background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.10) 0%, #111318 75%); border: 1px solid rgba(255,255,255,0.07); border-top: 2px solid #C5A059; border-radius: 12px; padding: 20px; margin-bottom: 18px; min-height: 200px; box-shadow: 0 10px 25px rgba(0,0,0,0.4);">
-                    <div style="background: rgba(197, 160, 89, 0.12); width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #C5A059; margin-bottom: 12px;">
-                        <span class="material-symbols-outlined" style="font-size: 1.6rem;">{ic_b}</span>
-                    </div>
-                    <h4 style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 8px 0;">{tit_b}</h4>
-                    <p style="color: #94a3b8; font-size: 0.86rem; line-height: 1.5; margin: 0;">{desc_b}</p>
-                </div>
-                """, unsafe_allow_html=True)
+                ico_b_html = material_icon(ic_b, size="1.5rem", color="#C5A059")
+                st.markdown(
+                    f'<div style="background: radial-gradient(120% 100% at 50% 0%, rgba(197, 160, 89, 0.10) 0%, #111318 75%); border: 1px solid rgba(255,255,255,0.07); border-top: 2px solid #C5A059; border-radius: 12px; padding: 20px; margin-bottom: 18px; min-height: 200px; box-shadow: 0 10px 25px rgba(0,0,0,0.4);">'
+                    f'<div style="background: rgba(197, 160, 89, 0.12); width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #C5A059; margin-bottom: 12px;">'
+                    f'{ico_b_html}'
+                    f'</div>'
+                    f'<h4 style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin: 0 0 8px 0;">{tit_b}</h4>'
+                    f'<p style="color: #94a3b8; font-size: 0.86rem; line-height: 1.5; margin: 0;">{desc_b}</p>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
 
         st.markdown("<br>", unsafe_allow_html=True)
         _, c_bot_cta, _ = st.columns([1.5, 1.5, 1.5])
@@ -495,47 +504,41 @@ if not st.session_state.autenticado:
     col_info, col_espacio, col_login = st.columns([1.5, 0.2, 1.2])
     
     with col_info:
-        html_info = f"""<div style="padding-right: 20px;">
-{logo_html}
-<h1 style="font-size: 2.1rem; font-weight: 800; line-height: 1.2; margin-bottom: 15px; color: #E2E8F0; letter-spacing: -0.5px;">
-Decisiones basadas en datos, <span style="color: #C5A059;">rendimiento de élite.</span>
-</h1>
-<p style="color: #a1a1aa; font-size: 1rem; margin-bottom: 25px; max-width: 95%; line-height: 1.5;">
-Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolistas en un único ecosistema premium diseñado para cuerpos técnicos profesionales.
-</p>
-
-<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">monitoring</span></div>
-<div>
-<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Carga y Demandas (EWMA / ACWR)</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Monitoriza el Ratio A/C (Sweet Spot), strain acumulado y densidad competitiva para mitigar riesgo.</p>
-</div>
-</div>
-
-<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">psychology</span></div>
-<div>
-<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Panel de Banderas de Riesgo</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Banderas rojas y ámbar explicables (EWMA, Z-Score de dolor, VMax y strain) para prevenir sobrecargas en la plantilla.</p>
-</div>
-</div>
-
-<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">fitness_center</span></div>
-<div>
-<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Rendimiento & Fuerza VBT</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Seguimiento neuromuscular, Perfil Carga-Velocidad (VBT) en Sentadilla, ROM, test de salto (CMJ) y asimetrías.</p>
-</div>
-</div>
-
-<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">
-<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;"><span class="material-symbols-outlined" style="font-size: 1.5rem;">healing</span></div>
-<div>
-<h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Enfermería, RTP & Antropometría</h4>
-<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Control de bajas, fases de readaptación (Return to Play) y composición corporal de élite.</p>
-</div>
-</div>
-</div>"""
+        ico_mon = material_icon("monitoring", size="1.4rem", color="#C5A059")
+        ico_psy = material_icon("psychology", size="1.4rem", color="#C5A059")
+        ico_fit = material_icon("fitness_center", size="1.4rem", color="#C5A059")
+        ico_hea = material_icon("healing", size="1.4rem", color="#C5A059")
+        html_info = (
+            f'<div style="padding-right: 20px;">'
+            f'{logo_html}'
+            f'<h1 style="font-size: 2.1rem; font-weight: 800; line-height: 1.2; margin-bottom: 15px; color: #E2E8F0; letter-spacing: -0.5px;">'
+            f'Decisiones basadas en datos, <span style="color: #C5A059;">rendimiento de élite.</span>'
+            f'</h1>'
+            f'<p style="color: #a1a1aa; font-size: 1rem; margin-bottom: 25px; max-width: 95%; line-height: 1.5;">'
+            f'Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolistas en un único ecosistema premium diseñado para cuerpos técnicos profesionales.'
+            f'</p>'
+            f'<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">'
+            f'<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;">{ico_mon}</div>'
+            f'<div><h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Carga y Demandas (EWMA / ACWR)</h4>'
+            f'<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Monitoriza el Ratio A/C (Sweet Spot), strain acumulado y densidad competitiva para mitigar riesgo.</p></div>'
+            f'</div>'
+            f'<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">'
+            f'<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;">{ico_psy}</div>'
+            f'<div><h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Panel de Banderas de Riesgo</h4>'
+            f'<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Banderas rojas y ámbar explicables (EWMA, Z-Score de dolor, VMax y strain) para prevenir sobrecargas en la plantilla.</p></div>'
+            f'</div>'
+            f'<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">'
+            f'<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;">{ico_fit}</div>'
+            f'<div><h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Rendimiento &amp; Fuerza VBT</h4>'
+            f'<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Seguimiento neuromuscular, Perfil Carga-Velocidad (VBT) en Sentadilla, ROM, test de salto (CMJ) y asimetrías.</p></div>'
+            f'</div>'
+            f'<div style="background: rgba(197, 160, 89, 0.03); border: 1px solid rgba(197, 160, 89, 0.15); padding: 12px 16px; border-radius: 10px; margin-bottom: 8px; display: flex; align-items: center; gap: 14px; backdrop-filter: blur(5px);">'
+            f'<div style="background: rgba(197, 160, 89, 0.1); padding: 8px; border-radius: 8px; color: #C5A059; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex-shrink: 0;">{ico_hea}</div>'
+            f'<div><h4 style="margin: 0 0 2px 0; font-size: 0.95rem; color: #E2E8F0; font-weight: 800;">Enfermería, RTP &amp; Antropometría</h4>'
+            f'<p style="margin: 0; font-size: 0.85rem; color: #94a3b8; line-height: 1.3;">Control de bajas, fases de readaptación (Return to Play) y composición corporal de élite.</p></div>'
+            f'</div>'
+            f'</div>'
+        )
         st.markdown(html_info, unsafe_allow_html=True)
 
     with col_login:
@@ -618,11 +621,13 @@ Centraliza y analiza las variables de rendimiento, carga y salud de tus futbolis
                 reg_email = st.text_input("Correo electrónico", key="reg_email", placeholder="tu@email.com")
                 reg_password = st.text_input("Contraseña", type="password", key="reg_pass", placeholder="Mínimo 6 caracteres")
                 
-                st.markdown("""
-                    <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 10px; margin-bottom: 15px; line-height: 1.5; background-color: rgba(15, 23, 42, 0.5); padding: 12px; border-radius: 6px; border-left: 3px solid #C5A059;">
-                        <span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px; color: #C5A059;">lock</span> <strong>Aviso RGPD:</strong> Eres el <strong>Responsable del Tratamiento</strong> de los datos. Usa alias si no tienes consentimiento explícito.
-                    </div>
-                """, unsafe_allow_html=True)
+                ico_lock = material_icon("lock", size="1rem", color="#C5A059", extra_style="margin-right: 5px;")
+                st.markdown(
+                    f'<div style="font-size: 0.75rem; color: #94a3b8; margin-top: 10px; margin-bottom: 15px; line-height: 1.5; background-color: rgba(15, 23, 42, 0.5); padding: 12px; border-radius: 6px; border-left: 3px solid #C5A059;">'
+                    f'{ico_lock} <strong>Aviso RGPD:</strong> Eres el <strong>Responsable del Tratamiento</strong> de los datos. Usa alias si no tienes consentimiento explícito.'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
 
                 acepta_privacidad = st.checkbox("Acepto los términos y el aviso de privacidad", key="check_privacidad")
                 submit_reg = st.form_submit_button("Registrarse", use_container_width=True)
@@ -726,19 +731,20 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                         if img_src:
                             img_html = f'<img src="{esc_html(img_src)}" style="width:90px; height:90px; object-fit: cover; border-radius:50%; margin-bottom: 15px; box-shadow: 0 6px 12px rgba(0,0,0,0.15); border: 2px solid #e4e4e7;">'
                         else:
-                            img_html = '<div style="display: flex; justify-content: center; align-items: center; height: 90px; margin-bottom: 15px;"><span class="material-symbols-outlined" style="font-size: 50px; color: #C5A059;">shield</span></div>'
+                            ico_sh = material_icon("shield", size="50px", color="#C5A059")
+                            img_html = f'<div style="display: flex; justify-content: center; align-items: center; height: 90px; margin-bottom: 15px;">{ico_sh}</div>'
                             
                         nombre = esc_html(eq_info.get('nombre', 'Equipo'))
                         division = esc_html(eq_info.get('division') or "Sin división")
                         categoria = esc_html(eq_info.get('categoria') or "")
                         
-                        tarjeta_html = f"""
-                        <div style="background-color: rgba(17, 19, 24, 0.85); padding: 30px 20px 20px 20px; border-radius: 12px; border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; box-shadow: 0 20px 40px rgba(0,0,0,0.6); text-align: center; margin-bottom: 15px; backdrop-filter: blur(10px);">
-                            {img_html}
-                            <h3 style="color: #f8fafc; font-weight: 800; margin-bottom: 5px; font-size: 1.3rem; text-transform: uppercase; letter-spacing: -0.5px;">{nombre}</h3>
-                            <p style="color: #94a3b8; font-size: 0.85rem; font-weight: 700; margin-top: 0px; text-transform: uppercase; letter-spacing: 0.5px;">{categoria} | {division}</p>
-                        </div>
-                        """
+                        tarjeta_html = (
+                            f'<div style="background-color: rgba(17, 19, 24, 0.85); padding: 30px 20px 20px 20px; border-radius: 12px; border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; box-shadow: 0 20px 40px rgba(0,0,0,0.6); text-align: center; margin-bottom: 15px; backdrop-filter: blur(10px);">'
+                            f'{img_html}'
+                            f'<h3 style="color: #f8fafc; font-weight: 800; margin-bottom: 5px; font-size: 1.3rem; text-transform: uppercase; letter-spacing: -0.5px;">{nombre}</h3>'
+                            f'<p style="color: #94a3b8; font-size: 0.85rem; font-weight: 700; margin-top: 0px; text-transform: uppercase; letter-spacing: 0.5px;">{categoria} | {division}</p>'
+                            f'</div>'
+                        )
                         st.markdown(tarjeta_html, unsafe_allow_html=True)
                         
                         if st.button(":material/login: Acceder", key=f"btn_{eq_id}", use_container_width=True):
@@ -823,7 +829,8 @@ if st.session_state.get("equipo_seleccionado", False):
     if img_src:
         img_html = f'<img src="{esc_html(img_src)}" style="width:68px; height:68px; object-fit:cover; border-radius:50%; border:2px solid #C5A059; box-shadow:0 4px 15px rgba(197,160,89,0.3); flex-shrink:0;">'
     else:
-        img_html = '<div style="width:68px; height:68px; border-radius:50%; border:2px solid #C5A059; display:flex; align-items:center; justify-content:center; background:#0b0e14; flex-shrink:0;"><span class="material-symbols-outlined" style="font-size:36px; color:#C5A059;">shield</span></div>'
+        ico_sh_b = material_icon("shield", size="36px", color="#C5A059")
+        img_html = f'<div style="width:68px; height:68px; border-radius:50%; border:2px solid #C5A059; display:flex; align-items:center; justify-content:center; background:#0b0e14; flex-shrink:0;">{ico_sh_b}</div>'
 
     hoy_banner_str = str(date.today())
     total_plantilla_b = len(st.session_state.get("plantilla", []))
@@ -950,12 +957,18 @@ if st.session_state.get("equipo_seleccionado", False):
         rival_text = proximo_partido.get('rival', 'Rival Desconocido')
         fecha_partido_text = fecha_p_dt.strftime("%d/%m/%Y")
         
-        if dias_diff == 0: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>emergency</span> MATCH DAY"
-        elif dias_diff == 1: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>bolt</span> MD - 1"
-        elif dias_diff == 2: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>local_fire_department</span> MD - 2"
-        elif dias_diff == 3: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>directions_run</span> MD - 3"
-        elif dias_diff == 4: md_text = "<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>psychology</span> MD - 4"
-        else: md_text = f"<span class='material-symbols-outlined' style='vertical-align: bottom; font-size: inherit; margin-right: 6px;'>calendar_month</span> MD - {dias_diff}"
+        if dias_diff == 0:
+            md_text = f'{material_icon("emergency", size="1.35rem", color="#ef4444")} <span>MATCH DAY</span>'
+        elif dias_diff == 1:
+            md_text = f'{material_icon("bolt", size="1.35rem", color="#f59e0b")} <span>MD - 1</span>'
+        elif dias_diff == 2:
+            md_text = f'{material_icon("local_fire_department", size="1.35rem", color="#f59e0b")} <span>MD - 2</span>'
+        elif dias_diff == 3:
+            md_text = f'{material_icon("directions_run", size="1.35rem", color="#C5A059")} <span>MD - 3</span>'
+        elif dias_diff == 4:
+            md_text = f'{material_icon("psychology", size="1.35rem", color="#C5A059")} <span>MD - 4</span>'
+        else:
+            md_text = f'{material_icon("calendar_month", size="1.35rem", color="#C5A059")} <span>MD - {dias_diff}</span>'
 
     ciudad_club = st.session_state.get("ubicacion_local", "Santiago de Compostela")
     clima_hoy = obtener_clima(ciudad_club, hoy_str)
@@ -976,6 +989,8 @@ if st.session_state.get("equipo_seleccionado", False):
     bajas_medicas = focos_data.get("bajas_medicas", [])
     readaptacion = focos_data.get("readaptacion", [])
     es_dia_descanso = focos_data.get("es_dia_libre", False)
+    es_match_day = focos_data.get("es_match_day", False)
+    es_md_minus_1 = focos_data.get("es_md_minus_1", False)
 
     def get_avatar_html(jugador_nombre):
         for p in st.session_state.get("plantilla", []):
@@ -991,14 +1006,16 @@ if st.session_state.get("equipo_seleccionado", False):
     c_ctx, c_sem = st.columns([0.95, 2.05], gap="large")
 
     with c_ctx:
-        html_ctx = f"""
-<div style="background: linear-gradient(135deg, #111318, #16191f); border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; border-radius: 10px; padding: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.4); display: flex; flex-direction: column; justify-content: center; text-align: center;">
-<h2 style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0 0 8px 0;">{md_text}</h2>
-<div style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin-bottom: 2px;"><span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1.15rem; margin-right: 6px;">sports_score</span> {esc_html(rival_text)}</div>
-<div style="color: #94a3b8; font-size: 0.78rem; font-weight: 600; margin-bottom: 10px;">{esc_html(fecha_partido_text)}</div>
-<div style="color: #C5A059; font-size: 0.78rem; font-weight: 800; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06);"><span class="material-symbols-outlined" style="vertical-align: text-bottom; font-size: 1rem; margin-right: 4px;">location_on</span> {esc_html(ciudad_club)} | {esc_html(clima_str)}</div>
-</div>
-"""
+        ico_rival = material_icon("sports_score", size="1.15rem", color="#C5A059")
+        ico_loc = material_icon("location_on", size="1rem", color="#C5A059")
+        html_ctx = (
+            f'<div style="background: linear-gradient(135deg, #111318, #16191f); border: 1px solid rgba(197, 160, 89, 0.15); border-top: 4px solid #C5A059; border-radius: 10px; padding: 14px; box-shadow: 0 4px 10px rgba(0,0,0,0.4); display: flex; flex-direction: column; justify-content: center; text-align: center;">'
+            f'<h2 style="color: #f8fafc; font-size: 1.45rem; font-weight: 800; margin: 0 0 8px 0; display:flex; align-items:center; justify-content:center; gap:7px;">{md_text}</h2>'
+            f'<div style="color: #f8fafc; font-size: 1.05rem; font-weight: 800; margin-bottom: 2px; display:flex; align-items:center; justify-content:center; gap:6px;">{ico_rival}<span>{esc_html(rival_text)}</span></div>'
+            f'<div style="color: #94a3b8; font-size: 0.78rem; font-weight: 600; margin-bottom: 10px;">{esc_html(fecha_partido_text)}</div>'
+            f'<div style="color: #C5A059; font-size: 0.78rem; font-weight: 800; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); display:flex; align-items:center; justify-content:center; gap:5px;">{ico_loc}<span>{esc_html(ciudad_club)} | {esc_html(clima_str)}</span></div>'
+            f'</div>'
+        )
         st.markdown(html_ctx, unsafe_allow_html=True)
 
         partidos_jugados = [s for s in st.session_state.sesiones if "Partido" in s.get("tipo", "") and s["fecha"] < hoy_str]
@@ -1081,8 +1098,15 @@ if st.session_state.get("equipo_seleccionado", False):
                 color_borde="#ef4444" if n_baja > 0 else "#10b981",
             )
 
-        # 2. Focos de atención hoy (TODOS los jugadores con riesgo real, lenguaje de vestuario sin recomendaciones)
-        sub_focos = "Día libre / descanso · alertas de carga baja suprimidas" if es_dia_descanso else "Riesgo alto, dolor agudo o combinación de alertas"
+        # 2. Focos de atención hoy (solo riesgo real/agudo)
+        if es_match_day:
+            sub_focos = "Día de partido (MATCH DAY) · alertas de carga baja suprimidas"
+        elif es_md_minus_1:
+            sub_focos = "Tapering (MD-1) · alertas de carga baja suprimidas"
+        elif es_dia_descanso:
+            sub_focos = "Día libre / descanso · alertas de carga baja suprimidas"
+        else:
+            sub_focos = "Riesgo alto, dolor agudo o ≥2 alertas agudas combinadas"
         render_section_header("Focos de atención hoy", icono="notifications_active", subtitulo=sub_focos)
 
         if focos_principales:
