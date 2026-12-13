@@ -10,6 +10,7 @@ from collections import Counter
 from utils.auth_guard import verificar_acceso_pagina
 from utils.load_engine import (
     calcular_dias_baja_lesion,
+    construir_evolucion_mensual_lesiones,
     evaluar_regresion_carga_rtp,
     limpiar_nombre,
     obtener_ewma_fecha,
@@ -17,7 +18,7 @@ from utils.load_engine import (
     safe_float,
 )
 from utils.math_helpers import categorizar_duracion, esc_html, meses_esp, mostrar_tabla_moderna
-from utils.ui_components import material_icon, render_kpi_card
+from utils.ui_components import material_icon, render_empty_state, render_kpi_card, render_section_header
 from database.db_manager import guardar_datos
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -39,32 +40,114 @@ if not les_data:
     with tab_rtp: st.success("¡Buenas noticias! No hay ninguna lesión registrada en el historial del equipo.")
 else:
     df_les = st.session_state.df_lesiones.copy()
-    df_les['Mes_Num'] = pd.to_datetime(df_les['id_sesion']).dt.month
-    df_les['Mes'] = df_les['Mes_Num'].map(meses_esp)
-    df_les['Gravedad'] = df_les['dias_baja'].apply(categorizar_duracion)
-    
+    df_les["Mes_Num"] = pd.to_datetime(df_les["id_sesion"], errors="coerce").dt.month
+    df_les["Mes"] = df_les["Mes_Num"].map(meses_esp)
+    df_les["Gravedad"] = df_les["dias_baja"].apply(categorizar_duracion)
+    df_les["Tipo_Clean"] = (
+        df_les["tipo"].fillna("Sin especificar").astype(str).str.strip().replace("", "Sin especificar")
+        if "tipo" in df_les.columns
+        else "Sin especificar"
+    )
+    df_les["Zona_Clean"] = (
+        df_les["zona"].fillna("Sin especificar").astype(str).str.strip().replace("", "Sin especificar")
+        if "zona" in df_les.columns
+        else "Sin especificar"
+    )
+
+    def _normalizar_mecanismo_les(val_c):
+        txt = str(val_c or "").strip()
+        low = txt.lower()
+        if low in ("sí", "si", "contacto"):
+            return "Contacto"
+        if low in ("no", "sin contacto", ""):
+            return "Sin contacto"
+        return txt
+
+    df_les["Mecanismo_Clean"] = (
+        df_les["contacto"].apply(_normalizar_mecanismo_les)
+        if "contacto" in df_les.columns
+        else "Sin contacto"
+    )
+
     with tab_les_res:
-        # 1. RESERVA DE ESPACIOS VISUALES (Se dibujarán arriba, aunque se calculen abajo)
-        cont_kpis = st.container()
-        st.markdown("---")
-        cont_graficos = st.container()
-        st.markdown("---")
-        
-        # 2. FILTROS AL FONDO (Desplegables)
-        with st.expander(":material/filter_alt: Filtros Epidemiológicos", expanded=False):
-            c_f1, c_f2, c_f3 = st.columns(3)
-            with c_f1:
-                orden_temp = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
-                meses_presentes = df_les['Mes'].dropna().unique()
-                meses_unicos = ["TODOS"] + [m for m in orden_temp if m in meses_presentes]
-                filtro_mes = st.selectbox("Mes:", meses_unicos)
-            with c_f2:
-                filtro_tipo_ses = st.selectbox("Sesión:", ["TODOS", "Entrenamiento", "Partido"])
-            with c_f3:
-                jugs_unicos = ["TODOS"] + sorted([j["JUGADOR"] for j in st.session_state.plantilla])
-                filtro_jugador = st.selectbox("Jugador:", jugs_unicos)
-                
-        # 3. LÓGICA DE CÁLCULO (Con reparto mensual exacto de Días de Baja y Burden)
+        # 1. BARRA DE FILTROS COMBINADOS EN LA PARTE SUPERIOR
+        orden_temp = ["Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio"]
+        meses_presentes = df_les["Mes"].dropna().unique()
+        meses_unicos = ["TODOS"] + [m for m in orden_temp if m in meses_presentes]
+        jugs_unicos = ["TODOS"] + sorted([j["JUGADOR"] for j in st.session_state.plantilla])
+        tipos_disp = sorted(df_les["Tipo_Clean"].dropna().unique().tolist())
+        mecs_disp = sorted(df_les["Mecanismo_Clean"].dropna().unique().tolist())
+        zonas_disp = sorted(df_les["Zona_Clean"].dropna().unique().tolist())
+        ses_opciones = ["TODOS", "Entrenamiento", "Partido"]
+
+        def _reset_filtros_lesiones():
+            st.session_state["les_f_tipo"] = []
+            st.session_state["les_f_mec"] = []
+            st.session_state["les_f_zona"] = []
+            st.session_state["les_f_ses"] = "TODOS"
+            st.session_state["les_f_jug"] = "TODOS"
+            st.session_state["les_f_mes"] = "TODOS"
+
+        if "les_f_tipo" not in st.session_state:
+            st.session_state["les_f_tipo"] = []
+        else:
+            st.session_state["les_f_tipo"] = [x for x in st.session_state["les_f_tipo"] if x in tipos_disp]
+        if "les_f_mec" not in st.session_state:
+            st.session_state["les_f_mec"] = []
+        else:
+            st.session_state["les_f_mec"] = [x for x in st.session_state["les_f_mec"] if x in mecs_disp]
+        if "les_f_zona" not in st.session_state:
+            st.session_state["les_f_zona"] = []
+        else:
+            st.session_state["les_f_zona"] = [x for x in st.session_state["les_f_zona"] if x in zonas_disp]
+        if st.session_state.get("les_f_ses") not in ses_opciones:
+            st.session_state["les_f_ses"] = "TODOS"
+        if st.session_state.get("les_f_jug") not in jugs_unicos:
+            st.session_state["les_f_jug"] = "TODOS"
+        if st.session_state.get("les_f_mes") not in meses_unicos:
+            st.session_state["les_f_mes"] = "TODOS"
+
+        with st.container(border=True):
+            cf_top1, cf_top2, cf_top3 = st.columns(3)
+            with cf_top1:
+                filtro_tipos = st.multiselect(
+                    "Tipo de lesión:",
+                    options=tipos_disp,
+                    key="les_f_tipo",
+                    placeholder="Todos",
+                )
+            with cf_top2:
+                filtro_mecs = st.multiselect(
+                    "Mecanismo:",
+                    options=mecs_disp,
+                    key="les_f_mec",
+                    placeholder="Todos",
+                )
+            with cf_top3:
+                filtro_zonas = st.multiselect(
+                    "Zona anatómica:",
+                    options=zonas_disp,
+                    key="les_f_zona",
+                    placeholder="Todas",
+                )
+
+            cf_bot1, cf_bot2, cf_bot3, cf_bot4 = st.columns([1.1, 1.3, 1.1, 0.75])
+            with cf_bot1:
+                filtro_tipo_ses = st.selectbox("Sesión:", ses_opciones, key="les_f_ses")
+            with cf_bot2:
+                filtro_jugador = st.selectbox("Jugador:", jugs_unicos, key="les_f_jug")
+            with cf_bot3:
+                filtro_mes = st.selectbox("Mes:", meses_unicos, key="les_f_mes")
+            with cf_bot4:
+                st.markdown("<div style='height: 24px;'></div>", unsafe_allow_html=True)
+                st.button(
+                    ":material/restart_alt: Todos",
+                    use_container_width=True,
+                    on_click=_reset_filtros_lesiones,
+                    key="les_btn_reset_filtros",
+                )
+
+        # 2. LÓGICA DE CÁLCULO SINCRONIZADA (Con reparto mensual exacto de Días de Baja y Burden)
         def calcular_dias_reales(row):
             return calcular_dias_baja_lesion(row)
 
@@ -74,17 +157,24 @@ else:
                 return 0
             if mes_objetivo == "TODOS":
                 return dias_tot
-            fecha_ini = datetime.strptime(row['id_sesion'], "%Y-%m-%d").date()
+            fecha_ini = datetime.strptime(str(row["id_sesion"])[:10], "%Y-%m-%d").date()
             return sum(1 for d_off in range(dias_tot) if meses_esp[(fecha_ini + timedelta(days=d_off)).month] == mes_objetivo)
 
-        df_anual = df_les.copy()
-        df_base_filtro = df_anual.copy()
-        if filtro_tipo_ses != "TODOS": df_base_filtro = df_base_filtro[df_base_filtro['tipo_sesion'] == filtro_tipo_ses]
-        if filtro_jugador != "TODOS": df_base_filtro = df_base_filtro[df_base_filtro['jugador'] == filtro_jugador]
+        df_base_filtro = df_les.copy()
+        if filtro_tipo_ses != "TODOS":
+            df_base_filtro = df_base_filtro[df_base_filtro["tipo_sesion"] == filtro_tipo_ses]
+        if filtro_jugador != "TODOS":
+            df_base_filtro = df_base_filtro[df_base_filtro["jugador"] == filtro_jugador]
+        if filtro_tipos:
+            df_base_filtro = df_base_filtro[df_base_filtro["Tipo_Clean"].isin(filtro_tipos)]
+        if filtro_mecs:
+            df_base_filtro = df_base_filtro[df_base_filtro["Mecanismo_Clean"].isin(filtro_mecs)]
+        if filtro_zonas:
+            df_base_filtro = df_base_filtro[df_base_filtro["Zona_Clean"].isin(filtro_zonas)]
 
         df_filtrado = df_base_filtro.copy()
         if filtro_mes != "TODOS":
-            df_filtrado = df_filtrado[df_filtrado['Mes'] == filtro_mes]
+            df_filtrado = df_filtrado[df_filtrado["Mes"] == filtro_mes]
 
         def calcular_metricas(df_eval_nuevas, df_eval_base, mes_eval, ses_eval, jug_eval):
             t_les = len(df_eval_nuevas)
@@ -92,26 +182,30 @@ else:
                 t_dias = int(df_eval_base.apply(lambda r: dias_baja_en_mes(r, mes_eval), axis=1).sum())
             else:
                 t_dias = 0
-                
+
             if not df_eval_nuevas.empty:
                 dias_totales_nuevas = df_eval_nuevas.apply(calcular_dias_reales, axis=1).sum()
                 p_dias = dias_totales_nuevas / t_les if t_les > 0 else 0.0
             else:
                 p_dias = 0.0
-            
+
             h_tot = 0.0
             for s in st.session_state.sesiones:
                 if s.get("informe_generado", False) and s.get("datos_informe"):
                     try:
                         mes_s = meses_esp[datetime.strptime(s["fecha"], "%Y-%m-%d").month]
-                    except: continue
-                    
-                    if mes_eval != "TODOS" and mes_s != mes_eval: continue
-                    
+                    except Exception:
+                        continue
+
+                    if mes_eval != "TODOS" and mes_s != mes_eval:
+                        continue
+
                     es_partido_s = "Partido" in s["tipo"]
-                    if ses_eval == "Entrenamiento" and es_partido_s: continue
-                    if ses_eval == "Partido" and not es_partido_s: continue
-                    
+                    if ses_eval == "Entrenamiento" and es_partido_s:
+                        continue
+                    if ses_eval == "Partido" and not es_partido_s:
+                        continue
+
                     for d in s["datos_informe"]:
                         if jug_eval == "TODOS" or d["JUGADOR"] == jug_eval:
                             h_tot += float(d.get("MIN", 0)) / 60.0
@@ -120,238 +214,339 @@ else:
             bur = (t_dias / h_tot * 1000) if h_tot > 0 else 0.0
             return t_les, t_dias, p_dias, inc, bur
 
-        total_lesiones, total_dias, promedio_dias, incidencia, burden = calcular_metricas(df_filtrado, df_base_filtro, filtro_mes, filtro_tipo_ses, filtro_jugador)
+        total_lesiones, total_dias, promedio_dias, incidencia, burden = calcular_metricas(
+            df_filtrado, df_base_filtro, filtro_mes, filtro_tipo_ses, filtro_jugador
+        )
 
-        # 4. DIBUJAR KPIs ARRIBA (Usando el contenedor reservado)
-        with cont_kpis:
-            if df_filtrado.empty and total_dias == 0:
-                st.warning("No hay lesiones ni días de baja activos que coincidan con los filtros aplicados.")
-            else:
-
-                # Definimos la tarjeta unificada (incluyendo Tooltip interactivo)
-                def tarjeta_kpi_lesiones(titulo, valor, subtitulo="", tooltip="", color_borde="#C5A059"):
-                    render_kpi_card(
-                        titulo=titulo,
-                        valor=valor,
-                        subtitulo=subtitulo,
-                        tooltip=tooltip,
-                        color_borde=color_borde,
-                    )
-                
-                k1, k2, k3, k4, k5 = st.columns(5)
-                with k1: tarjeta_kpi_lesiones("Lesiones Totales", f"{total_lesiones}", color_borde="#C5A059")
-                with k2: tarjeta_kpi_lesiones("Días Baja Totales", f"{total_dias}", color_borde="#f59e0b")
-                with k3: tarjeta_kpi_lesiones("Días / Lesión", f"{promedio_dias:.1f}", color_borde="#8b5cf6")
-                # En HTML se usa &#10; para forzar los saltos de línea limpios dentro del tooltip
-                with k4: tarjeta_kpi_lesiones("Incidencia", f"{incidencia:.1f}", tooltip="Normativa UEFA ECIS:&#10;Global: 6-8 / 1000h&#10;Entrenos: 3-4 / 1000h&#10;Partidos: 20-25 / 1000h", color_borde="#ef4444")
-                with k5: tarjeta_kpi_lesiones("Burden", f"{burden:.0f}", tooltip="Normativa UEFA ECIS:&#10;Burden óptimo: < 150 días de baja / 1000h", color_borde="#ef4444")
-                
-        # 5. DIBUJAR GRÁFICOS EN MEDIO (Mapa Anatómico 2D + Gantt + Desglose)
-        with cont_graficos:
-            if not df_filtrado.empty:
-                col_anat, col_gantt = st.columns([1.05, 1.45], gap="large")
-                with col_anat:
-                    st.markdown("#### :material/accessibility_new: Mapa Anatómico Térmico")
-                    conteo_z = df_filtrado['zona'].value_counts().to_dict()
-                    max_z = max(conteo_z.values()) if conteo_z else 1
-
-                    def color_zona_svg(nombre_z):
-                        c = conteo_z.get(nombre_z, 0)
-                        if c == 0: return "#1e293b", "0.45", "#475569"
-                        ratio = c / max_z
-                        if ratio >= 0.66: return "#ef4444", "0.85", "#fca5a5"
-                        elif ratio >= 0.33: return "#f59e0b", "0.80", "#fde68a"
-                        else: return "#C5A059", "0.75", "#fef08a"
-
-                    c_cab, o_cab, b_cab = color_zona_svg("Cabeza")
-                    c_tro, o_tro, b_tro = color_zona_svg("Tronco")
-                    c_exs, o_exs, b_exs = color_zona_svg("Extremidades Superiores")
-                    c_cad, o_cad, b_cad = color_zona_svg("Cadera - Ingles")
-                    c_mus, o_mus, b_mus = color_zona_svg("Muslo")
-                    c_rod, o_rod, b_rod = color_zona_svg("Rodilla")
-                    c_pie_p, o_pie_p, b_pie_p = color_zona_svg("Pierna")
-                    c_tob, o_tob, b_tob = color_zona_svg("Tobillo")
-                    c_pie, o_pie, b_pie = color_zona_svg("Pie")
-
-                    svg_body = (
-                        f'<div style="background: radial-gradient(circle at 50% 35%, rgba(197,160,89,0.10), #111318 75%); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 14px; display: flex; align-items: center; justify-content: space-around;">'
-                        f'<svg viewBox="0 0 220 420" width="175" height="330">'
-                        f'<circle cx="110" cy="36" r="22" fill="{c_cab}" fill-opacity="{o_cab}" stroke="{b_cab}" stroke-width="2"><title>Cabeza: {conteo_z.get("Cabeza",0)}</title></circle>'
-                        f'<rect x="78" y="66" width="64" height="92" rx="14" fill="{c_tro}" fill-opacity="{o_tro}" stroke="{b_tro}" stroke-width="2"><title>Tronco: {conteo_z.get("Tronco",0)}</title></rect>'
-                        f'<rect x="46" y="70" width="24" height="105" rx="10" fill="{c_exs}" fill-opacity="{o_exs}" stroke="{b_exs}" stroke-width="2"><title>Ext. Superiores: {conteo_z.get("Extremidades Superiores",0)}</title></rect>'
-                        f'<rect x="150" y="70" width="24" height="105" rx="10" fill="{c_exs}" fill-opacity="{o_exs}" stroke="{b_exs}" stroke-width="2"><title>Ext. Superiores: {conteo_z.get("Extremidades Superiores",0)}</title></rect>'
-                        f'<rect x="76" y="162" width="68" height="34" rx="10" fill="{c_cad}" fill-opacity="{o_cad}" stroke="{b_cad}" stroke-width="2"><title>Cadera - Ingles: {conteo_z.get("Cadera - Ingles",0)}</title></rect>'
-                        f'<rect x="76" y="200" width="30" height="68" rx="10" fill="{c_mus}" fill-opacity="{o_mus}" stroke="{b_mus}" stroke-width="2"><title>Muslo: {conteo_z.get("Muslo",0)}</title></rect>'
-                        f'<rect x="114" y="200" width="30" height="68" rx="10" fill="{c_mus}" fill-opacity="{o_mus}" stroke="{b_mus}" stroke-width="2"><title>Muslo: {conteo_z.get("Muslo",0)}</title></rect>'
-                        f'<circle cx="91" cy="282" r="12" fill="{c_rod}" fill-opacity="{o_rod}" stroke="{b_rod}" stroke-width="2"><title>Rodilla: {conteo_z.get("Rodilla",0)}</title></circle>'
-                        f'<circle cx="129" cy="282" r="12" fill="{c_rod}" fill-opacity="{o_rod}" stroke="{b_rod}" stroke-width="2"><title>Rodilla: {conteo_z.get("Rodilla",0)}</title></circle>'
-                        f'<rect x="79" y="298" width="24" height="62" rx="8" fill="{c_pie_p}" fill-opacity="{o_pie_p}" stroke="{b_pie_p}" stroke-width="2"><title>Pierna: {conteo_z.get("Pierna",0)}</title></rect>'
-                        f'<rect x="117" y="298" width="24" height="62" rx="8" fill="{c_pie_p}" fill-opacity="{o_pie_p}" stroke="{b_pie_p}" stroke-width="2"><title>Pierna: {conteo_z.get("Pierna",0)}</title></rect>'
-                        f'<circle cx="91" cy="370" r="9" fill="{c_tob}" fill-opacity="{o_tob}" stroke="{b_tob}" stroke-width="2"><title>Tobillo: {conteo_z.get("Tobillo",0)}</title></circle>'
-                        f'<circle cx="129" cy="370" r="9" fill="{c_tob}" fill-opacity="{o_tob}" stroke="{b_tob}" stroke-width="2"><title>Tobillo: {conteo_z.get("Tobillo",0)}</title></circle>'
-                        f'<rect x="72" y="384" width="32" height="16" rx="6" fill="{c_pie}" fill-opacity="{o_pie}" stroke="{b_pie}" stroke-width="2"><title>Pie: {conteo_z.get("Pie",0)}</title></rect>'
-                        f'<rect x="116" y="384" width="32" height="16" rx="6" fill="{c_pie}" fill-opacity="{o_pie}" stroke="{b_pie}" stroke-width="2"><title>Pie: {conteo_z.get("Pie",0)}</title></rect>'
-                        f'</svg>'
-                        f'<div style="display:flex; flex-direction:column; gap:6px; min-width:130px;">'
-                        + "".join([
-                            f'<div style="display:flex; justify-content:space-between; align-items:center; background:#0b0e14; padding:4px 8px; border-radius:6px; border-left:3px solid {color_zona_svg(z_k)[0]};"><span style="font-size:0.72rem; color:#cbd5e1; font-weight:700;">{esc_html(z_k)}</span><span class="font-mono-hud" style="font-size:0.78rem; color:#f8fafc; font-weight:800;">{esc_html(z_v)}</span></div>'
-                            for z_k, z_v in sorted(conteo_z.items(), key=lambda item: item[1], reverse=True)
-                        ])
-                        + f'</div></div>'
-                    )
-                    st.markdown(svg_body, unsafe_allow_html=True)
-
-                with col_gantt:
-                    st.markdown("#### :material/view_timeline: Línea Temporal de Bajas (Gantt)")
-                    gantt_rows = []
-                    for _, r_l in df_filtrado.iterrows():
-                        f_ini_dt = pd.to_datetime(r_l["id_sesion"])
-                        d_real = max(int(calcular_dias_reales(r_l)), 1)
-                        f_fin_dt = f_ini_dt + pd.Timedelta(days=d_real)
-                        gantt_rows.append({
-                            "Jugador": r_l["jugador"],
-                            "Inicio": f_ini_dt,
-                            "Fin": f_fin_dt,
-                            "Tipo": f"{r_l['tipo']} ({r_l['zona']})",
-                            "Estado": r_l.get("estado", "Activa"),
-                            "Días": d_real
-                        })
-                    df_gantt = pd.DataFrame(gantt_rows)
-                    fig_gantt = px.timeline(
-                        df_gantt, x_start="Inicio", x_end="Fin", y="Jugador", color="Estado",
-                        hover_name="Tipo", text="Días",
-                        color_discrete_map={"Activa": "#ef4444", "Recuperado": "#10b981"}
-                    )
-                    fig_gantt.update_traces(texttemplate="%{text}d", textposition="inside")
-                    fig_gantt.update_yaxes(autorange="reversed")
-                    fig_gantt.update_layout(height=355, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="")
-                    st.plotly_chart(fig_gantt, use_container_width=True)
-
-                st.markdown("---")
-                st.markdown("#### :material/insights: Incidencia y Burden por Zona y Mecanismo")
-
-                df_graf = df_filtrado.copy()
-                df_graf["dias_perdidos"] = df_graf.apply(lambda r: dias_baja_en_mes(r, filtro_mes), axis=1)
-                df_graf["zona_clean"] = df_graf["zona"].fillna("Sin especificar").astype(str)
-                df_graf["Tipo_Contacto"] = df_graf["contacto"].apply(
-                    lambda c: "Contacto" if str(c).strip().lower() in ("sí", "si") else "Sin contacto"
-                )
-                df_graf["Mecanismo"] = df_graf["tipo"].fillna("Otra").astype(str) + " (" + df_graf["Tipo_Contacto"] + ")"
-
-                df_zona_agg = (
-                    df_graf.groupby("zona_clean", as_index=False)
-                    .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
-                )
-                df_mec_agg = (
-                    df_graf.groupby(["Mecanismo", "Tipo_Contacto"], as_index=False)
-                    .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
+        # 3. KPIs SINCRONIZADOS
+        if df_filtrado.empty and total_dias == 0:
+            render_empty_state(
+                icono="healing",
+                titulo="Sin lesiones para los filtros seleccionados",
+                descripcion="No existen registros médicos ni días de baja que coincidan con la combinación de filtros activa.",
+                accion_sugerida="Pulsa el botón 'Todos' arriba a la derecha para restablecer la vista completa.",
+            )
+        else:
+            def tarjeta_kpi_lesiones(titulo, valor, subtitulo="", tooltip="", color_borde="#C5A059"):
+                render_kpi_card(
+                    titulo=titulo,
+                    valor=valor,
+                    subtitulo=subtitulo,
+                    tooltip=tooltip,
+                    color_borde=color_borde,
                 )
 
-                cg_z1, cg_z2 = st.columns(2)
-                with cg_z1:
-                    df_z_inc = df_zona_agg.sort_values("Incidencia", ascending=True)
-                    fig_z_inc = px.bar(
-                        df_z_inc, x="Incidencia", y="zona_clean", orientation="h",
-                        text="Incidencia", title="Incidencia por Zona Anatómica (Nº Lesiones)",
-                        color_discrete_sequence=["#C5A059"],
-                    )
-                    fig_z_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
-                    fig_z_inc.update_layout(
-                        height=300, margin=dict(t=42, b=15, l=10, r=25),
-                        xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
-                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    )
-                    st.plotly_chart(fig_z_inc, use_container_width=True, key="les_bar_zona_inc")
+            k1, k2, k3, k4, k5 = st.columns(5)
+            with k1:
+                tarjeta_kpi_lesiones("Lesiones Totales", f"{total_lesiones}", color_borde="#C5A059")
+            with k2:
+                tarjeta_kpi_lesiones("Días Baja Totales", f"{total_dias}", color_borde="#f59e0b")
+            with k3:
+                tarjeta_kpi_lesiones("Días / Lesión", f"{promedio_dias:.1f}", color_borde="#8b5cf6")
+            with k4:
+                tarjeta_kpi_lesiones("Incidencia", f"{incidencia:.1f}", tooltip="Normativa UEFA ECIS:&#10;Global: 6-8 / 1000h&#10;Entrenos: 3-4 / 1000h&#10;Partidos: 20-25 / 1000h", color_borde="#ef4444")
+            with k5:
+                tarjeta_kpi_lesiones("Burden", f"{burden:.0f}", tooltip="Normativa UEFA ECIS:&#10;Burden óptimo: < 150 días de baja / 1000h", color_borde="#ef4444")
 
-                with cg_z2:
-                    df_z_bur = df_zona_agg.sort_values("Burden", ascending=True)
-                    fig_z_bur = px.bar(
-                        df_z_bur, x="Burden", y="zona_clean", orientation="h",
-                        text="Burden", title="Burden por Zona Anatómica (Días Perdidos)",
-                        color_discrete_sequence=["#ef4444"],
-                    )
-                    fig_z_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
-                    fig_z_bur.update_layout(
-                        height=300, margin=dict(t=42, b=15, l=10, r=35),
-                        xaxis_title="Días Perdidos", yaxis_title="", showlegend=False,
-                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    )
-                    st.plotly_chart(fig_z_bur, use_container_width=True, key="les_bar_zona_bur")
+        st.markdown("---")
 
-                cg_m1, cg_m2 = st.columns(2)
-                colores_contacto = {"Sin contacto": "#ef4444", "Contacto": "#f59e0b"}
-                with cg_m1:
-                    df_m_inc = df_mec_agg.sort_values("Incidencia", ascending=True)
-                    fig_m_inc = px.bar(
-                        df_m_inc, x="Incidencia", y="Mecanismo", orientation="h",
-                        color="Tipo_Contacto", color_discrete_map=colores_contacto,
-                        text="Incidencia", title="Incidencia por Mecanismo (Tipo × Contacto)",
-                    )
-                    fig_m_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
-                    fig_m_inc.update_layout(
-                        height=310, margin=dict(t=42, b=15, l=10, r=25),
-                        xaxis_title="Nº de Lesiones", yaxis_title="", legend_title="",
-                        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
-                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    )
-                    st.plotly_chart(fig_m_inc, use_container_width=True, key="les_bar_mec_inc")
+        # 4. EVOLUCIÓN MENSUAL DE LESIONES Y BURDEN (YYYY-MM)
+        render_section_header(
+            "Evolución Mensual de Lesiones y Burden (YYYY-MM)",
+            icono="calendar_month",
+            subtitulo="Barras: lesiones nuevas iniciadas cada mes · Línea: días totales perdidos (Burden)",
+            compact=True,
+        )
+        df_evo_mes = construir_evolucion_mensual_lesiones(
+            df_filtrado,
+            df_les_rango_base=(df_les if filtro_mes == "TODOS" else None),
+        )
+        if df_evo_mes.empty:
+            render_empty_state(
+                icono="calendar_month",
+                titulo="Sin evolución mensual disponible",
+                descripcion="No hay lesiones que coincidan con los filtros activos para construir la serie cronológica.",
+            )
+        else:
+            fig_mes = go.Figure()
+            fig_mes.add_trace(
+                go.Bar(
+                    x=df_evo_mes["Anio_Mes"],
+                    y=df_evo_mes["Lesiones"],
+                    name="Lesiones nuevas (nº)",
+                    marker_color="rgba(197, 160, 89, 0.85)",
+                    text=df_evo_mes["Lesiones"],
+                    textposition="outside",
+                    hovertemplate="<b>%{x}</b><br>Lesiones nuevas: %{y}<extra></extra>",
+                )
+            )
+            fig_mes.add_trace(
+                go.Scatter(
+                    x=df_evo_mes["Anio_Mes"],
+                    y=df_evo_mes["Burden_Dias"],
+                    name="Burden (Días perdidos)",
+                    yaxis="y2",
+                    mode="lines+markers",
+                    line=dict(color="#ef4444", width=3),
+                    marker=dict(size=8, color="#ef4444", line=dict(width=1.5, color="#0b0e14")),
+                    hovertemplate="<b>%{x}</b><br>Días perdidos (Burden): %{y} d<extra></extra>",
+                )
+            )
+            max_les_m = int(df_evo_mes["Lesiones"].max()) if not df_evo_mes.empty else 0
+            max_bur_m = int(df_evo_mes["Burden_Dias"].max()) if not df_evo_mes.empty else 0
+            y1_cfg = dict(title="Nº de Lesiones", range=[0, max(max_les_m * 1.35, 2.0)])
+            if max_les_m <= 10:
+                y1_cfg["dtick"] = 1
+            fig_mes.update_layout(
+                height=320,
+                margin=dict(l=15, r=15, t=25, b=20),
+                hovermode="x unified",
+                xaxis=dict(type="category", categoryorder="array", categoryarray=df_evo_mes["Anio_Mes"].tolist(), title="Año-Mes"),
+                yaxis=y1_cfg,
+                yaxis2=dict(title="Días perdidos (Burden)", overlaying="y", side="right", range=[0, max(max_bur_m * 1.25, 5.0)], showgrid=False),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+            )
+            st.plotly_chart(fig_mes, use_container_width=True, key="les_evo_mensual_ym")
 
-                with cg_m2:
-                    df_m_bur = df_mec_agg.sort_values("Burden", ascending=True)
-                    fig_m_bur = px.bar(
-                        df_m_bur, x="Burden", y="Mecanismo", orientation="h",
-                        color="Tipo_Contacto", color_discrete_map=colores_contacto,
-                        text="Burden", title="Burden por Mecanismo (Días Perdidos)",
-                    )
-                    fig_m_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
-                    fig_m_bur.update_layout(
-                        height=310, margin=dict(t=42, b=15, l=10, r=35),
-                        xaxis_title="Días Perdidos", yaxis_title="", legend_title="",
-                        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
-                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    )
-                    st.plotly_chart(fig_m_bur, use_container_width=True, key="les_bar_mec_bur")
+        st.markdown("---")
 
-                cg_g1, cg_g2 = st.columns([1.4, 1])
-                with cg_g1:
-                    conteo_dur = df_graf["Gravedad"].value_counts().reset_index()
-                    conteo_dur.columns = ["Gravedad", "Lesiones"]
-                    conteo_dur = conteo_dur.sort_values("Lesiones", ascending=True)
-                    fig_dur = px.bar(
-                        conteo_dur, x="Lesiones", y="Gravedad", orientation="h",
-                        text="Lesiones", title="Distribución por Gravedad (Duración)",
-                        color_discrete_sequence=["#8b5cf6"],
-                    )
-                    fig_dur.update_traces(texttemplate="%{text:.0f}", textposition="outside")
-                    fig_dur.update_layout(
-                        height=250, margin=dict(t=42, b=15, l=10, r=25),
-                        xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
-                        plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-                    )
-                    st.plotly_chart(fig_dur, use_container_width=True, key="les_bar_dur")
+        # 5. GRÁFICOS EPIDEMIOLÓGICOS SINCRONIZADOS (Mapa Anatómico + Gantt + Barras + Tabla Filtrada)
+        if not df_filtrado.empty:
+            col_anat, col_gantt = st.columns([1.05, 1.45], gap="large")
+            with col_anat:
+                st.markdown("#### :material/accessibility_new: Mapa Anatómico Térmico")
+                conteo_z = df_filtrado["zona"].value_counts().to_dict()
+                max_z = max(conteo_z.values()) if conteo_z else 1
 
-                with cg_g2:
-                    n_tot_g = max(len(df_graf), 1)
-                    n_sin_cont = int((df_graf["Tipo_Contacto"] == "Sin contacto").sum())
-                    n_recid = int(df_graf["recidiva"].apply(lambda x: str(x).strip().lower() in ("sí", "si")).sum())
-                    n_artif = int(df_graf["cesped"].apply(lambda x: "artificial" in str(x).strip().lower()).sum())
-                    n_nat = int(df_graf["cesped"].apply(lambda x: "natural" in str(x).strip().lower()).sum())
-                    n_dom = int(df_graf["lateralidad"].apply(lambda x: str(x).strip().lower() == "dominante").sum())
-                    st.markdown("##### :material/fact_check: Contexto Epidemiológico")
-                    ctx_items = [
-                        ("Sin contacto", f"{n_sin_cont} ({n_sin_cont / n_tot_g * 100:.0f}%)", "#ef4444"),
-                        ("Recidivas", f"{n_recid} ({n_recid / n_tot_g * 100:.0f}%)", "#f59e0b"),
-                        ("Superficie (Nat / Art)", f"{n_nat} / {n_artif}", "#0ea5e9"),
-                        ("Lado Dominante", f"{n_dom} ({n_dom / n_tot_g * 100:.0f}%)", "#C5A059"),
-                    ]
-                    ctx_html = "".join(
-                        f'<div style="display:flex; justify-content:space-between; align-items:center; background:#111318; border:1px solid #1c1f26; border-left:3px solid {col_c}; border-radius:8px; padding:9px 12px; margin-bottom:8px;">'
-                        f'<span style="color:#cbd5e1; font-size:0.82rem; font-weight:700;">{esc_html(lbl_c)}</span>'
-                        f'<span class="font-mono-hud" style="color:#f8fafc; font-size:0.9rem; font-weight:800;">{esc_html(val_c)}</span>'
-                        f'</div>'
-                        for lbl_c, val_c, col_c in ctx_items
-                    )
-                    st.markdown(ctx_html, unsafe_allow_html=True)
+                def color_zona_svg(nombre_z):
+                    c = conteo_z.get(nombre_z, 0)
+                    if c == 0:
+                        return "#1e293b", "0.45", "#475569"
+                    ratio = c / max_z
+                    if ratio >= 0.66:
+                        return "#ef4444", "0.85", "#fca5a5"
+                    elif ratio >= 0.33:
+                        return "#f59e0b", "0.80", "#fde68a"
+                    else:
+                        return "#C5A059", "0.75", "#fef08a"
+
+                c_cab, o_cab, b_cab = color_zona_svg("Cabeza")
+                c_tro, o_tro, b_tro = color_zona_svg("Tronco")
+                c_exs, o_exs, b_exs = color_zona_svg("Extremidades Superiores")
+                c_cad, o_cad, b_cad = color_zona_svg("Cadera - Ingles")
+                c_mus, o_mus, b_mus = color_zona_svg("Muslo")
+                c_rod, o_rod, b_rod = color_zona_svg("Rodilla")
+                c_pie_p, o_pie_p, b_pie_p = color_zona_svg("Pierna")
+                c_tob, o_tob, b_tob = color_zona_svg("Tobillo")
+                c_pie, o_pie, b_pie = color_zona_svg("Pie")
+
+                svg_body = (
+                    f'<div style="background: radial-gradient(circle at 50% 35%, rgba(197,160,89,0.10), #111318 75%); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 14px; display: flex; align-items: center; justify-content: space-around;">'
+                    f'<svg viewBox="0 0 220 420" width="175" height="330">'
+                    f'<circle cx="110" cy="36" r="22" fill="{c_cab}" fill-opacity="{o_cab}" stroke="{b_cab}" stroke-width="2"><title>Cabeza: {conteo_z.get("Cabeza",0)}</title></circle>'
+                    f'<rect x="78" y="66" width="64" height="92" rx="14" fill="{c_tro}" fill-opacity="{o_tro}" stroke="{b_tro}" stroke-width="2"><title>Tronco: {conteo_z.get("Tronco",0)}</title></rect>'
+                    f'<rect x="46" y="70" width="24" height="105" rx="10" fill="{c_exs}" fill-opacity="{o_exs}" stroke="{b_exs}" stroke-width="2"><title>Ext. Superiores: {conteo_z.get("Extremidades Superiores",0)}</title></rect>'
+                    f'<rect x="150" y="70" width="24" height="105" rx="10" fill="{c_exs}" fill-opacity="{o_exs}" stroke="{b_exs}" stroke-width="2"><title>Ext. Superiores: {conteo_z.get("Extremidades Superiores",0)}</title></rect>'
+                    f'<rect x="76" y="162" width="68" height="34" rx="10" fill="{c_cad}" fill-opacity="{o_cad}" stroke="{b_cad}" stroke-width="2"><title>Cadera - Ingles: {conteo_z.get("Cadera - Ingles",0)}</title></rect>'
+                    f'<rect x="76" y="200" width="30" height="68" rx="10" fill="{c_mus}" fill-opacity="{o_mus}" stroke="{b_mus}" stroke-width="2"><title>Muslo: {conteo_z.get("Muslo",0)}</title></rect>'
+                    f'<rect x="114" y="200" width="30" height="68" rx="10" fill="{c_mus}" fill-opacity="{o_mus}" stroke="{b_mus}" stroke-width="2"><title>Muslo: {conteo_z.get("Muslo",0)}</title></rect>'
+                    f'<circle cx="91" cy="282" r="12" fill="{c_rod}" fill-opacity="{o_rod}" stroke="{b_rod}" stroke-width="2"><title>Rodilla: {conteo_z.get("Rodilla",0)}</title></circle>'
+                    f'<circle cx="129" cy="282" r="12" fill="{c_rod}" fill-opacity="{o_rod}" stroke="{b_rod}" stroke-width="2"><title>Rodilla: {conteo_z.get("Rodilla",0)}</title></circle>'
+                    f'<rect x="79" y="298" width="24" height="62" rx="8" fill="{c_pie_p}" fill-opacity="{o_pie_p}" stroke="{b_pie_p}" stroke-width="2"><title>Pierna: {conteo_z.get("Pierna",0)}</title></rect>'
+                    f'<rect x="117" y="298" width="24" height="62" rx="8" fill="{c_pie_p}" fill-opacity="{o_pie_p}" stroke="{b_pie_p}" stroke-width="2"><title>Pierna: {conteo_z.get("Pierna",0)}</title></rect>'
+                    f'<circle cx="91" cy="370" r="9" fill="{c_tob}" fill-opacity="{o_tob}" stroke="{b_tob}" stroke-width="2"><title>Tobillo: {conteo_z.get("Tobillo",0)}</title></circle>'
+                    f'<circle cx="129" cy="370" r="9" fill="{c_tob}" fill-opacity="{o_tob}" stroke="{b_tob}" stroke-width="2"><title>Tobillo: {conteo_z.get("Tobillo",0)}</title></circle>'
+                    f'<rect x="72" y="384" width="32" height="16" rx="6" fill="{c_pie}" fill-opacity="{o_pie}" stroke="{b_pie}" stroke-width="2"><title>Pie: {conteo_z.get("Pie",0)}</title></rect>'
+                    f'<rect x="116" y="384" width="32" height="16" rx="6" fill="{c_pie}" fill-opacity="{o_pie}" stroke="{b_pie}" stroke-width="2"><title>Pie: {conteo_z.get("Pie",0)}</title></rect>'
+                    f'</svg>'
+                    f'<div style="display:flex; flex-direction:column; gap:6px; min-width:130px;">'
+                    + "".join([
+                        f'<div style="display:flex; justify-content:space-between; align-items:center; background:#0b0e14; padding:4px 8px; border-radius:6px; border-left:3px solid {color_zona_svg(z_k)[0]};"><span style="font-size:0.72rem; color:#cbd5e1; font-weight:700;">{esc_html(z_k)}</span><span class="font-mono-hud" style="font-size:0.78rem; color:#f8fafc; font-weight:800;">{esc_html(z_v)}</span></div>'
+                        for z_k, z_v in sorted(conteo_z.items(), key=lambda item: item[1], reverse=True)
+                    ])
+                    + f'</div></div>'
+                )
+                st.markdown(svg_body, unsafe_allow_html=True)
+
+            with col_gantt:
+                st.markdown("#### :material/view_timeline: Línea Temporal de Bajas (Gantt)")
+                gantt_rows = []
+                for _, r_l in df_filtrado.iterrows():
+                    f_ini_dt = pd.to_datetime(r_l["id_sesion"])
+                    d_real = max(int(calcular_dias_reales(r_l)), 1)
+                    f_fin_dt = f_ini_dt + pd.Timedelta(days=d_real)
+                    gantt_rows.append({
+                        "Jugador": r_l["jugador"],
+                        "Inicio": f_ini_dt,
+                        "Fin": f_fin_dt,
+                        "Tipo": f"{r_l['tipo']} ({r_l['zona']})",
+                        "Estado": r_l.get("estado", "Activa"),
+                        "Días": d_real,
+                    })
+                df_gantt = pd.DataFrame(gantt_rows)
+                fig_gantt = px.timeline(
+                    df_gantt, x_start="Inicio", x_end="Fin", y="Jugador", color="Estado",
+                    hover_name="Tipo", text="Días",
+                    color_discrete_map={"Activa": "#ef4444", "Recuperado": "#10b981"},
+                )
+                fig_gantt.update_traces(texttemplate="%{text}d", textposition="inside")
+                fig_gantt.update_yaxes(autorange="reversed")
+                fig_gantt.update_layout(height=355, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis_title="")
+                st.plotly_chart(fig_gantt, use_container_width=True)
+
+            st.markdown("---")
+            st.markdown("#### :material/insights: Incidencia y Burden por Zona y Mecanismo")
+
+            df_graf = df_filtrado.copy()
+            df_graf["dias_perdidos"] = df_graf.apply(lambda r: dias_baja_en_mes(r, filtro_mes), axis=1)
+            df_graf["zona_clean"] = df_graf["Zona_Clean"]
+            df_graf["Tipo_Contacto"] = df_graf["Mecanismo_Clean"]
+            df_graf["Mecanismo"] = df_graf["Tipo_Clean"] + " (" + df_graf["Tipo_Contacto"] + ")"
+
+            df_zona_agg = (
+                df_graf.groupby("zona_clean", as_index=False)
+                .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
+            )
+            df_mec_agg = (
+                df_graf.groupby(["Mecanismo", "Tipo_Contacto"], as_index=False)
+                .agg(Incidencia=("jugador", "count"), Burden=("dias_perdidos", "sum"))
+            )
+
+            cg_z1, cg_z2 = st.columns(2)
+            with cg_z1:
+                df_z_inc = df_zona_agg.sort_values("Incidencia", ascending=True)
+                fig_z_inc = px.bar(
+                    df_z_inc, x="Incidencia", y="zona_clean", orientation="h",
+                    text="Incidencia", title="Incidencia por Zona Anatómica (Nº Lesiones)",
+                    color_discrete_sequence=["#C5A059"],
+                )
+                fig_z_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                fig_z_inc.update_layout(
+                    height=300, margin=dict(t=42, b=15, l=10, r=25),
+                    xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(fig_z_inc, use_container_width=True, key="les_bar_zona_inc")
+
+            with cg_z2:
+                df_z_bur = df_zona_agg.sort_values("Burden", ascending=True)
+                fig_z_bur = px.bar(
+                    df_z_bur, x="Burden", y="zona_clean", orientation="h",
+                    text="Burden", title="Burden por Zona Anatómica (Días Perdidos)",
+                    color_discrete_sequence=["#ef4444"],
+                )
+                fig_z_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
+                fig_z_bur.update_layout(
+                    height=300, margin=dict(t=42, b=15, l=10, r=35),
+                    xaxis_title="Días Perdidos", yaxis_title="", showlegend=False,
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(fig_z_bur, use_container_width=True, key="les_bar_zona_bur")
+
+            cg_m1, cg_m2 = st.columns(2)
+            colores_contacto = {"Sin contacto": "#ef4444", "Contacto": "#f59e0b"}
+            with cg_m1:
+                df_m_inc = df_mec_agg.sort_values("Incidencia", ascending=True)
+                fig_m_inc = px.bar(
+                    df_m_inc, x="Incidencia", y="Mecanismo", orientation="h",
+                    color="Tipo_Contacto", color_discrete_map=colores_contacto,
+                    text="Incidencia", title="Incidencia por Mecanismo (Tipo × Contacto)",
+                )
+                fig_m_inc.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                fig_m_inc.update_layout(
+                    height=310, margin=dict(t=42, b=15, l=10, r=25),
+                    xaxis_title="Nº de Lesiones", yaxis_title="", legend_title="",
+                    legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(fig_m_inc, use_container_width=True, key="les_bar_mec_inc")
+
+            with cg_m2:
+                df_m_bur = df_mec_agg.sort_values("Burden", ascending=True)
+                fig_m_bur = px.bar(
+                    df_m_bur, x="Burden", y="Mecanismo", orientation="h",
+                    color="Tipo_Contacto", color_discrete_map=colores_contacto,
+                    text="Burden", title="Burden por Mecanismo (Días Perdidos)",
+                )
+                fig_m_bur.update_traces(texttemplate="%{text:.0f} d", textposition="outside")
+                fig_m_bur.update_layout(
+                    height=310, margin=dict(t=42, b=15, l=10, r=35),
+                    xaxis_title="Días Perdidos", yaxis_title="", legend_title="",
+                    legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="right", x=1),
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(fig_m_bur, use_container_width=True, key="les_bar_mec_bur")
+
+            cg_g1, cg_g2 = st.columns([1.4, 1])
+            with cg_g1:
+                conteo_dur = df_graf["Gravedad"].value_counts().reset_index()
+                conteo_dur.columns = ["Gravedad", "Lesiones"]
+                conteo_dur = conteo_dur.sort_values("Lesiones", ascending=True)
+                fig_dur = px.bar(
+                    conteo_dur, x="Lesiones", y="Gravedad", orientation="h",
+                    text="Lesiones", title="Distribución por Gravedad (Duración)",
+                    color_discrete_sequence=["#8b5cf6"],
+                )
+                fig_dur.update_traces(texttemplate="%{text:.0f}", textposition="outside")
+                fig_dur.update_layout(
+                    height=250, margin=dict(t=42, b=15, l=10, r=25),
+                    xaxis_title="Nº de Lesiones", yaxis_title="", showlegend=False,
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(fig_dur, use_container_width=True, key="les_bar_dur")
+
+            with cg_g2:
+                n_tot_g = max(len(df_graf), 1)
+                n_sin_cont = int((df_graf["Tipo_Contacto"] == "Sin contacto").sum())
+                n_recid = int(df_graf["recidiva"].apply(lambda x: str(x).strip().lower() in ("sí", "si")).sum())
+                n_artif = int(df_graf["cesped"].apply(lambda x: "artificial" in str(x).strip().lower()).sum())
+                n_nat = int(df_graf["cesped"].apply(lambda x: "natural" in str(x).strip().lower()).sum())
+                n_dom = int(df_graf["lateralidad"].apply(lambda x: str(x).strip().lower() == "dominante").sum())
+                st.markdown("##### :material/fact_check: Contexto Epidemiológico")
+                ctx_items = [
+                    ("Sin contacto", f"{n_sin_cont} ({n_sin_cont / n_tot_g * 100:.0f}%)", "#ef4444"),
+                    ("Recidivas", f"{n_recid} ({n_recid / n_tot_g * 100:.0f}%)", "#f59e0b"),
+                    ("Superficie (Nat / Art)", f"{n_nat} / {n_artif}", "#0ea5e9"),
+                    ("Lado Dominante", f"{n_dom} ({n_dom / n_tot_g * 100:.0f}%)", "#C5A059"),
+                ]
+                ctx_html = "".join(
+                    f'<div style="display:flex; justify-content:space-between; align-items:center; background:#111318; border:1px solid #1c1f26; border-left:3px solid {col_c}; border-radius:8px; padding:9px 12px; margin-bottom:8px;">'
+                    f'<span style="color:#cbd5e1; font-size:0.82rem; font-weight:700;">{esc_html(lbl_c)}</span>'
+                    f'<span class="font-mono-hud" style="color:#f8fafc; font-size:0.9rem; font-weight:800;">{esc_html(val_c)}</span>'
+                    f'</div>'
+                    for lbl_c, val_c, col_c in ctx_items
+                )
+                st.markdown(ctx_html, unsafe_allow_html=True)
+
+            st.markdown("---")
+            render_section_header(
+                "Historial Filtrado de Lesiones",
+                icono="bar_chart",
+                subtitulo=f"{len(df_filtrado)} registro(s) acorde(s) a los filtros seleccionados",
+                compact=True,
+            )
+            df_tab_res = df_filtrado.copy()
+            df_tab_res["Días Baja"] = df_tab_res.apply(
+                lambda r: f"{int(calcular_dias_reales(r))} (Activa)" if r.get("estado") == "Activa" else str(int(calcular_dias_reales(r))),
+                axis=1,
+            )
+            cols_res_tab = [
+                c for c in ("id_sesion", "tipo_sesion", "jugador", "Tipo_Clean", "Zona_Clean", "lado", "Mecanismo_Clean", "estado", "Días Baja")
+                if c in df_tab_res.columns
+            ]
+            df_tab_show = df_tab_res[cols_res_tab].sort_values("id_sesion", ascending=False).rename(columns={
+                "id_sesion": "Fecha",
+                "tipo_sesion": "Sesión",
+                "jugador": "Jugador",
+                "Tipo_Clean": "Tipo",
+                "Zona_Clean": "Zona",
+                "lado": "Lado",
+                "Mecanismo_Clean": "Mecanismo",
+                "estado": "Estado",
+            })
+            mostrar_tabla_moderna(df_tab_show.fillna("-").style.hide(axis="index"))
 
     with tab_gest_med:
         st.markdown("#### :material/medical_services: Gestor de Altas Médicas")
