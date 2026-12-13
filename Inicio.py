@@ -1171,6 +1171,7 @@ if st.session_state.get("equipo_seleccionado", False):
         plantilla=st.session_state.plantilla,
         fecha_ref=hoy_dt,
         rol_objetivo=rol_micro_sel,
+        config_mapeo=st.session_state.get("config_mapeo"),
     )
 
     if prog_micro.get("tiene_datos") and prog_micro.get("metricas"):

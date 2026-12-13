@@ -1,5 +1,12 @@
+import pandas as pd
 import streamlit as st
 from database.db_manager import guardar_datos
+from utils.load_engine import (
+    ORDEN_BAREMOS_XMD,
+    get_default_baremos_xmd,
+    guardar_baremos_en_config_mapeo,
+    obtener_baremos_xmd,
+)
 from utils.math_helpers import get_base64_of_bin_file, get_default_config_mapeo
 
 def render_panel_principal():
@@ -121,7 +128,8 @@ def render_panel_principal():
                 btn_mapeo = st.form_submit_button(":material/save: Guardar Mapeo", use_container_width=True)
                 
                 if btn_mapeo:
-                    st.session_state.config_mapeo = {
+                    nuevo_mapeo = dict(st.session_state.get("config_mapeo") or {})
+                    nuevo_mapeo.update({
                         "wellness": {
                             "nombre": n_w_nombre.strip(), "fecha": n_w_fecha.strip(),
                             "tqr": n_tqr.strip(), "fatiga": n_fatiga.strip(), "sueno": n_sueno.strip(),
@@ -140,7 +148,8 @@ def render_panel_principal():
                             "r_0_7": n_r0_7.strip(), "r_7_14": n_r7_14.strip(), "r_14_21": n_r14_21.strip(),
                             "r_21_24": n_r21_24.strip(), "r_24_27": n_r24_27.strip(), "r_27_30": n_r27_30.strip(), "r_30_45": n_r30_45.strip()
                         }
-                    }
+                    })
+                    st.session_state.config_mapeo = nuevo_mapeo
                     guardar_datos(modulo="configuracion")
                     st.success(":material/check_circle: Mapeo actualizado.")
                     st.rerun()
@@ -183,6 +192,89 @@ def render_panel_principal():
                         st.error("No se actualizaron sesiones.")
                         if errores:
                             for e in errores[:5]: st.write(e)
+
+    # --- OBJETIVOS DE CARGA (% PARTIDO 90' POR MD) ---
+    st.markdown("---")
+    st.markdown("#### :material/tune: Objetivos de Carga (% Partido 90' por MD)")
+    with st.expander(":material/track_changes: Configurar horquillas mín-máx (% Partido 90')", expanded=True):
+        st.caption(
+            "Define los rangos objetivo de cada Match Day y del acumulado semanal frente a la referencia individual de partido (90'). "
+            "Se guardan en la configuración del equipo y actualizan automáticamente Informe de Sesión, Microciclo Vivo e Inicio."
+        )
+        baremos_act = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
+        filas_bar = []
+        claves_bar = []
+        for md_key, md_lbl in ORDEN_BAREMOS_XMD:
+            b_md = baremos_act.get(md_key, {})
+            claves_bar.append(md_key)
+            filas_bar.append({
+                "Contexto / MD": md_lbl,
+                "TD Mín (%)": int(b_md.get("TD", [0, 0])[0]),
+                "TD Máx (%)": int(b_md.get("TD", [0, 0])[1]),
+                "HSR Mín (%)": int(b_md.get("HSR", [0, 0])[0]),
+                "HSR Máx (%)": int(b_md.get("HSR", [0, 0])[1]),
+                "Sprint Mín (%)": int(b_md.get("SPRINT", [0, 0])[0]),
+                "Sprint Máx (%)": int(b_md.get("SPRINT", [0, 0])[1]),
+                "ACC+DCC Mín (%)": int(b_md.get("ACC_DCC", [0, 0])[0]),
+                "ACC+DCC Máx (%)": int(b_md.get("ACC_DCC", [0, 0])[1]),
+            })
+        df_bar_edit = pd.DataFrame(filas_bar)
+        col_cfg_num = st.column_config.NumberColumn(min_value=0, max_value=400, step=5, format="%d%%")
+        df_bar_res = st.data_editor(
+            df_bar_edit,
+            hide_index=True,
+            disabled=["Contexto / MD"],
+            use_container_width=True,
+            key="editor_baremos_xmd",
+            column_config={
+                "TD Mín (%)": col_cfg_num,
+                "TD Máx (%)": col_cfg_num,
+                "HSR Mín (%)": col_cfg_num,
+                "HSR Máx (%)": col_cfg_num,
+                "Sprint Mín (%)": col_cfg_num,
+                "Sprint Máx (%)": col_cfg_num,
+                "ACC+DCC Mín (%)": col_cfg_num,
+                "ACC+DCC Máx (%)": col_cfg_num,
+            },
+        )
+
+        cb1, cb2 = st.columns(2)
+        if cb1.button(":material/save: Guardar baremos", type="primary", use_container_width=True, key="btn_save_baremos_xmd"):
+            nuevos_baremos = {}
+            errores_bar = []
+            pares_cols = (
+                ("TD", "TD Mín (%)", "TD Máx (%)"),
+                ("HSR", "HSR Mín (%)", "HSR Máx (%)"),
+                ("SPRINT", "Sprint Mín (%)", "Sprint Máx (%)"),
+                ("ACC_DCC", "ACC+DCC Mín (%)", "ACC+DCC Máx (%)"),
+            )
+            for idx_r, md_key in enumerate(claves_bar):
+                fila_ed = df_bar_res.iloc[idx_r]
+                lbl_ctx = str(fila_ed["Contexto / MD"])
+                nuevos_baremos[md_key] = {}
+                for m_k, c_min, c_max in pares_cols:
+                    v_min = int(round(float(fila_ed[c_min])))
+                    v_max = int(round(float(fila_ed[c_max])))
+                    if v_min > v_max:
+                        errores_bar.append(f"{lbl_ctx} ({m_k}): el mínimo ({v_min}%) no puede superar al máximo ({v_max}%).")
+                    nuevos_baremos[md_key][m_k] = [v_min, v_max]
+            if errores_bar:
+                st.warning("Revisa los rangos antes de guardar:\n- " + "\n- ".join(errores_bar))
+            else:
+                st.session_state.config_mapeo = guardar_baremos_en_config_mapeo(
+                    st.session_state.get("config_mapeo"), nuevos_baremos
+                )
+                guardar_datos(modulo="configuracion")
+                st.success(":material/check_circle: Baremos de % de partido (90') guardados correctamente.")
+                st.rerun()
+
+        if cb2.button(":material/restart_alt: Restaurar baremos científicos", use_container_width=True, key="btn_reset_baremos_xmd"):
+            st.session_state.config_mapeo = guardar_baremos_en_config_mapeo(
+                st.session_state.get("config_mapeo"), get_default_baremos_xmd()
+            )
+            guardar_datos(modulo="configuracion")
+            st.success(":material/check_circle: Baremos científicos restaurados.")
+            st.rerun()
 
     # --- ZONA DE PELIGRO (No abarca el ancho total) ---
     st.markdown("---")

@@ -1,3 +1,4 @@
+import copy
 import re
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -2001,6 +2002,380 @@ def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=Non
     }
 
 
+BAREMOS_KEY_CONFIG_MAPEO = "_baremos_xmd"
+
+ORDEN_BAREMOS_XMD = (
+    ("MD+1", "MD+1 (Recuperación)"),
+    ("MD+1C", "MD+1C (Compensación suplentes)"),
+    ("MD+2", "MD+2"),
+    ("MD-5", "MD-5"),
+    ("MD-4", "MD-4 (Tensión)"),
+    ("MD-3", "MD-3 (Extensivo)"),
+    ("MD-2", "MD-2 (Velocidad/Táctico)"),
+    ("MD-1", "MD-1 (Activación)"),
+    ("SEMANAL", "Acumulado Semanal (solo entrenos)"),
+)
+
+DEFAULT_BAREMOS_XMD = {
+    "MD+1": {"TD": [20, 35], "HSR": [5, 15], "SPRINT": [0, 10], "ACC_DCC": [20, 35]},
+    "MD+1C": {"TD": [40, 60], "HSR": [40, 60], "SPRINT": [30, 50], "ACC_DCC": [40, 60]},
+    "MD+2": {"TD": [30, 45], "HSR": [15, 30], "SPRINT": [5, 20], "ACC_DCC": [30, 45]},
+    "MD-5": {"TD": [40, 55], "HSR": [20, 35], "SPRINT": [10, 25], "ACC_DCC": [45, 65]},
+    "MD-4": {"TD": [40, 55], "HSR": [15, 30], "SPRINT": [0, 15], "ACC_DCC": [60, 90]},
+    "MD-3": {"TD": [55, 70], "HSR": [40, 70], "SPRINT": [40, 80], "ACC_DCC": [40, 60]},
+    "MD-2": {"TD": [35, 45], "HSR": [15, 30], "SPRINT": [15, 30], "ACC_DCC": [30, 50]},
+    "MD-1": {"TD": [25, 35], "HSR": [10, 20], "SPRINT": [0, 15], "ACC_DCC": [25, 40]},
+    "SEMANAL": {"TD": [150, 220], "HSR": [80, 130], "SPRINT": [40, 110], "ACC_DCC": [160, 250]},
+}
+
+METRICAS_BAREMO_KEYS = ("TD", "HSR", "SPRINT", "ACC_DCC")
+
+
+def get_default_baremos_xmd():
+    """Devuelve una copia independiente de los baremos científicos por defecto (% partido 90')."""
+    return copy.deepcopy(DEFAULT_BAREMOS_XMD)
+
+
+def normalizar_md_baremo(md_str):
+    """Normaliza la etiqueta de sesión/MD a una clave válida de DEFAULT_BAREMOS_XMD."""
+    raw = str(md_str or "").strip().upper().replace(" ", "")
+    if raw in DEFAULT_BAREMOS_XMD and raw != "SEMANAL":
+        return raw
+    if raw in ("POST-PARTIDO", "POSTPARTIDO", "COMPENSACION", "COMPENSACIÓN", "MD+1C"):
+        return "MD+1C"
+    if raw in ("MD-6", "TD", ""):
+        return "MD-5"
+    return "MD-5"
+
+
+def _sanitizar_baremos_dict(raw_baremos):
+    """Fusiona baremos personalizados con los valores por defecto asegurando pares [min, max] válidos."""
+    limpio = get_default_baremos_xmd()
+    if not isinstance(raw_baremos, dict):
+        return limpio
+
+    for md_key, def_metrics in limpio.items():
+        usr_md = raw_baremos.get(md_key)
+        if not isinstance(usr_md, dict):
+            continue
+        for met_key, def_rng in def_metrics.items():
+            usr_rng = usr_md.get(met_key)
+            if isinstance(usr_rng, (list, tuple)) and len(usr_rng) >= 2:
+                lo = max(0, int(round(safe_float(usr_rng[0]))))
+                hi = max(lo, int(round(safe_float(usr_rng[1]))))
+                limpio[md_key][met_key] = [lo, hi]
+            else:
+                limpio[md_key][met_key] = list(def_rng)
+    return limpio
+
+
+def obtener_baremos_xmd(config_mapeo=None):
+    """Lee los baremos configurables desde config_mapeo['_baremos_xmd'] con fallback científico."""
+    cfg = config_mapeo
+    if cfg is None:
+        try:
+            import streamlit as st
+            cfg = st.session_state.get("config_mapeo", {})
+        except Exception:
+            cfg = {}
+    if not isinstance(cfg, dict):
+        return get_default_baremos_xmd()
+    return _sanitizar_baremos_dict(cfg.get(BAREMOS_KEY_CONFIG_MAPEO))
+
+
+def guardar_baremos_en_config_mapeo(config_mapeo, baremos):
+    """Devuelve una copia de config_mapeo preservando sus claves previas y actualizando _baremos_xmd."""
+    base = copy.deepcopy(config_mapeo) if isinstance(config_mapeo, dict) else {}
+    base[BAREMOS_KEY_CONFIG_MAPEO] = _sanitizar_baremos_dict(baremos)
+    return base
+
+
+def evaluar_estado_baremo_pct(pct, min_pct, max_pct):
+    """Clasifica un porcentaje de partido 90' frente a su horquilla objetivo."""
+    val = safe_float(pct)
+    lo = safe_float(min_pct)
+    hi = safe_float(max_pct)
+    if val <= 0.0 and lo > 0.0:
+        return "sin_dato"
+    if val < lo:
+        return "bajo"
+    if val <= hi:
+        return "optimo"
+    return "alto"
+
+
+def _to_date_safe(val):
+    if isinstance(val, date) and not isinstance(val, datetime):
+        return val
+    if val is None:
+        return date.today()
+    return pd.to_datetime(val).date()
+
+
+def calcular_auto_md_semana(lunes_dt, tipos_dia, fechas_partidos_existentes=None):
+    """
+    Calcula automáticamente el Match Day (MD) de los 7 días de una semana (lunes a domingo)
+    considerando los partidos planificados en la semana y los partidos previos/posteriores existentes.
+    """
+    lunes_d = _to_date_safe(lunes_dt)
+    domingo_d = lunes_d + timedelta(days=6)
+
+    partidos_set = set()
+    for f_raw in (fechas_partidos_existentes or []):
+        if not f_raw:
+            continue
+        try:
+            f_d = _to_date_safe(str(f_raw)[:10])
+        except Exception:
+            continue
+        if f_d < lunes_d or f_d > domingo_d:
+            partidos_set.add(f_d)
+
+    tipos_norm = list(tipos_dia or [])
+    while len(tipos_norm) < 7:
+        tipos_norm.append("Descanso")
+
+    for i in range(7):
+        if "partido" in str(tipos_norm[i] or "").lower():
+            partidos_set.add(lunes_d + timedelta(days=i))
+
+    partidos_ord = sorted(partidos_set)
+    resultado = []
+    for i in range(7):
+        tipo_i = str(tipos_norm[i] or "").strip().lower()
+        if tipo_i == "descanso" or not tipo_i:
+            resultado.append("")
+            continue
+        if "partido" in tipo_i:
+            resultado.append("MD")
+            continue
+
+        dia_d = lunes_d + timedelta(days=i)
+        prev_m = max((pm for pm in partidos_ord if pm < dia_d), default=None)
+        next_m = min((nm for nm in partidos_ord if nm > dia_d), default=None)
+        dias_desde = (dia_d - prev_m).days if prev_m is not None else None
+        dias_hasta = (next_m - dia_d).days if next_m is not None else None
+
+        if dias_hasta == 1:
+            resultado.append("MD-1")
+        elif dias_desde == 1:
+            resultado.append("MD+1")
+        elif dias_desde == 2 and (dias_hasta is None or dias_hasta > 2):
+            resultado.append("MD+2")
+        elif dias_hasta is not None:
+            if dias_hasta == 2:
+                resultado.append("MD-2")
+            elif dias_hasta == 3:
+                resultado.append("MD-3")
+            elif dias_hasta == 4:
+                resultado.append("MD-4")
+            elif dias_hasta in (5, 6):
+                resultado.append("MD-5")
+            else:
+                resultado.append("TD")
+        else:
+            resultado.append("TD")
+
+    return resultado
+
+
+def es_microciclo_visible(lunes_dt, hoy=None, tiene_informe=False):
+    """
+    Determina si un microciclo debe mostrarse en Sesiones/Microciclos:
+    los microciclos ya informados son siempre visibles y los planificados aparecen automáticamente el domingo previo.
+    """
+    if tiene_informe:
+        return True
+    lunes_d = _to_date_safe(lunes_dt)
+    hoy_d = _to_date_safe(hoy)
+    return lunes_d <= (hoy_d + timedelta(days=1))
+
+
+def _extraer_metricas_carga_df(df):
+    """Extrae columnas homogéneas TD, HSR, SPRINT, ACC, DCC, ACC_DCC y MIN_EF desde un DataFrame de informes."""
+    out = df.copy()
+    out["TD_VAL"] = _num_series(out, "DIS").clip(lower=0.0)
+
+    hsr_s = _num_series(out, "DIS AI")
+    if "HID >21" in out.columns:
+        h21 = _num_series(out, "HID >21")
+        hsr_s = hsr_s.where(hsr_s > 0, h21)
+    out["HSR_VAL"] = hsr_s.clip(lower=0.0)
+
+    out["SPRINT_VAL"] = extraer_distancia_sprint_df(out).clip(lower=0.0)
+
+    acc_s = _num_series(out, "ACC")
+    if "ACC >3" in out.columns:
+        acc_s = acc_s.where(acc_s > 0, _num_series(out, "ACC >3"))
+    out["ACC_VAL"] = acc_s.clip(lower=0.0)
+
+    dcc_s = _num_series(out, "DCC")
+    if "DCC >3" in out.columns:
+        dcc_s = dcc_s.where(dcc_s > 0, _num_series(out, "DCC >3"))
+    out["DCC_VAL"] = dcc_s.clip(lower=0.0)
+    out["ACC_DCC_VAL"] = (out["ACC_VAL"] + out["DCC_VAL"]).clip(lower=0.0)
+
+    min_gps = _num_series(out, "MIN_GPS")
+    min_rpe = _num_series(out, "MIN")
+    out["MIN_EF"] = np.where(min_gps > 0, min_gps, min_rpe)
+    return out
+
+
+def calcular_referencias_partido_90(
+    df_master,
+    plantilla=None,
+    fecha_hasta=None,
+    max_partidos=5,
+    min_partidos_indiv=3,
+    min_minutos=45.0,
+):
+    """
+    Calcula la referencia individual de partido normalizada a 90' (M_Ref, 90') por jugador
+    promediando los últimos 3-5 partidos representativos escalados a 90', con fallback a la
+    media de su demarcación normalizada a 90' y a la media del equipo.
+    """
+    vacio_ref = {"TD": 0.0, "HSR": 0.0, "SPRINT": 0.0, "ACC": 0.0, "DCC": 0.0, "ACC_DCC": 0.0}
+    res_vacio = {
+        "por_jugador": {},
+        "por_demarcacion": {},
+        "equipo": dict(vacio_ref),
+        "tiene_referencias": False,
+    }
+    if df_master is None or df_master.empty:
+        return res_vacio
+
+    pos_por_jug = {}
+    for p in (plantilla or []):
+        jc = limpiar_nombre(p.get("JUGADOR", ""))
+        if jc:
+            pos_por_jug[jc] = str(p.get("POS", "DEF") or "DEF").upper()
+
+    df = df_master.copy()
+    if "FECHA_STR" not in df.columns:
+        df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    if fecha_hasta is not None:
+        f_lim = str(fecha_hasta)[:10]
+        df = df[df["FECHA_STR"] <= f_lim]
+    if df.empty:
+        return res_vacio
+
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+    df = df[tipo_col.str.contains("Partido", na=False)].copy()
+    if df.empty:
+        return res_vacio
+
+    df = _extraer_metricas_carga_df(df)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    if "POS" in df.columns:
+        df["POS_CLEAN"] = df["POS"].fillna("DEF").astype(str).str.upper()
+    else:
+        df["POS_CLEAN"] = "DEF"
+    df["POS_CLEAN"] = df.apply(lambda r: pos_por_jug.get(r["JUG_CLEAN"], r["POS_CLEAN"]), axis=1)
+
+    df_part = df[(df["TD_VAL"] > 0) & (df["MIN_EF"] > 0) & (df["POS_CLEAN"] != "POR")].copy()
+    if df_part.empty:
+        return res_vacio
+
+    if "GPS_VIRTUAL" in df_part.columns:
+        df_real = df_part[df_part["GPS_VIRTUAL"] != True]
+        if not df_real.empty:
+            df_part = df_real.copy()
+
+    df_part["TD_90"] = (df_part["TD_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["HSR_90"] = (df_part["HSR_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["SPRINT_90"] = (df_part["SPRINT_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["ACC_90"] = (df_part["ACC_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["DCC_90"] = (df_part["DCC_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["ACC_DCC_90"] = (df_part["ACC_DCC_VAL"] / df_part["MIN_EF"]) * 90.0
+
+    cols_90 = {
+        "TD": "TD_90",
+        "HSR": "HSR_90",
+        "SPRINT": "SPRINT_90",
+        "ACC": "ACC_90",
+        "DCC": "DCC_90",
+        "ACC_DCC": "ACC_DCC_90",
+    }
+
+    def _promediar_90(sub_df):
+        if sub_df is None or sub_df.empty:
+            return None
+        res_m = {}
+        for k_m, c_90 in cols_90.items():
+            vals_pos = sub_df[sub_df[c_90] > 0][c_90]
+            res_m[k_m] = float(vals_pos.mean()) if not vals_pos.empty else 0.0
+        return res_m if res_m["TD"] > 0 else None
+
+    df_rep_all = df_part[df_part["MIN_EF"] >= float(min_minutos)].copy()
+    df_dem_src = df_rep_all if not df_rep_all.empty else df_part
+
+    ref_eq = _promediar_90(df_dem_src) or _promediar_90(df_part) or dict(vacio_ref)
+    por_demarcacion = {}
+    for pos_k, df_pos in df_part.groupby("POS_CLEAN"):
+        df_pos_rep = df_pos[df_pos["MIN_EF"] >= float(min_minutos)]
+        df_pos_uso = df_pos_rep if not df_pos_rep.empty else df_pos
+        r_pos = _promediar_90(df_pos_uso)
+        if r_pos:
+            for k_m in cols_90:
+                if r_pos[k_m] <= 0.0:
+                    r_pos[k_m] = ref_eq.get(k_m, 0.0)
+            por_demarcacion[pos_k] = r_pos
+
+    todos_jug_clean = set(df_part["JUG_CLEAN"].unique()) | set(pos_por_jug.keys())
+    por_jugador = {}
+    for jc in todos_jug_clean:
+        if not jc:
+            continue
+        pos_j = pos_por_jug.get(jc, "DEF")
+        if pos_j == "POR":
+            continue
+
+        df_j = df_part[df_part["JUG_CLEAN"] == jc].sort_values("FECHA_STR")
+        df_j_rep = df_j[df_j["MIN_EF"] >= float(min_minutos)].tail(int(max_partidos))
+        n_rep = len(df_j_rep)
+
+        if n_rep >= int(min_partidos_indiv):
+            r_ind = _promediar_90(df_j_rep) or dict(vacio_ref)
+            base_fb = por_demarcacion.get(pos_j, ref_eq)
+            for k_m in cols_90:
+                if r_ind.get(k_m, 0.0) <= 0.0:
+                    r_ind[k_m] = base_fb.get(k_m, 0.0)
+            por_jugador[jc] = {**r_ind, "origen": "individual", "n_partidos": int(n_rep)}
+        elif pos_j in por_demarcacion:
+            por_jugador[jc] = {**por_demarcacion[pos_j], "origen": "demarcacion", "n_partidos": int(n_rep)}
+        elif ref_eq["TD"] > 0:
+            por_jugador[jc] = {**ref_eq, "origen": "equipo", "n_partidos": int(n_rep)}
+        elif not df_j.empty:
+            r_fb = _promediar_90(df_j.tail(int(max_partidos))) or dict(vacio_ref)
+            por_jugador[jc] = {**r_fb, "origen": "parcial", "n_partidos": int(len(df_j))}
+
+    return {
+        "por_jugador": por_jugador,
+        "por_demarcacion": por_demarcacion,
+        "equipo": ref_eq,
+        "tiene_referencias": bool(ref_eq.get("TD", 0.0) > 0.0),
+    }
+
+
+def obtener_ref_partido_jugador_90(refs_90, jugador, pos="DEF"):
+    """Obtiene la referencia 90' de un jugador con fallback automático a demarcación y equipo."""
+    vacio = {"TD": 0.0, "HSR": 0.0, "SPRINT": 0.0, "ACC": 0.0, "DCC": 0.0, "ACC_DCC": 0.0, "origen": "sin_datos", "n_partidos": 0}
+    if not refs_90:
+        return vacio
+    jc = limpiar_nombre(jugador)
+    por_j = refs_90.get("por_jugador", {})
+    if jc in por_j:
+        return por_j[jc]
+    pos_u = str(pos or "DEF").upper()
+    por_d = refs_90.get("por_demarcacion", {})
+    if pos_u in por_d:
+        return {**por_d[pos_u], "origen": "demarcacion", "n_partidos": 0}
+    eq = refs_90.get("equipo", {})
+    if eq and eq.get("TD", 0.0) > 0.0:
+        return {**eq, "origen": "equipo", "n_partidos": 0}
+    return vacio
+
+
 OBJETIVOS_MICROCICLO_90 = (
     {"key": "TD", "titulo": "Distancia Total", "unidad": "km", "obj_min": 150, "obj_max": 220, "icono": "route", "dec": 1},
     {"key": "HSR", "titulo": "Alta Velocidad (HSR)", "unidad": "m", "obj_min": 80, "obj_max": 130, "icono": "speed", "dec": 0},
@@ -2009,50 +2384,13 @@ OBJETIVOS_MICROCICLO_90 = (
 )
 
 
-def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=None, rol_objetivo="Titulares"):
-    """
-    Calcula el acumulado de entrenamiento del microciclo actual frente al % de partido normalizado a 90'
-    para el rol seleccionado ('Titulares' o 'Suplentes'), con fallback a la media de demarcación normalizada a 90'.
-    """
-    fecha_ref_dt = (
-        fecha_ref
-        if isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime)
-        else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
-    )
-    lunes_dt = fecha_ref_dt - timedelta(days=fecha_ref_dt.weekday())
-    domingo_dt = lunes_dt + timedelta(days=6)
-    lunes_str = lunes_dt.strftime("%Y-%m-%d")
-    domingo_str = domingo_dt.strftime("%Y-%m-%d")
-    hoy_str = fecha_ref_dt.strftime("%Y-%m-%d")
-
-    vacio_res = {
-        "tiene_datos": False,
-        "n_jugadores": 0,
-        "origen_rol": "Sin partidos con rol",
-        "uso_fallback_demarcacion": False,
-        "metricas": [],
-    }
-    if df_master is None or df_master.empty:
-        return vacio_res
-
+def _resolver_grupos_rol_microciclo(sesiones, plantilla, lunes_str, domingo_str, fecha_ref_dt):
+    """Clasifica jugadores de campo de la plantilla en Titulares, Suplentes y RTP para un microciclo."""
     disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, [], fecha_ref=fecha_ref_dt)
-    pos_por_jug = {}
-    jugadores_aptos = {}
-    for p in (plantilla or []):
-        nom = p.get("JUGADOR", "")
-        jc = limpiar_nombre(nom)
-        if not jc:
-            continue
-        pos_p = str(p.get("POS", "DEF")).upper()
-        pos_por_jug[jc] = pos_p
-        cat = disp_map.get(jc, {}).get("categoria", "Disponible")
-        if pos_p != "POR" and cat == "Disponible":
-            jugadores_aptos[jc] = nom
-
-    if not jugadores_aptos:
-        return vacio_res
-
-    # Determinar rol Titulares vs Suplentes (prioriza partido del microciclo; fallback al último partido con roles)
+    ses_micro = [
+        s for s in (sesiones or [])
+        if lunes_str <= str(s.get("fecha", ""))[:10] <= domingo_str
+    ]
     ses_partidos = sorted(
         [s for s in (sesiones or []) if "Partido" in str(s.get("tipo", "")) and str(s.get("fecha", ""))[:10] <= domingo_str],
         key=lambda x: str(x.get("fecha", "")),
@@ -2068,101 +2406,108 @@ def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=No
     else:
         partidos_prev = [
             s for s in ses_partidos
-            if str(s.get("fecha", ""))[:10] <= hoy_str
+            if str(s.get("fecha", ""))[:10] <= domingo_str
             and any(v in ("Titular", "Suplente") for v in (s.get("disponibilidad") or {}).values())
         ]
         ses_rol = partidos_prev[-1] if partidos_prev else None
         origen_rol = "Último partido disputado" if ses_rol else "Plantilla de campo (sin roles previos)"
 
-    titulares_set = set()
-    suplentes_set = set()
-    if ses_rol:
-        disp_rol = {limpiar_nombre(k): v for k, v in (ses_rol.get("disponibilidad") or {}).items()}
-        for jc in jugadores_aptos:
+    disp_rol = {limpiar_nombre(k): v for k, v in (ses_rol.get("disponibilidad") or {}).items()} if ses_rol else {}
+    estados_micro_por_jug = {}
+    for s in sorted(ses_micro, key=lambda x: str(x.get("fecha", ""))):
+        for k, v in (s.get("disponibilidad") or {}).items():
+            kc = limpiar_nombre(k)
+            if kc:
+                estados_micro_por_jug.setdefault(kc, []).append(v)
+
+    titulares, suplentes, rtp = set(), set(), set()
+    pos_por_jug, nom_por_jug = {}, {}
+    for p in (plantilla or []):
+        nom = p.get("JUGADOR", "")
+        jc = limpiar_nombre(nom)
+        if not jc:
+            continue
+        pos_p = str(p.get("POS", "DEF") or "DEF").upper()
+        pos_por_jug[jc] = pos_p
+        nom_por_jug[jc] = nom
+        if pos_p == "POR":
+            continue
+
+        ests_sem = estados_micro_por_jug.get(jc, [])
+        cat_act = disp_map.get(jc, {}).get("categoria", "Disponible")
+        if "Readaptación" in ests_sem or (not ests_sem and cat_act == "Readaptación"):
+            rtp.add(jc)
+            continue
+        if cat_act in ("Lesionado", "No disponible") and not any(
+            e in ("Disponible", "Titular", "Suplente", "Recuperación Post-Partido") for e in ests_sem
+        ):
+            continue
+
+        if ses_rol:
             est_r = disp_rol.get(jc, "No convocado")
             if est_r == "Titular":
-                titulares_set.add(jc)
-            elif est_r in ("Suplente", "No convocado"):
-                suplentes_set.add(jc)
-        grupo_clean = titulares_set if rol_objetivo == "Titulares" else suplentes_set
-    else:
-        grupo_clean = set(jugadores_aptos.keys())
+                titulares.add(jc)
+            else:
+                suplentes.add(jc)
+        else:
+            titulares.add(jc)
+            suplentes.add(jc)
 
+    return {
+        "Titulares": titulares,
+        "Suplentes": suplentes,
+        "RTP": rtp,
+        "origen_rol": origen_rol,
+        "pos_por_jug": pos_por_jug,
+        "nom_por_jug": nom_por_jug,
+    }
+
+
+def calcular_progreso_microciclo_90(
+    df_master,
+    sesiones,
+    plantilla,
+    fecha_ref=None,
+    rol_objetivo="Titulares",
+    baremos_xmd=None,
+    config_mapeo=None,
+):
+    """
+    Calcula el acumulado de entrenamiento del microciclo actual frente al % de partido normalizado a 90'
+    para el rol seleccionado ('Titulares' o 'Suplentes'), usando la referencia centralizada M_Ref 90'
+    y los baremos configurables del equipo.
+    """
+    fecha_ref_dt = _to_date_safe(fecha_ref)
+    lunes_dt = fecha_ref_dt - timedelta(days=fecha_ref_dt.weekday())
+    domingo_dt = lunes_dt + timedelta(days=6)
+    lunes_str = lunes_dt.strftime("%Y-%m-%d")
+    domingo_str = domingo_dt.strftime("%Y-%m-%d")
+
+    vacio_res = {
+        "tiene_datos": False,
+        "n_jugadores": 0,
+        "origen_rol": "Sin partidos con rol",
+        "uso_fallback_demarcacion": False,
+        "metricas": [],
+    }
+    if df_master is None or df_master.empty:
+        return vacio_res
+
+    grupos = _resolver_grupos_rol_microciclo(sesiones, plantilla, lunes_str, domingo_str, fecha_ref_dt)
+    origen_rol = grupos["origen_rol"]
+    grupo_clean = grupos["Titulares"] if rol_objetivo == "Titulares" else grupos["Suplentes"]
     if not grupo_clean:
         return {**vacio_res, "origen_rol": origen_rol}
 
-    # Preparar DataFrame maestro con métricas limpias
-    df = df_master.copy()
-    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
-    if "POS" in df.columns:
-        df["POS_CLEAN"] = df["POS"].fillna("DEF").astype(str).str.upper()
-    else:
-        df["POS_CLEAN"] = df["JUG_CLEAN"].map(lambda jc: pos_por_jug.get(jc, "DEF"))
-    df["POS_CLEAN"] = df.apply(lambda r: pos_por_jug.get(r["JUG_CLEAN"], r["POS_CLEAN"]), axis=1)
-
-    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
-    df["TD_VAL"] = _num_series(df, "DIS").clip(lower=0.0)
-    hsr_s = _num_series(df, "DIS AI")
-    if "HID >21" in df.columns:
-        h21 = _num_series(df, "HID >21")
-        hsr_s = hsr_s.where(hsr_s > 0, h21)
-    df["HSR_VAL"] = hsr_s.clip(lower=0.0)
-    df["SPRINT_VAL"] = extraer_distancia_sprint_df(df).clip(lower=0.0)
-    acc_s = _num_series(df, "ACC")
-    if "ACC >3" in df.columns:
-        acc_s = acc_s.where(acc_s > 0, _num_series(df, "ACC >3"))
-    dcc_s = _num_series(df, "DCC")
-    if "DCC >3" in df.columns:
-        dcc_s = dcc_s.where(dcc_s > 0, _num_series(df, "DCC >3"))
-    df["ACC_DCC_VAL"] = (acc_s + dcc_s).clip(lower=0.0)
-
-    min_gps = _num_series(df, "MIN_GPS")
-    min_rpe = _num_series(df, "MIN")
-    df["MIN_EF"] = np.where(min_gps > 0, min_gps, min_rpe)
-
-    # Referencias de partido normalizadas a 90'
-    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
-    df_part = df[
-        tipo_col.str.contains("Partido", na=False)
-        & (df["TD_VAL"] > 0)
-        & (df["MIN_EF"] > 0)
-        & (df["POS_CLEAN"] != "POR")
-    ].copy()
-
-    if df_part.empty:
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+    if not refs_90.get("tiene_referencias"):
         return {**vacio_res, "origen_rol": origen_rol}
 
-    def _calc_ref_90(sub_df):
-        m_tot = float(sub_df["MIN_EF"].sum())
-        if m_tot <= 0:
-            return None
-        return {
-            "TD": (float(sub_df["TD_VAL"].sum()) / m_tot) * 90.0,
-            "HSR": (float(sub_df["HSR_VAL"].sum()) / m_tot) * 90.0,
-            "SPRINT": (float(sub_df["SPRINT_VAL"].sum()) / m_tot) * 90.0,
-            "ACC_DCC": (float(sub_df["ACC_DCC_VAL"].sum()) / m_tot) * 90.0,
-        }
+    df = _extraer_metricas_carga_df(df_master)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
 
-    ref_indiv = {}
-    for jc, df_jp in df_part.groupby("JUG_CLEAN"):
-        df_comp = df_jp[df_jp["MIN_EF"] >= 60.0]
-        if df_comp.empty:
-            df_comp = df_jp[df_jp["MIN_EF"] >= 45.0]
-        if not df_comp.empty:
-            r90 = _calc_ref_90(df_comp)
-            if r90:
-                ref_indiv[jc] = r90
-
-    df_part_45 = df_part[df_part["MIN_EF"] >= 45.0]
-    df_part_dem_src = df_part_45 if not df_part_45.empty else df_part
-    ref_dem = {}
-    for pos_k, df_pp in df_part_dem_src.groupby("POS_CLEAN"):
-        r90 = _calc_ref_90(df_pp)
-        if r90:
-            ref_dem[pos_k] = r90
-    ref_eq = _calc_ref_90(df_part_dem_src) or _calc_ref_90(df_part)
-
-    # Acumulado de entrenamientos del microciclo actual (Lunes a Domingo)
     df_sem_ent = df[
         (df["FECHA_STR"] >= lunes_str)
         & (df["FECHA_STR"] <= domingo_str)
@@ -2170,28 +2515,39 @@ def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=No
         & (df["TD_VAL"] > 0)
         & (df["JUG_CLEAN"].isin(grupo_clean))
     ].copy()
-
     if df_sem_ent.empty:
         return {**vacio_res, "origen_rol": origen_rol}
 
-    acum_jug = df_sem_ent.groupby("JUG_CLEAN")[["TD_VAL", "HSR_VAL", "SPRINT_VAL", "ACC_DCC_VAL"]].sum()
+    df_sem_ent["TD_TOT"] = df_sem_ent["TD_VAL"] + _num_series(df_sem_ent, "COMP_DIS").clip(lower=0.0)
+    df_sem_ent["HSR_TOT"] = df_sem_ent["HSR_VAL"] + _num_series(df_sem_ent, "COMP_DIS_AI").clip(lower=0.0)
+    df_sem_ent["SPRINT_TOT"] = df_sem_ent["SPRINT_VAL"] + _num_series(df_sem_ent, "COMP_SPR").clip(lower=0.0)
+    df_sem_ent["ACC_DCC_TOT"] = (
+        df_sem_ent["ACC_DCC_VAL"]
+        + _num_series(df_sem_ent, "COMP_ACC").clip(lower=0.0)
+        + _num_series(df_sem_ent, "COMP_DCC").clip(lower=0.0)
+    )
+
+    acum_jug = df_sem_ent.groupby("JUG_CLEAN")[["TD_TOT", "HSR_TOT", "SPRINT_TOT", "ACC_DCC_TOT"]].sum()
+    baremos_all = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    baremo_sem = baremos_all.get("SEMANAL", DEFAULT_BAREMOS_XMD["SEMANAL"])
+
     uso_fallback = False
-    col_map = {"TD": "TD_VAL", "HSR": "HSR_VAL", "SPRINT": "SPRINT_VAL", "ACC_DCC": "ACC_DCC_VAL"}
+    col_map = {"TD": "TD_TOT", "HSR": "HSR_TOT", "SPRINT": "SPRINT_TOT", "ACC_DCC": "ACC_DCC_TOT"}
+    pos_por_jug = grupos["pos_por_jug"]
 
     metricas_out = []
     for m_cfg in OBJETIVOS_MICROCICLO_90:
         m_key = m_cfg["key"]
         col_df = col_map[m_key]
+        obj_rng = baremo_sem.get(m_key, [m_cfg["obj_min"], m_cfg["obj_max"]])
         pcts, vals_act, vals_ref = [], [], []
 
         for jc, row_a in acum_jug.iterrows():
             val_a = float(row_a[col_df])
-            r_j = ref_indiv.get(jc)
-            if r_j is None or r_j.get(m_key, 0.0) <= 0.0:
-                pos_j = pos_por_jug.get(jc, "DEF")
-                r_j = ref_dem.get(pos_j, ref_eq)
+            r_j = obtener_ref_partido_jugador_90(refs_90, jc, pos=pos_por_jug.get(jc, "DEF"))
+            if r_j.get("origen") != "individual":
                 uso_fallback = True
-            ref_v = float(r_j.get(m_key, 0.0)) if r_j else 0.0
+            ref_v = float(r_j.get(m_key, 0.0))
             if ref_v > 0.0:
                 pcts.append((val_a / ref_v) * 100.0)
                 vals_act.append(val_a)
@@ -2207,8 +2563,8 @@ def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=No
             "titulo": m_cfg["titulo"],
             "icono": m_cfg["icono"],
             "pct": round(pct_med, 1),
-            "obj_min": m_cfg["obj_min"],
-            "obj_max": m_cfg["obj_max"],
+            "obj_min": int(obj_rng[0]),
+            "obj_max": int(obj_rng[1]),
             "actual_txt": f"{act_med:.{dec}f} {unidad}",
             "ref_txt": f"{ref_med:.{dec}f} {unidad}" if ref_med > 0 else "S/D",
         })
@@ -2219,4 +2575,125 @@ def calcular_progreso_microciclo_90(df_master, sesiones, plantilla, fecha_ref=No
         "origen_rol": origen_rol,
         "uso_fallback_demarcacion": uso_fallback,
         "metricas": metricas_out,
+    }
+
+
+def calcular_microciclo_vivo_90(
+    df_master,
+    sesiones,
+    plantilla,
+    lunes_dt,
+    domingo_dt,
+    baremos_xmd=None,
+    config_mapeo=None,
+):
+    """
+    Calcula el bloque 'Microciclo Vivo (% Partido 90')' agrupado en Titulares, Suplentes y RTP,
+    incluyendo cumplimiento semanal de TD, HSR, Sprint, ACC+DCC y exposición >90% VMax.
+    """
+    lunes_d = _to_date_safe(lunes_dt)
+    domingo_d = _to_date_safe(domingo_dt)
+    lunes_str = lunes_d.strftime("%Y-%m-%d")
+    domingo_str = domingo_d.strftime("%Y-%m-%d")
+
+    baremos_all = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    baremo_sem = baremos_all.get("SEMANAL", DEFAULT_BAREMOS_XMD["SEMANAL"])
+    vacio = {
+        "grupos": {"Titulares": [], "Suplentes": [], "RTP": []},
+        "baremo_sem": baremo_sem,
+        "origen_rol": "Sin datos",
+        "tiene_datos": False,
+    }
+    if df_master is None or df_master.empty:
+        return vacio
+
+    grupos = _resolver_grupos_rol_microciclo(sesiones, plantilla, lunes_str, domingo_str, domingo_d)
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+
+    df = _extraer_metricas_carga_df(df_master)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    df["VMAX_VAL"] = _num_series(df, "VMAX")
+    if "V_Max" in df.columns:
+        df["VMAX_VAL"] = df["VMAX_VAL"].where(df["VMAX_VAL"] > 0, _num_series(df, "V_Max"))
+
+    df_real_all = df[df["FECHA_STR"] <= domingo_str].copy()
+    if "GPS_VIRTUAL" in df_real_all.columns:
+        df_real_all = df_real_all[df_real_all["GPS_VIRTUAL"] != True]
+    vmax_hist_map = df_real_all[df_real_all["VMAX_VAL"] > 0].groupby("JUG_CLEAN")["VMAX_VAL"].max().to_dict()
+
+    df_sem_real = df_real_all[(df_real_all["FECHA_STR"] >= lunes_str) & (df_real_all["FECHA_STR"] <= domingo_str)]
+    vmax_sem_map = df_sem_real[df_sem_real["VMAX_VAL"] > 0].groupby("JUG_CLEAN")["VMAX_VAL"].max().to_dict()
+
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+    df_sem_ent = df[
+        (df["FECHA_STR"] >= lunes_str)
+        & (df["FECHA_STR"] <= domingo_str)
+        & (~tipo_col.str.contains("Partido", na=False))
+        & (df["TD_VAL"] > 0)
+    ].copy()
+    if df_sem_ent.empty:
+        return {**vacio, "origen_rol": grupos["origen_rol"]}
+
+    df_sem_ent["TD_TOT"] = df_sem_ent["TD_VAL"] + _num_series(df_sem_ent, "COMP_DIS").clip(lower=0.0)
+    df_sem_ent["HSR_TOT"] = df_sem_ent["HSR_VAL"] + _num_series(df_sem_ent, "COMP_DIS_AI").clip(lower=0.0)
+    df_sem_ent["SPRINT_TOT"] = df_sem_ent["SPRINT_VAL"] + _num_series(df_sem_ent, "COMP_SPR").clip(lower=0.0)
+    df_sem_ent["ACC_DCC_TOT"] = (
+        df_sem_ent["ACC_DCC_VAL"]
+        + _num_series(df_sem_ent, "COMP_ACC").clip(lower=0.0)
+        + _num_series(df_sem_ent, "COMP_DCC").clip(lower=0.0)
+    )
+    acum_jug = df_sem_ent.groupby("JUG_CLEAN")[["TD_TOT", "HSR_TOT", "SPRINT_TOT", "ACC_DCC_TOT"]].sum()
+    ses_count = df_sem_ent.groupby("JUG_CLEAN")["FECHA_STR"].nunique().to_dict()
+
+    grupos_out = {"Titulares": [], "Suplentes": [], "RTP": []}
+    pos_por_jug = grupos["pos_por_jug"]
+    nom_por_jug = grupos["nom_por_jug"]
+
+    for grupo_nombre in ("Titulares", "Suplentes", "RTP"):
+        for jc in sorted(grupos[grupo_nombre]):
+            if jc not in acum_jug.index:
+                continue
+            row_a = acum_jug.loc[jc]
+            pos_j = pos_por_jug.get(jc, "DEF")
+            r_j = obtener_ref_partido_jugador_90(refs_90, jc, pos=pos_j)
+
+            td_val = float(row_a["TD_TOT"])
+            hsr_val = float(row_a["HSR_TOT"])
+            spr_val = float(row_a["SPRINT_TOT"])
+            mec_val = float(row_a["ACC_DCC_TOT"])
+
+            pct_td = (td_val / r_j["TD"] * 100.0) if r_j.get("TD", 0.0) > 0 else 0.0
+            pct_hsr = (hsr_val / r_j["HSR"] * 100.0) if r_j.get("HSR", 0.0) > 0 else 0.0
+            pct_spr = (spr_val / r_j["SPRINT"] * 100.0) if r_j.get("SPRINT", 0.0) > 0 else 0.0
+            pct_mec = (mec_val / r_j["ACC_DCC"] * 100.0) if r_j.get("ACC_DCC", 0.0) > 0 else 0.0
+
+            v_hist = float(vmax_hist_map.get(jc, 0.0))
+            v_sem = float(vmax_sem_map.get(jc, 0.0))
+            pct_vmax = (v_sem / v_hist * 100.0) if v_hist > 20.0 and v_sem > 0.0 else 0.0
+            cumple_vmax = pct_vmax >= 90.0
+
+            grupos_out[grupo_nombre].append({
+                "JUGADOR": nom_por_jug.get(jc, jc),
+                "POS": pos_j,
+                "Sesiones": int(ses_count.get(jc, 0)),
+                "TD (km)": round(td_val, 2),
+                "% TD 90'": round(pct_td, 1),
+                "HSR (m)": round(hsr_val, 0),
+                "% HSR 90'": round(pct_hsr, 1),
+                "Sprint (m)": round(spr_val, 0),
+                "% Sprint 90'": round(pct_spr, 1),
+                "ACC+DCC": round(mec_val, 0),
+                "% ACC+DCC 90'": round(pct_mec, 1),
+                "% VMax Sem": round(pct_vmax, 1),
+                ">90% VMax": "Sí" if cumple_vmax else ("S/D" if v_hist <= 20.0 else "No"),
+                "Ref. 90'": r_j.get("origen", "sin_datos").capitalize(),
+            })
+
+    tiene_datos = any(len(v) > 0 for v in grupos_out.values())
+    return {
+        "grupos": grupos_out,
+        "baremo_sem": baremo_sem,
+        "origen_rol": grupos["origen_rol"],
+        "tiene_datos": tiene_datos,
     }

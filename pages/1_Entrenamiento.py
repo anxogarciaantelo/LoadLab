@@ -14,20 +14,28 @@ from utils.load_engine import (
     ACWR_DANGER,
     ACWR_LOW,
     ACWR_SWEET_MAX,
+    calcular_auto_md_semana,
     calcular_eficiencia_media_df,
+    calcular_microciclo_vivo_90,
     calcular_monotonia_7d,
     calcular_readiness_df,
+    calcular_referencias_partido_90,
     calcular_zscore_wellness,
     calcular_zscores_eficiencia,
     color_ratio_ac,
     color_readiness,
+    es_microciclo_visible,
     evaluar_alertas_carga,
     evaluar_alertas_eficiencia,
     evaluar_alertas_readiness,
+    evaluar_estado_baremo_pct,
     extraer_distancia_sprint_df,
     limpiar_nombre,
+    normalizar_md_baremo,
+    obtener_baremos_xmd,
     obtener_estado_simulador_ewma,
     obtener_ewma_fecha,
+    obtener_ref_partido_jugador_90,
     proyectar_sesion_ewma,
     safe_float,
 )
@@ -92,8 +100,9 @@ vistas_ent = [
     ":material/sync: Microciclos",
     ":material/list_alt: Sesiones",
     ":material/science: Simulador de Carga",
-    ":material/add_circle: Añadir Sesión",
 ]
+if st.session_state.get("ent_vista_selector") not in vistas_ent:
+    st.session_state["ent_vista_selector"] = vistas_ent[0]
 vista_ent_sel = st.segmented_control(
     "Sección de Entrenamiento",
     vistas_ent,
@@ -209,6 +218,445 @@ if vista_ent_sel == vistas_ent[0]:
         st.markdown(html_cal, unsafe_allow_html=True)
 
     _render_calendario_entreno_fragment()
+
+    st.markdown("---")
+    with st.expander(":material/date_range: Planificar semana (Auto-MD)", expanded=False):
+        st.caption(
+            "Planifica de lunes a domingo con cálculo automático del Match Day según los partidos de la semana "
+            "y el último partido registrado. Puedes ajustar manualmente cualquier MD antes de confirmar."
+        )
+        hoy_plan = date.today()
+        if "plan_sem_fecha_ref" not in st.session_state:
+            st.session_state["plan_sem_fecha_ref"] = hoy_plan
+
+        c_ps1, c_ps2, c_ps3 = st.columns([2.0, 1.0, 1.0])
+        if c_ps2.button(":material/today: Semana actual", use_container_width=True, key="btn_plan_sem_actual"):
+            st.session_state["plan_sem_fecha_ref"] = hoy_plan
+            st.rerun()
+        if c_ps3.button(":material/event_upcoming: Próxima semana", use_container_width=True, key="btn_plan_sem_prox"):
+            st.session_state["plan_sem_fecha_ref"] = hoy_plan + timedelta(days=7)
+            st.rerun()
+        fecha_ref_plan = c_ps1.date_input(
+            "Semana a planificar (selecciona cualquier día de la semana):",
+            key="plan_sem_fecha_ref",
+        )
+
+        lunes_plan = fecha_ref_plan - timedelta(days=fecha_ref_plan.weekday())
+        domingo_plan = lunes_plan + timedelta(days=6)
+        lunes_plan_str = lunes_plan.strftime("%Y-%m-%d")
+        st.caption(
+            f"Microciclo seleccionado: **Lunes {lunes_plan.strftime('%d/%m/%Y')}** – **Domingo {domingo_plan.strftime('%d/%m/%Y')}**"
+        )
+
+        dias_sem_plan = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+        mds_plan_opts = ["MD+1", "MD+1C", "MD+2", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD", "MD-6", "Post-Partido"]
+        tipos_plan_opts = ["Entrenamiento", "Partido Oficial", "Partido Amistoso", "Descanso"]
+
+        ses_por_fecha_plan = {}
+        fechas_partidos_plan = []
+        for s_ex in st.session_state.sesiones:
+            f_ex = str(s_ex.get("fecha", ""))[:10]
+            ses_por_fecha_plan.setdefault(f_ex, []).append(s_ex)
+            if "Partido" in str(s_ex.get("tipo", "")):
+                fechas_partidos_plan.append(f_ex)
+
+        tipos_actuales_plan = []
+        for i_d in range(7):
+            d_obj = lunes_plan + timedelta(days=i_d)
+            d_str = d_obj.strftime("%Y-%m-%d")
+            k_tipo = f"plan_tipo_{lunes_plan_str}_{i_d}"
+            if k_tipo not in st.session_state:
+                ses_ex_d = ses_por_fecha_plan.get(d_str, [])
+                if ses_ex_d:
+                    if any(sx.get("tipo") == "Partido Oficial" for sx in ses_ex_d):
+                        def_t = "Partido Oficial"
+                    elif any(sx.get("tipo") == "Partido Amistoso" for sx in ses_ex_d):
+                        def_t = "Partido Amistoso"
+                    else:
+                        def_t = "Entrenamiento"
+                else:
+                    def_t = "Descanso" if i_d == 0 else ("Partido Oficial" if i_d == 6 else "Entrenamiento")
+                st.session_state[k_tipo] = def_t
+            tipos_actuales_plan.append(st.session_state[k_tipo])
+
+        auto_mds_plan = calcular_auto_md_semana(lunes_plan, tipos_actuales_plan, fechas_partidos_plan)
+        sig_plan = (lunes_plan_str, tuple(tipos_actuales_plan))
+        if st.session_state.get("_plan_sem_last_sig") != sig_plan:
+            for i_d in range(7):
+                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
+                st.session_state[f"plan_md_{lunes_plan_str}_{i_d}"] = md_auto
+                st.session_state[f"plan_md2_{lunes_plan_str}_{i_d}"] = "MD+1C" if md_auto == "MD+1" else md_auto
+            st.session_state["_plan_sem_last_sig"] = sig_plan
+
+        for i_d in range(7):
+            k_md = f"plan_md_{lunes_plan_str}_{i_d}"
+            k_md2 = f"plan_md2_{lunes_plan_str}_{i_d}"
+            if k_md not in st.session_state:
+                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
+                st.session_state[k_md] = md_auto
+            if k_md2 not in st.session_state:
+                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
+                st.session_state[k_md2] = "MD+1C" if md_auto == "MD+1" else md_auto
+
+        # Vista previa horizontal en tiempo real de los 7 días y su etiqueta MD
+        html_prev = "<div style='display:grid; grid-template-columns:repeat(7,1fr); gap:6px; margin:8px 0 14px 0;'>"
+        for i_d in range(7):
+            d_obj = lunes_plan + timedelta(days=i_d)
+            t_cur = tipos_actuales_plan[i_d]
+            if t_cur == "Descanso":
+                chip_txt, chip_col = "Descanso", "#475569"
+            elif "Partido" in t_cur:
+                riv_cur = str(st.session_state.get(f"plan_rival_{lunes_plan_str}_{i_d}", "") or "").strip()
+                chip_txt = f"MD · {riv_cur}" if riv_cur else "MD (Partido)"
+                chip_col = "#dc2626"
+            else:
+                md_cur = st.session_state.get(f"plan_md_{lunes_plan_str}_{i_d}", auto_mds_plan[i_d])
+                dob_cur = st.session_state.get(f"plan_doble_{lunes_plan_str}_{i_d}", False)
+                md2_cur = st.session_state.get(f"plan_md2_{lunes_plan_str}_{i_d}", md_cur)
+                chip_txt = f"{md_cur} / {md2_cur}" if dob_cur else md_cur
+                chip_col = "#10b981"
+            html_prev += (
+                f"<div style='background:#111318; border:1px solid rgba(255,255,255,0.08); border-top:3px solid {chip_col}; "
+                f"border-radius:8px; padding:6px 4px; text-align:center;'>"
+                f"<div style='font-size:0.65rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>{dias_sem_plan[i_d][:3]} {d_obj.strftime('%d/%m')}</div>"
+                f"<div style='font-size:0.74rem; color:#f8fafc; font-weight:800; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{esc_html(chip_txt)}</div>"
+                f"</div>"
+            )
+        html_prev += "</div>"
+        st.markdown(html_prev, unsafe_allow_html=True)
+
+        def _render_dia_planificador(col_target, idx_dia):
+            d_obj = lunes_plan + timedelta(days=idx_dia)
+            d_str = d_obj.strftime("%Y-%m-%d")
+            ses_ex_d = ses_por_fecha_plan.get(d_str, [])
+            with col_target:
+                with st.container(border=True):
+                    hdr_txt = f"**{dias_sem_plan[idx_dia]}** · {d_obj.strftime('%d/%m')}"
+                    if ses_ex_d:
+                        hdr_txt += f" · _{len(ses_ex_d)} existente(s)_"
+                    st.markdown(hdr_txt)
+                    t_sel = st.selectbox(
+                        "Tipo:",
+                        tipos_plan_opts,
+                        key=f"plan_tipo_{lunes_plan_str}_{idx_dia}",
+                    )
+                    if t_sel == "Entrenamiento":
+                        st.selectbox(
+                            "Match Day (auto-MD editable):",
+                            mds_plan_opts,
+                            key=f"plan_md_{lunes_plan_str}_{idx_dia}",
+                        )
+                        doble_on = st.checkbox("Doble sesión", key=f"plan_doble_{lunes_plan_str}_{idx_dia}")
+                        if doble_on:
+                            st.selectbox(
+                                "MD 2ª sesión (Tarde):",
+                                mds_plan_opts,
+                                key=f"plan_md2_{lunes_plan_str}_{idx_dia}",
+                            )
+                    elif "Partido" in t_sel:
+                        st.text_input(
+                            "Rival:",
+                            key=f"plan_rival_{lunes_plan_str}_{idx_dia}",
+                            placeholder="Nombre del rival",
+                        )
+                        if t_sel == "Partido Oficial":
+                            st.selectbox(
+                                "Competición:",
+                                ["Liga", "Copa"],
+                                key=f"plan_comp_{lunes_plan_str}_{idx_dia}",
+                            )
+                        st.radio(
+                            "Condición:",
+                            ["Casa", "Fuera"],
+                            horizontal=True,
+                            key=f"plan_cond_{lunes_plan_str}_{idx_dia}",
+                        )
+
+        cols_p1 = st.columns(4)
+        for i_d in range(4):
+            _render_dia_planificador(cols_p1[i_d], i_d)
+
+        cols_p2 = st.columns(3)
+        for i_d in range(4, 7):
+            _render_dia_planificador(cols_p2[i_d - 4], i_d)
+
+        if st.button(":material/event_available: Crear sesiones de la semana", type="primary", use_container_width=True, key=f"btn_crear_sem_{lunes_plan_str}"):
+            ses_a_crear = []
+            omitidas_dup = 0
+            rivales_db_p = st.session_state.get("rivales_guardados", {})
+            ciudad_local_p = st.session_state.get("ubicacion_local", "")
+
+            for i_d in range(7):
+                d_obj = lunes_plan + timedelta(days=i_d)
+                d_str = d_obj.strftime("%Y-%m-%d")
+                t_sel = st.session_state.get(f"plan_tipo_{lunes_plan_str}_{i_d}", "Descanso")
+                if t_sel == "Descanso":
+                    continue
+
+                ses_ex_d = [s for s in st.session_state.sesiones if str(s.get("fecha", ""))[:10] == d_str]
+                if t_sel == "Entrenamiento":
+                    md_1 = st.session_state.get(f"plan_md_{lunes_plan_str}_{i_d}", "TD")
+                    doble_on = bool(st.session_state.get(f"plan_doble_{lunes_plan_str}_{i_d}", False))
+                    turnos_ex = {
+                        str(s.get("competicion") or "").strip()
+                        for s in ses_ex_d
+                        if s.get("tipo") == "Entrenamiento"
+                    }
+                    if not doble_on:
+                        if ses_ex_d and any(s.get("tipo") == "Entrenamiento" for s in ses_ex_d) and "" in turnos_ex:
+                            omitidas_dup += 1
+                        elif any(s.get("tipo") == "Entrenamiento" and str(s.get("descripcion") or "").strip() == md_1 and str(s.get("competicion") or "").strip() == "" for s in ses_ex_d):
+                            omitidas_dup += 1
+                        else:
+                            ses_a_crear.append({
+                                "fecha": d_str, "tipo": "Entrenamiento", "descripcion": md_1,
+                                "competicion": "", "rival": "", "condicion": "Casa", "ciudad_manual": "",
+                            })
+                    else:
+                        md_2 = st.session_state.get(f"plan_md2_{lunes_plan_str}_{i_d}", md_1)
+                        for turno_lbl, md_t in (("Mañana", md_1), ("Tarde", md_2)):
+                            if turno_lbl in turnos_ex:
+                                omitidas_dup += 1
+                            else:
+                                ses_a_crear.append({
+                                    "fecha": d_str, "tipo": "Entrenamiento", "descripcion": md_t,
+                                    "competicion": turno_lbl, "rival": "", "condicion": "Casa", "ciudad_manual": "",
+                                })
+                else:
+                    if any("Partido" in str(s.get("tipo", "")) for s in ses_ex_d):
+                        omitidas_dup += 1
+                        continue
+                    riv_s = str(st.session_state.get(f"plan_rival_{lunes_plan_str}_{i_d}", "") or "").strip()
+                    comp_s = st.session_state.get(f"plan_comp_{lunes_plan_str}_{i_d}", "Liga") if t_sel == "Partido Oficial" else ""
+                    cond_s = st.session_state.get(f"plan_cond_{lunes_plan_str}_{i_d}", "Casa")
+                    ses_a_crear.append({
+                        "fecha": d_str, "tipo": t_sel, "descripcion": "",
+                        "competicion": comp_s, "rival": riv_s, "condicion": cond_s, "ciudad_manual": "",
+                    })
+
+            if ses_a_crear:
+                with st.spinner("Sincronizando clima y guardando sesiones de la semana..."):
+                    for s_new in ses_a_crear:
+                        ciudad_obj = ciudad_local_p
+                        if s_new["tipo"] != "Entrenamiento" and s_new["condicion"] == "Fuera":
+                            r_info = rivales_db_p.get(s_new["rival"], {})
+                            if isinstance(r_info, dict) and r_info.get("ciudad"):
+                                ciudad_obj = r_info.get("ciudad")
+                        clima_d = obtener_clima(ciudad_obj, s_new["fecha"]) if ciudad_obj else None
+                        st.session_state.sesiones.append({
+                            "fecha": s_new["fecha"],
+                            "tipo": s_new["tipo"],
+                            "descripcion": s_new["descripcion"],
+                            "competicion": s_new["competicion"],
+                            "rival": s_new["rival"],
+                            "condicion": s_new["condicion"],
+                            "ciudad_manual": s_new["ciudad_manual"],
+                            "clima": clima_d,
+                            "disponibilidad": {},
+                            "informe_generado": False,
+                            "datos_informe": [],
+                        })
+                    guardar_datos(modulo="sesiones")
+                msg_ok = f":material/check_circle: {len(ses_a_crear)} sesión(es) creada(s) en la semana."
+                if omitidas_dup:
+                    msg_ok += f" ({omitidas_dup} omitida(s) por ya existir en esa fecha/turno)."
+                st.success(msg_ok)
+                st.rerun()
+            else:
+                st.info(":material/info: No se crearon sesiones nuevas (todos los días son Descanso o ya existían en esas fechas).")
+
+    with st.expander(":material/add_circle: Añadir o editar sesión individual", expanded=False):
+        st.caption("Añade un evento individual a la izquierda o modifica/elimina los existentes a la derecha.")
+        col_izq_add, col_der_edit = st.columns(2, gap="large")
+
+        with col_izq_add:
+            with st.container(border=True):
+                st.markdown("#### :material/calendar_month: 1. Fecha del Evento")
+                dia_clicado = st.date_input("Selecciona una fecha:", date.today(), key="add_ind_fecha")
+                fecha_formateada = dia_clicado.strftime("%d-%m-%Y")
+
+                sesiones_en_fecha = [s for s in st.session_state.sesiones if s["fecha"] == str(dia_clicado)]
+                if sesiones_en_fecha:
+                    st.info(f":material/info: Ya hay {len(sesiones_en_fecha)} evento(s) el {fecha_formateada}.")
+                else:
+                    st.success(f":material/check_circle: Día libre el {fecha_formateada}. Listo para programar.")
+
+            with st.container(border=True):
+                st.markdown("#### :material/settings: 2. Detalles de la Sesión")
+                tipo_nuevo = st.selectbox("Tipo de Evento:", ["Entrenamiento", "Partido Oficial", "Partido Amistoso"], key="add_ind_tipo")
+
+                desc_nuevo = ""
+                comp_nuevo = ""
+                rival_nuevo = ""
+                condicion_nuevo = "Casa"
+                ciudad_manual_nuevo = ""
+
+                if tipo_nuevo == "Entrenamiento":
+                    col_t1, col_t2 = st.columns(2)
+                    desc_nuevo = col_t1.selectbox(
+                        "Match Day:",
+                        ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+1C", "MD+2", "TD", "Post-Partido"],
+                        key="add_ind_md",
+                    )
+                    turnos_ocupados = {
+                        str(s.get("competicion") or "").strip()
+                        for s in sesiones_en_fecha
+                        if s.get("tipo") == "Entrenamiento"
+                    }
+                    idx_turno_def = 0
+                    if sesiones_en_fecha:
+                        if "Mañana" in turnos_ocupados and "Tarde" not in turnos_ocupados:
+                            idx_turno_def = 2
+                        elif "Tarde" in turnos_ocupados and "Mañana" not in turnos_ocupados:
+                            idx_turno_def = 1
+                        elif "" in turnos_ocupados:
+                            idx_turno_def = 2 if "Tarde" not in turnos_ocupados else 1
+                    turno_nuevo = col_t2.selectbox("Turno (dobles sesiones):", ["Única", "Mañana", "Tarde"], index=idx_turno_def, key="add_ind_turno")
+                    comp_nuevo = "" if turno_nuevo == "Única" else turno_nuevo
+                    if sesiones_en_fecha:
+                        st.caption("Si es una doble sesión en el mismo día, elige Mañana o Tarde para diferenciarlas.")
+                else:
+                    if tipo_nuevo == "Partido Oficial":
+                        comp_nuevo = st.selectbox("Competición:", ["Liga", "Copa"], key="add_ind_comp")
+
+                    col_r1, col_r2 = st.columns(2)
+                    rival_nuevo = col_r1.text_input("Rival:", key="add_ind_rival")
+                    condicion_nuevo = col_r2.radio("Condición:", ["Casa", "Fuera"], horizontal=True, key="add_ind_cond")
+
+                    if condicion_nuevo == "Fuera":
+                        rivales_db = st.session_state.get("rivales_guardados", {})
+                        if rival_nuevo and rival_nuevo not in rivales_db:
+                            st.info(":material/info: Rival no guardado en la BBDD.")
+                            ciudad_manual_nuevo = st.text_input("Ciudad (Necesario para clima autom.):", key="add_ind_ciudad")
+
+                if st.button(":material/save: Guardar Sesión", use_container_width=True, type="primary", key="btn_save_ind_ses"):
+                    if tipo_nuevo == "Entrenamiento":
+                        claves_existentes = {
+                            (str(s.get("descripcion") or "").strip(), str(s.get("competicion") or "").strip())
+                            for s in st.session_state.sesiones
+                            if s.get("fecha") == str(dia_clicado) and s.get("tipo") == "Entrenamiento"
+                        }
+                        if (desc_nuevo, comp_nuevo) in claves_existentes:
+                            for cand_turno in ("Tarde", "Mañana", "Sesión 2", "Sesión 3"):
+                                if (desc_nuevo, cand_turno) not in claves_existentes:
+                                    comp_nuevo = cand_turno
+                                    st.info(f":material/info: Ya existía un entrenamiento igual en esta fecha; se asignó el turno '{comp_nuevo}' para no sobrescribirlo.")
+                                    break
+
+                    ciudad_objetivo = st.session_state.get("ubicacion_local", "")
+
+                    if tipo_nuevo != "Entrenamiento" and condicion_nuevo == "Fuera":
+                        rival_info = st.session_state.get("rivales_guardados", {}).get(rival_nuevo, {})
+                        if isinstance(rival_info, dict) and rival_info.get("ciudad"):
+                            ciudad_objetivo = rival_info.get("ciudad")
+                        elif ciudad_manual_nuevo:
+                            ciudad_objetivo = ciudad_manual_nuevo
+
+                    clima_data = None
+                    if ciudad_objetivo:
+                        with st.spinner(f"Sincronizando clima para {ciudad_objetivo}..."):
+                            clima_data = obtener_clima(ciudad_objetivo, str(dia_clicado))
+
+                    st.session_state.sesiones.append({
+                        "fecha": str(dia_clicado),
+                        "tipo": tipo_nuevo,
+                        "descripcion": desc_nuevo,
+                        "competicion": comp_nuevo,
+                        "rival": rival_nuevo,
+                        "condicion": condicion_nuevo,
+                        "ciudad_manual": ciudad_manual_nuevo,
+                        "clima": clima_data,
+                        "disponibilidad": {},
+                        "informe_generado": False,
+                        "datos_informe": []
+                    })
+                    guardar_datos(modulo="sesiones")
+                    st.success("¡Evento creado en el calendario!")
+                    st.rerun()
+
+        with col_der_edit:
+            if st.session_state.sesiones:
+                with st.container(border=True):
+                    st.markdown("#### :material/edit_calendar: 3. Modificar o Eliminar Sesión Existente")
+                    sesiones_ordenadas_ed = sorted(
+                        enumerate(st.session_state.sesiones),
+                        key=lambda x: x[1]["fecha"],
+                        reverse=True
+                    )
+                    opciones_ed = {
+                        idx_s: (
+                            f"{s_obj['fecha']} | {s_obj.get('nombre_dinamico', s_obj['tipo'])} "
+                            f"({s_obj.get('rival') if 'Partido' in s_obj['tipo'] else s_obj.get('subtitulo_dinamico', s_obj.get('descripcion', 'TD'))})"
+                        )
+                        for idx_s, s_obj in sesiones_ordenadas_ed
+                    }
+                    idx_sel_ed = st.selectbox(
+                        "Selecciona el evento a gestionar:",
+                        options=list(opciones_ed.keys()),
+                        format_func=lambda x: opciones_ed[x],
+                        key="sel_edit_sesion_add"
+                    )
+                    ses_ed = st.session_state.sesiones[idx_sel_ed]
+
+                    fecha_ed_actual = datetime.strptime(ses_ed["fecha"], "%Y-%m-%d").date()
+                    nueva_fecha_ed = st.date_input("Fecha del Evento:", value=fecha_ed_actual, key=f"f_ed_{idx_sel_ed}")
+
+                    tipos_lista = ["Entrenamiento", "Partido Oficial", "Partido Amistoso"]
+                    idx_t = tipos_lista.index(ses_ed["tipo"]) if ses_ed.get("tipo") in tipos_lista else 0
+                    nuevo_tipo_ed = st.selectbox("Tipo de Evento:", tipos_lista, index=idx_t, key=f"t_ed_{idx_sel_ed}")
+
+                    nueva_desc_ed = ""
+                    nueva_comp_ed = ""
+                    nuevo_rival_ed = ""
+                    nueva_cond_ed = "Casa"
+                    nueva_ciudad_ed = ses_ed.get("ciudad_manual", "")
+
+                    if nuevo_tipo_ed == "Entrenamiento":
+                        mds_lista = ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+1C", "MD+2", "TD", "Post-Partido"]
+                        idx_md = mds_lista.index(ses_ed.get("descripcion")) if ses_ed.get("descripcion") in mds_lista else 9
+                        col_emd1, col_emd2 = st.columns(2)
+                        nueva_desc_ed = col_emd1.selectbox("Match Day:", mds_lista, index=idx_md, key=f"md_ed_{idx_sel_ed}")
+                        turno_actual_ed = str(ses_ed.get("competicion") or "").strip()
+                        turnos_ed = ["Única", "Mañana", "Tarde"]
+                        if turno_actual_ed and turno_actual_ed not in turnos_ed:
+                            turnos_ed.append(turno_actual_ed)
+                        idx_turno_ed = turnos_ed.index(turno_actual_ed) if turno_actual_ed in turnos_ed else 0
+                        turno_sel_ed = col_emd2.selectbox("Turno:", turnos_ed, index=idx_turno_ed, key=f"turno_ed_{idx_sel_ed}")
+                        nueva_comp_ed = "" if turno_sel_ed == "Única" else turno_sel_ed
+                    else:
+                        if nuevo_tipo_ed == "Partido Oficial":
+                            comps_lista = ["Liga", "Copa"]
+                            idx_c = comps_lista.index(ses_ed.get("competicion")) if ses_ed.get("competicion") in comps_lista else 0
+                            nueva_comp_ed = st.selectbox("Competición:", comps_lista, index=idx_c, key=f"comp_ed_{idx_sel_ed}")
+                        c_er1, c_er2 = st.columns(2)
+                        nuevo_rival_ed = c_er1.text_input("Rival:", value=ses_ed.get("rival", ""), key=f"riv_ed_{idx_sel_ed}")
+                        conds_lista = ["Casa", "Fuera"]
+                        idx_cond = conds_lista.index(ses_ed.get("condicion")) if ses_ed.get("condicion") in conds_lista else 0
+                        nueva_cond_ed = c_er2.radio("Condición:", conds_lista, index=idx_cond, horizontal=True, key=f"cond_ed_{idx_sel_ed}")
+                        if nueva_cond_ed == "Fuera":
+                            nueva_ciudad_ed = st.text_input("Ciudad (Opcional):", value=ses_ed.get("ciudad_manual", ""), key=f"ciu_ed_{idx_sel_ed}")
+
+                    c_btn_ed, c_btn_del = st.columns(2)
+                    if c_btn_ed.button(":material/save: Guardar Cambios", use_container_width=True, key=f"btn_save_ed_{idx_sel_ed}"):
+                        st.session_state.sesiones[idx_sel_ed]["fecha"] = str(nueva_fecha_ed)
+                        st.session_state.sesiones[idx_sel_ed]["tipo"] = nuevo_tipo_ed
+                        st.session_state.sesiones[idx_sel_ed]["descripcion"] = nueva_desc_ed
+                        st.session_state.sesiones[idx_sel_ed]["competicion"] = nueva_comp_ed
+                        st.session_state.sesiones[idx_sel_ed]["rival"] = nuevo_rival_ed
+                        st.session_state.sesiones[idx_sel_ed]["condicion"] = nueva_cond_ed
+                        st.session_state.sesiones[idx_sel_ed]["ciudad_manual"] = nueva_ciudad_ed
+                        guardar_datos(modulo="sesiones")
+                        st.success("¡Sesión actualizada correctamente!")
+                        st.rerun()
+
+                    if c_btn_del.button(":material/delete_forever: Eliminar Sesión", use_container_width=True, key=f"btn_del_ed_{idx_sel_ed}"):
+                        if st.session_state.get("ses_activa_idx") == idx_sel_ed:
+                            st.session_state.ses_activa_idx = None
+                            st.session_state.ses_activa_view = None
+                        del st.session_state.sesiones[idx_sel_ed]
+                        guardar_datos(modulo="sesiones")
+                        st.warning("Sesión eliminada del calendario.")
+                        st.rerun()
 
 elif vista_ent_sel == vistas_ent[1]:
     st.markdown("### Análisis de la Temporada")
@@ -616,39 +1064,225 @@ elif vista_ent_sel == vistas_ent[2]:
     if not st.session_state.sesiones:
         st.info("Genera sesiones en el calendario para calcular los microciclos automáticamente.")
     else:
-        lista_micro = []
-        for s in st.session_state.sesiones:
-            if s.get("informe_generado", False):
-                num_sem = obtener_numero_semana(s["fecha"])
-                _, _, lunes, domingo = obtener_rango_fechas_semana(s["fecha"])
-                lista_micro.append({"num_semana": num_sem, "ini": lunes.strftime("%d/%m"), "fin": domingo.strftime("%d/%m"), "lunes_dt": lunes, "domingo_dt": domingo})
-        
-        if not lista_micro:
-            st.warning("Debes cargar y procesar datos en al menos una sesión para poder generar informes semanales.")
+        hoy_micro = date.today()
+        micros_all_dict = {}
+        for s_m in st.session_state.sesiones:
+            num_sem_m = obtener_numero_semana(s_m["fecha"])
+            micros_all_dict.setdefault(num_sem_m, []).append(s_m)
+
+        mapa_micros_num = {n_s: i + 1 for i, n_s in enumerate(sorted(micros_all_dict.keys()))}
+        lista_micro_visibles = []
+        for num_sem_m, ses_list_m in micros_all_dict.items():
+            _, _, lunes_m, domingo_m = obtener_rango_fechas_semana(ses_list_m[0]["fecha"])
+            lunes_d_m = lunes_m.date() if isinstance(lunes_m, datetime) else lunes_m
+            domingo_d_m = domingo_m.date() if isinstance(domingo_m, datetime) else domingo_m
+            tiene_inf_m = any(bool(s_x.get("informe_generado", False)) for s_x in ses_list_m)
+            if es_microciclo_visible(lunes_d_m, hoy=hoy_micro, tiene_informe=tiene_inf_m):
+                lista_micro_visibles.append({
+                    "num_semana": num_sem_m,
+                    "Micro_Num": mapa_micros_num[num_sem_m],
+                    "ini": lunes_d_m.strftime("%d/%m"),
+                    "fin": domingo_d_m.strftime("%d/%m"),
+                    "lunes_dt": lunes_m,
+                    "domingo_dt": domingo_m,
+                    "tiene_informe": tiene_inf_m,
+                    "sesiones_sem": ses_list_m,
+                })
+
+        if not lista_micro_visibles:
+            st.info(":material/info: Los microciclos planificados aparecerán automáticamente aquí el domingo previo al inicio de la semana.")
         else:
-            # 1. PREPARACIÓN DEL SELECTOR (Sustituye a la lista interminable de Expanders)
-            df_m = pd.DataFrame(lista_micro).drop_duplicates(subset=["num_semana"]).sort_values("lunes_dt", ascending=True).reset_index(drop=True)
-            df_m['Micro_Num'] = df_m.index + 1
-            df_m_desc = df_m.sort_values("lunes_dt", ascending=False)
-            
-            dict_micros = {}
-            for _, r_m in df_m_desc.iterrows():
-                etiqueta = f"Microciclo {r_m['Micro_Num']} | Semana del {r_m['ini']} al {r_m['fin']}"
-                dict_micros[etiqueta] = r_m
-            
-            st.markdown("### :material/sync: Análisis de Microciclos")
-            
-            # Selector y Filtros en la misma línea
-            c_sel1, c_sel2 = st.columns([1, 2])
-            micro_seleccionado = c_sel1.selectbox("Selecciona un Microciclo para analizar:", list(dict_micros.keys()))
-            
-            # 2. EXTRACCIÓN DE LA FILA SELECCIONADA (Sustituye al bucle for row in df_m.iterrows())
-            row = dict_micros[micro_seleccionado]
-            num_sem = row["num_semana"]
-            idx_real = row["Micro_Num"] - 1 
-            nombre_etiqueta = micro_seleccionado
-            
-            # --- AQUÍ EMPIEZA TU LÓGICA MATEMÁTICA EXACTA ORIGINAL ---
+            lista_micro_visibles.sort(key=lambda x: x["lunes_dt"], reverse=True)
+            dict_micros_vis = {m["num_semana"]: m for m in lista_micro_visibles}
+            if st.session_state.get("micro_activo_num_sem") not in dict_micros_vis:
+                st.session_state["micro_activo_num_sem"] = None
+
+            micro_sel_num = st.session_state.get("micro_activo_num_sem")
+
+            if micro_sel_num is None:
+                st.markdown("### :material/sync: Microciclos")
+                st.caption("Vista resumen de cada semana (los microciclos planificados aparecen automáticamente el domingo previo). Pulsa **Abrir informe** para ver el análisis completo.")
+
+                df_master_m = st.session_state.get("df_master_informes", pd.DataFrame())
+                refs_90_m = calcular_referencias_partido_90(df_master_m, plantilla=st.session_state.plantilla)
+                baremos_m = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
+                baremo_sem_m = baremos_m["SEMANAL"]
+                n_plantilla_m = len(st.session_state.get("plantilla", []))
+
+                for i_chunk in range(0, len(lista_micro_visibles), 2):
+                    chunk_m = lista_micro_visibles[i_chunk:i_chunk + 2]
+                    cols_cards = st.columns(2, gap="medium")
+                    for j_c, m_info in enumerate(chunk_m):
+                        num_sem_c = m_info["num_semana"]
+                        ses_sem_c = sorted(m_info["sesiones_sem"], key=lambda x: x["fecha"])
+                        lunes_dt_c = m_info["lunes_dt"]
+                        domingo_dt_c = m_info["domingo_dt"]
+                        lunes_c_str = lunes_dt_c.strftime("%Y-%m-%d")
+                        domingo_c_str = domingo_dt_c.strftime("%Y-%m-%d")
+
+                        # 1. Rival(es) y resultado si existe
+                        partidos_c = [s for s in ses_sem_c if "Partido" in str(s.get("tipo", ""))]
+                        rivales_badges = []
+                        for p_c in partidos_c:
+                            riv_nom = esc_html(p_c.get("rival") or "Rival")
+                            gf_c = p_c.get("goles_favor")
+                            gc_c = p_c.get("goles_contra")
+                            tiene_marc_c = (
+                                gf_c is not None and gc_c is not None
+                                and (p_c.get("estadisticas_partido") or str(p_c.get("fecha", ""))[:10] < str(hoy_micro))
+                            )
+                            if tiene_marc_c:
+                                gf_i, gc_i = int(safe_float(gf_c)), int(safe_float(gc_c))
+                                col_r_p = "#10b981" if gf_i > gc_i else ("#ef4444" if gf_i < gc_i else "#f59e0b")
+                                res_txt = f"<strong style='color:{col_r_p}; margin-left:4px;'>{gf_i}:{gc_i}</strong>"
+                            else:
+                                cond_txt = "CASA" if p_c.get("condicion", "Casa") == "Casa" else "FUERA"
+                                res_txt = f"<span style='color:#C5A059; margin-left:4px; font-size:0.65rem;'>{cond_txt}</span>"
+                            rivales_badges.append(f"vs {riv_nom} {res_txt}")
+                        rival_html = " · ".join(rivales_badges) if rivales_badges else "<span style='color:#64748b;'>Sin partido en la semana</span>"
+
+                        # 2. Mini-calendario 7 días con chips de MD
+                        letras_c = ["L", "M", "X", "J", "V", "S", "D"]
+                        mini_cal_html = "<div style='display:grid; grid-template-columns:repeat(7,1fr); gap:5px; margin:10px 0 12px 0;'>"
+                        for off_c in range(7):
+                            d_c = lunes_dt_c + timedelta(days=off_c)
+                            d_c_str = d_c.strftime("%Y-%m-%d")
+                            ses_d_c = [s for s in ses_sem_c if str(s.get("fecha", ""))[:10] == d_c_str]
+                            if any("Partido" in str(s.get("tipo", "")) for s in ses_d_c):
+                                chip_md = "MD"
+                                chip_bg, chip_bd = "rgba(220,38,38,0.22)", "#dc2626"
+                            elif ses_d_c:
+                                descs_d = [str(s.get("descripcion") or "TD").strip() for s in ses_d_c]
+                                chip_md = descs_d[0] if len(descs_d) == 1 else f"{descs_d[0]}+"
+                                chip_bg, chip_bd = "rgba(16,185,129,0.18)", "#10b981"
+                            else:
+                                chip_md = "OFF"
+                                chip_bg, chip_bd = "rgba(71,85,105,0.16)", "#475569"
+                            mini_cal_html += (
+                                f"<div style='background:#0b0e14; border:1px solid rgba(255,255,255,0.06); border-bottom:3px solid {chip_bd}; "
+                                f"border-radius:6px; padding:4px 2px; text-align:center;'>"
+                                f"<div style='font-size:0.58rem; color:#94a3b8; font-weight:800;'>{letras_c[off_c]} {d_c.day}</div>"
+                                f"<div style='font-size:0.64rem; color:#f8fafc; font-weight:800; background:{chip_bg}; border-radius:4px; "
+                                f"padding:1px 2px; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{esc_html(chip_md)}</div>"
+                                f"</div>"
+                            )
+                        mini_cal_html += "</div>"
+
+                        # 3. 4 KPIs clave del microciclo
+                        carga_sem_txt = "Planif."
+                        pct_hsr_txt, col_hsr_kpi = "—", "#94a3b8"
+                        disp_med_txt = "—"
+                        n_inf_c = sum(1 for s in ses_sem_c if s.get("informe_generado"))
+                        n_tot_c = len(ses_sem_c)
+                        n_alertas_c = 0
+
+                        # Disponibilidad media de sesiones con disponibilidad registrada
+                        pcts_disp_c = []
+                        if n_plantilla_m > 0:
+                            for s_d_c in ses_sem_c:
+                                d_map_c = s_d_c.get("disponibilidad") or {}
+                                if d_map_c:
+                                    bajas_c = sum(
+                                        1 for v_c in d_map_c.values()
+                                        if str(v_c) in ("Lesionado", "Enfermo", "No disponible", "Falta", "Selección")
+                                    )
+                                    pcts_disp_c.append(max(0.0, ((n_plantilla_m - bajas_c) / n_plantilla_m) * 100.0))
+                        if pcts_disp_c:
+                            disp_med_txt = f"{np.mean(pcts_disp_c):.0f}%"
+
+                        if m_info["tiene_informe"] and df_master_m is not None and not df_master_m.empty:
+                            df_m_sem = df_master_m[
+                                (df_master_m["FECHA"] >= lunes_c_str)
+                                & (df_master_m["FECHA"] <= domingo_c_str)
+                                & (df_master_m["ESTADO"].isin(["Disponible", "Titular", "Suplente", "Recuperación Post-Partido"]))
+                                & (df_master_m["POS"] != "POR")
+                            ].copy()
+                            if not df_m_sem.empty:
+                                df_m_sem_c = df_m_sem[df_m_sem["CARGA"] > 0]
+                                if not df_m_sem_c.empty:
+                                    carga_sem_val = float(df_m_sem_c.groupby("FECHA")["CARGA"].mean().sum())
+                                    carga_sem_txt = f"{carga_sem_val:.0f} UA"
+
+                                df_m_ent_gps = df_m_sem[(~df_m_sem["TIPO_SESION"].astype(str).str.contains("Partido", na=False)) & (df_m_sem["DIS"] > 0)].copy()
+                                if not df_m_ent_gps.empty and refs_90_m.get("tiene_referencias"):
+                                    hsr_col = pd.to_numeric(df_m_ent_gps.get("DIS AI", 0.0), errors="coerce").fillna(0.0)
+                                    if "HID >21" in df_m_ent_gps.columns:
+                                        h21_c = pd.to_numeric(df_m_ent_gps["HID >21"], errors="coerce").fillna(0.0)
+                                        hsr_col = hsr_col.where(hsr_col > 0, h21_c)
+                                    comp_hsr_c = pd.to_numeric(df_m_ent_gps.get("COMP_DIS_AI", 0.0), errors="coerce").fillna(0.0)
+                                    df_m_ent_gps["_HSR_TOT"] = hsr_col + comp_hsr_c
+                                    hsr_por_jug = df_m_ent_gps.groupby(["JUGADOR", "POS"])["_HSR_TOT"].sum()
+                                    pcts_hsr_c = []
+                                    for (jn_c, ps_c), val_hsr_c in hsr_por_jug.items():
+                                        ref_j_c = obtener_ref_partido_jugador_90(refs_90_m, jn_c, pos=ps_c)
+                                        if ref_j_c.get("HSR", 0.0) > 0:
+                                            pcts_hsr_c.append((float(val_hsr_c) / float(ref_j_c["HSR"])) * 100.0)
+                                    if pcts_hsr_c:
+                                        pct_hsr_m = float(np.mean(pcts_hsr_c))
+                                        pct_hsr_txt = f"{pct_hsr_m:.0f}%"
+                                        est_h = evaluar_estado_baremo_pct(pct_hsr_m, baremo_sem_m["HSR"][0], baremo_sem_m["HSR"][1])
+                                        col_hsr_kpi = "#10b981" if est_h == "optimo" else ("#ef4444" if est_h == "alto" else "#f59e0b")
+
+                                mask_al = (
+                                    (pd.to_numeric(df_m_sem.get("RATIO A/C", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
+                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C HSR", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
+                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C ACC", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
+                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C DCC", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
+                                    | (pd.to_numeric(df_m_sem.get("W_Dolor", 0.0), errors="coerce").fillna(0.0) >= 5.0)
+                                    | (
+                                        (pd.to_numeric(df_m_sem.get("TQR", 0.0), errors="coerce").fillna(0.0) > 0)
+                                        & (pd.to_numeric(df_m_sem.get("TQR", 0.0), errors="coerce").fillna(0.0) <= 3.0)
+                                    )
+                                )
+                                n_alertas_c = int(df_m_sem.loc[mask_al, "JUGADOR"].nunique())
+
+                        col_al_kpi = "#ef4444" if n_alertas_c > 0 else "#10b981"
+                        resumen_al_txt = f"{n_alertas_c} al. · {n_inf_c}/{n_tot_c}"
+                        ico_micro_card = material_icon("sync", size="1rem", color="#C5A059")
+                        ico_riv_card = material_icon("sports_score", size="0.95rem", color="#94a3b8")
+
+                        with cols_cards[j_c]:
+                            card_micro_html = (
+                                f"<div style='background: radial-gradient(120% 100% at 50% 0%, rgba(197,160,89,0.10) 0%, #111318 75%); "
+                                f"border:1px solid rgba(255,255,255,0.08); border-top:3px solid #C5A059; border-radius:12px; "
+                                f"padding:14px 16px; margin-bottom:10px; box-shadow:0 8px 20px rgba(0,0,0,0.35);'>"
+                                f"<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;'>"
+                                f"<span style='display:inline-flex; align-items:center; gap:6px; color:#f8fafc; font-size:1.02rem; font-weight:800; text-transform:uppercase;'>{ico_micro_card}<span>Microciclo {int(m_info['Micro_Num'])}</span></span>"
+                                f"<span class='font-mono-hud' style='color:#C5A059; font-size:0.78rem; font-weight:800;'>{esc_html(m_info['ini'])} – {esc_html(m_info['fin'])}</span>"
+                                f"</div>"
+                                f"<div style='display:inline-flex; align-items:center; gap:6px; color:#cbd5e1; font-size:0.8rem; font-weight:700;'>{ico_riv_card}<span>{rival_html}</span></div>"
+                                f"{mini_cal_html}"
+                                f"<div style='display:grid; grid-template-columns:repeat(4,1fr); gap:6px; background:#0b0e14; border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 6px; text-align:center;'>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Carga Int.</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#f8fafc;'>{esc_html(carga_sem_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>% Part. HSR</span><strong class='font-mono-hud' style='font-size:0.85rem; color:{col_hsr_kpi};'>{esc_html(pct_hsr_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Disponib.</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#10b981;'>{esc_html(disp_med_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Alertas/Ses.</span><strong class='font-mono-hud' style='font-size:0.82rem; color:{col_al_kpi};'>{esc_html(resumen_al_txt)}</strong></div>"
+                                f"</div>"
+                                f"</div>"
+                            )
+                            st.markdown(card_micro_html, unsafe_allow_html=True)
+                            if m_info["tiene_informe"]:
+                                if st.button(":material/analytics: Abrir informe", key=f"btn_open_micro_{num_sem_c}", type="primary", use_container_width=True):
+                                    st.session_state["micro_activo_num_sem"] = num_sem_c
+                                    st.rerun()
+                            else:
+                                st.button(":material/event_upcoming: Planificado (sin informes)", key=f"btn_open_micro_{num_sem_c}", disabled=True, use_container_width=True)
+            else:
+                row = dict_micros_vis[micro_sel_num]
+                num_sem = row["num_semana"]
+                idx_real = row["Micro_Num"] - 1
+                nombre_etiqueta = f"Microciclo {row['Micro_Num']} | Semana del {row['ini']} al {row['fin']}"
+
+                c_back_m, c_tit_m = st.columns([1.2, 4.8])
+                with c_back_m:
+                    if st.button(":material/arrow_back: Volver a Microciclos", use_container_width=True, key="btn_back_micros_cards"):
+                        st.session_state["micro_activo_num_sem"] = None
+                        st.rerun()
+                with c_tit_m:
+                    st.markdown(f"### :material/sync: {esc_html(nombre_etiqueta)}")
+
+                c_sel2 = st.container()
+                # --- AQUÍ EMPIEZA TU LÓGICA MATEMÁTICA EXACTA ORIGINAL ---
             sesiones_semana = [s for s in st.session_state.sesiones if obtener_numero_semana(s["fecha"]) == num_sem and s.get("informe_generado", False)]
             rol_semanal = {j["JUGADOR"]: "Sin Partido" for j in st.session_state.plantilla}
             hubo_partido = any("Partido" in s.get("tipo", "") for s in sesiones_semana)
@@ -957,6 +1591,86 @@ elif vista_ent_sel == vistas_ent[2]:
                     st.plotly_chart(fig_disai, use_container_width=True, key=f"micro_disai_{num_sem}_{idx_real}")
 
                 st.markdown("---")
+                st.markdown("#### :material/track_changes: Microciclo Vivo (% Partido 90')")
+                micro_vivo = calcular_microciclo_vivo_90(
+                    df_master=st.session_state.df_master_informes,
+                    sesiones=st.session_state.sesiones,
+                    plantilla=st.session_state.plantilla,
+                    lunes_dt=row["lunes_dt"],
+                    domingo_dt=row["domingo_dt"],
+                    config_mapeo=st.session_state.get("config_mapeo"),
+                )
+                b_sem = micro_vivo["baremo_sem"]
+                st.caption(
+                    f"Acumulado de entrenamientos frente a referencia individual (90') · "
+                    f"Objetivo semanal: **TD** {b_sem['TD'][0]}-{b_sem['TD'][1]}% · "
+                    f"**HSR** {b_sem['HSR'][0]}-{b_sem['HSR'][1]}% · "
+                    f"**Sprint** {b_sem['SPRINT'][0]}-{b_sem['SPRINT'][1]}% · "
+                    f"**ACC+DCC** {b_sem['ACC_DCC'][0]}-{b_sem['ACC_DCC'][1]}% · "
+                    f"Ref. rol: {micro_vivo['origen_rol']}"
+                )
+                if not micro_vivo.get("tiene_datos"):
+                    st.info(":material/info: Aún no hay datos de entrenamiento GPS o referencias de partido en este microciclo.")
+                else:
+                    grupos_mostrar = ["Titulares", "Suplentes", "RTP"]
+                    if rol_filtro == "Titular":
+                        grupos_mostrar = ["Titulares"]
+                    elif rol_filtro == "Suplente":
+                        grupos_mostrar = ["Suplentes"]
+
+                    def _color_pct_sem(val, rng):
+                        if not isinstance(val, (int, float)):
+                            return ""
+                        est_v = evaluar_estado_baremo_pct(val, rng[0], rng[1])
+                        if est_v == "optimo":
+                            return "background-color: rgba(16, 185, 129, 0.22); color: #10b981; font-weight: 800;"
+                        if est_v == "alto":
+                            return "background-color: rgba(239, 68, 68, 0.22); color: #ef4444; font-weight: 800;"
+                        if est_v == "bajo":
+                            return "background-color: rgba(245, 158, 11, 0.20); color: #f59e0b; font-weight: 800;"
+                        return "color: #94a3b8;"
+
+                    def _color_vmax_90(val):
+                        if val == "Sí":
+                            return "background-color: rgba(16, 185, 129, 0.22); color: #10b981; font-weight: 800;"
+                        if val == "No":
+                            return "background-color: rgba(245, 158, 11, 0.20); color: #f59e0b; font-weight: 800;"
+                        return "color: #94a3b8;"
+
+                    for grp_nom in grupos_mostrar:
+                        rows_grp = micro_vivo["grupos"].get(grp_nom, [])
+                        if pos_filtro != "TODOS":
+                            rows_grp = [r_g for r_g in rows_grp if r_g.get("POS") == pos_filtro]
+                        if not rows_grp:
+                            continue
+                        st.markdown(f"##### {grp_nom} ({len(rows_grp)})")
+                        df_grp = pd.DataFrame(rows_grp)
+                        estilo_grp = (
+                            df_grp.style.hide(axis="index")
+                            .format(escape="html")
+                            .format({
+                                "Sesiones": "{:.0f}",
+                                "TD (km)": "{:.2f}",
+                                "% TD 90'": "{:.0f}%",
+                                "HSR (m)": "{:.0f}",
+                                "% HSR 90'": "{:.0f}%",
+                                "Sprint (m)": "{:.0f}",
+                                "% Sprint 90'": "{:.0f}%",
+                                "ACC+DCC": "{:.0f}",
+                                "% ACC+DCC 90'": "{:.0f}%",
+                                "% VMax Sem": "{:.1f}%",
+                            })
+                            .format_index(escape="html", axis=1)
+                            .map(lambda x: _color_pct_sem(x, b_sem["TD"]), subset=["% TD 90'"])
+                            .map(lambda x: _color_pct_sem(x, b_sem["HSR"]), subset=["% HSR 90'"])
+                            .map(lambda x: _color_pct_sem(x, b_sem["SPRINT"]), subset=["% Sprint 90'"])
+                            .map(lambda x: _color_pct_sem(x, b_sem["ACC_DCC"]), subset=["% ACC+DCC 90'"])
+                            .map(_color_vmax_90, subset=[">90% VMax"])
+                            .set_table_attributes('class="modern-dark-table"')
+                        )
+                        st.markdown(estilo_grp.to_html(), unsafe_allow_html=True)
+
+                st.markdown("---")
                 st.markdown("#### :material/person: Resumen Semanal por Jugador")
                 
                 df_jug_sum_int = df_filtrado.groupby('JUGADOR')[['MIN', 'CARGA']].sum().reset_index()
@@ -965,29 +1679,26 @@ elif vista_ent_sel == vistas_ent[2]:
                 
                 df_jug_sum = pd.merge(df_jug_sum_int, df_jug_sum_ext, on='JUGADOR', how='left').fillna(0)
                 
-                # --- MÚLTIPLOS DE PARTIDO Y RATIO DCC/ACC (Priorizando partidos >= 45') ---
-                df_historico_partidos = st.session_state.df_master_informes[(st.session_state.df_master_informes['TIPO_SESION'].str.contains("Partido", na=False)) & (st.session_state.df_master_informes['DIS'] > 0)].copy()
-                medias_indiv_partido = {}
-                if not df_historico_partidos.empty:
-                    df_historico_partidos['MIN_REAL'] = np.where(df_historico_partidos.get('MIN_GPS', df_historico_partidos['MIN']) > 0, df_historico_partidos.get('MIN_GPS', df_historico_partidos['MIN']), df_historico_partidos['MIN'])
-                    for j_nom, df_j_part in df_historico_partidos.groupby('JUGADOR'):
-                        df_j_45 = df_j_part[df_j_part['MIN_REAL'] >= 45]
-                        df_j_uso = df_j_45 if not df_j_45.empty else df_j_part
-                        m_jug = df_j_uso['MIN_REAL'].sum()
-                        if m_jug > 0:
-                            medias_indiv_partido[j_nom] = {
-                                'DIS': (df_j_uso['DIS'].sum() / m_jug) * 90,
-                                'HSR': (df_j_uso['DIS AI'].sum() / m_jug) * 90,
-                                'MEC': ((df_j_uso['ACC'].sum() + df_j_uso['DCC'].sum()) / m_jug) * 90
-                            }
+                # --- MÚLTIPLOS DE PARTIDO (Motor centralizado M_Ref 90') Y RATIO DCC/ACC ---
+                refs_90_micro = calcular_referencias_partido_90(
+                    st.session_state.df_master_informes,
+                    plantilla=st.session_state.plantilla,
+                    fecha_hasta=row["domingo_dt"].strftime("%Y-%m-%d"),
+                )
+                pos_map_micro = {limpiar_nombre(p.get("JUGADOR", "")): p.get("POS", "DEF") for p in st.session_state.plantilla}
 
-                def calc_xmatch(row, metrica_val, metrica_key):
-                    ref = medias_indiv_partido.get(row['JUGADOR'], {}).get(metrica_key, 0)
-                    return (metrica_val / ref) if ref > 0 else 0
+                def calc_xmatch(row_j, metrica_val, metrica_key):
+                    ref_j = obtener_ref_partido_jugador_90(
+                        refs_90_micro,
+                        row_j['JUGADOR'],
+                        pos=pos_map_micro.get(limpiar_nombre(row_j['JUGADOR']), "DEF"),
+                    )
+                    ref_v = ref_j.get(metrica_key, 0.0)
+                    return (metrica_val / ref_v) if ref_v > 0 else 0.0
 
-                df_jug_sum['xPartido DIS'] = df_jug_sum.apply(lambda r: calc_xmatch(r, r['DIS'], 'DIS'), axis=1)
+                df_jug_sum['xPartido DIS'] = df_jug_sum.apply(lambda r: calc_xmatch(r, r['DIS'], 'TD'), axis=1)
                 df_jug_sum['xPartido HSR'] = df_jug_sum.apply(lambda r: calc_xmatch(r, r['DIS AI'], 'HSR'), axis=1)
-                df_jug_sum['xPartido MEC'] = df_jug_sum.apply(lambda r: calc_xmatch(r, r['ACC'] + r['DCC'], 'MEC'), axis=1)
+                df_jug_sum['xPartido MEC'] = df_jug_sum.apply(lambda r: calc_xmatch(r, r['ACC'] + r['DCC'], 'ACC_DCC'), axis=1)
                 df_jug_sum['DCC:ACC'] = (df_jug_sum['DCC'] / df_jug_sum['ACC'].replace(0, np.nan)).fillna(0)
 
                 # --- VACUNA DE VELOCIDAD ---
@@ -1102,7 +1813,7 @@ elif vista_ent_sel == vistas_ent[3]:
             icono=":material/calendar_month:", 
             titulo="Sin sesiones registradas", 
             descripcion="Aún no has planificado ningún entrenamiento o partido. LoadLab necesita este calendario para mapear la fatiga del equipo.",
-            accion_sugerida="Ve a la pestaña ':material/add_circle: Añadir Sesión' para generar tu primer evento."
+            accion_sugerida="Ve a la pestaña 'Calendario' (Planificar semana o Añadir sesión) para generar tu primer evento."
         )
     else:
         if "ses_activa_idx" not in st.session_state:
@@ -1121,6 +1832,7 @@ elif vista_ent_sel == vistas_ent[3]:
         # VISTA 1: LISTADO DE MICROCICLOS Y SESIONES (CALENDARIO COMPRIMIDO)
         # =======================================================
         if active_idx is None:
+            hoy_ses_vis = date.today()
             micros_dict = {}
             semanas_unicas = set()
             for s in st.session_state.sesiones:
@@ -1131,7 +1843,16 @@ elif vista_ent_sel == vistas_ent[3]:
                 micros_dict[num_sem].append(s)
                 
             mapa_micros = {num_sem: i + 1 for i, num_sem in enumerate(sorted(list(semanas_unicas)))}
-            micros_sorted = sorted(micros_dict.keys(), reverse=True)
+            micros_sorted = []
+            for num_sem in sorted(micros_dict.keys(), reverse=True):
+                ses_chk = micros_dict[num_sem]
+                _, _, lunes_chk, _ = obtener_rango_fechas_semana(ses_chk[0]["fecha"])
+                tiene_inf_chk = any(bool(sx.get("informe_generado", False)) for sx in ses_chk)
+                if es_microciclo_visible(lunes_chk, hoy=hoy_ses_vis, tiene_informe=tiene_inf_chk):
+                    micros_sorted.append(num_sem)
+
+            if not micros_sorted:
+                st.info(":material/info: Las semanas planificadas aparecerán automáticamente el domingo previo al inicio del microciclo.")
 
             # Agrupar en filas de 2 microciclos
             for i in range(0, len(micros_sorted), 2):
@@ -1572,32 +2293,28 @@ elif vista_ent_sel == vistas_ent[3]:
                             </div>
                             """
 
-                        # --- REFERENCIAS 100% PARTIDO (VOLUMEN Y DENSIDAD) ---
-                        df_historico_partidos = st.session_state.df_master_informes[(st.session_state.df_master_informes['TIPO_SESION'].str.contains("Partido", na=False)) & (st.session_state.df_master_informes['DIS'] > 0)].copy()
-                        if not df_historico_partidos.empty:
-                            df_historico_partidos['MIN_REAL'] = np.where(df_historico_partidos.get('MIN_GPS', df_historico_partidos['MIN']) > 0, df_historico_partidos.get('MIN_GPS', df_historico_partidos['MIN']), df_historico_partidos['MIN'])
-                            min_totales_eq = df_historico_partidos['MIN_REAL'].sum()
-                            
-                            dis_100_eq = (df_historico_partidos['DIS'].sum() / min_totales_eq) * 90 if min_totales_eq > 0 else 10.0
-                            hsr_100_eq = (df_historico_partidos['DIS AI'].sum() / min_totales_eq) * 90 if min_totales_eq > 0 else 600.0
-                            acc_100_eq = (df_historico_partidos['ACC'].sum() / min_totales_eq) * 90 if min_totales_eq > 0 else 40.0
-                            dcc_100_eq = (df_historico_partidos['DCC'].sum() / min_totales_eq) * 90 if min_totales_eq > 0 else 40.0
-                            
-                            medias_indiv_partido = {}
-                            for j_nom, df_j_part in df_historico_partidos.groupby('JUGADOR'):
-                                df_j_45 = df_j_part[df_j_part['MIN_REAL'] >= 45]
-                                df_j_uso = df_j_45 if not df_j_45.empty else df_j_part
-                                m_jug = df_j_uso['MIN_REAL'].sum()
-                                if m_jug > 0:
-                                    medias_indiv_partido[j_nom] = {
-                                        'DIS': (df_j_uso['DIS'].sum() / m_jug) * 90,
-                                        'DIS AI': (df_j_uso['DIS AI'].sum() / m_jug) * 90,
-                                        'ACC': (df_j_uso['ACC'].sum() / m_jug) * 90,
-                                        'DCC': (df_j_uso['DCC'].sum() / m_jug) * 90
-                                    }
-                        else:
-                            dis_100_eq, hsr_100_eq, acc_100_eq, dcc_100_eq = 10.0, 600.0, 40.0, 40.0
-                            medias_indiv_partido = {}
+                        # --- REFERENCIAS 100% PARTIDO (MOTOR CENTRALIZADO M_Ref 90') Y BAREMOS CONFIGURABLES ---
+                        baremos_eq = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
+                        refs_90 = calcular_referencias_partido_90(
+                            st.session_state.df_master_informes,
+                            plantilla=st.session_state.plantilla,
+                            fecha_hasta=sesion["fecha"],
+                        )
+                        eq_ref_90 = refs_90.get("equipo", {})
+                        dis_100_eq = eq_ref_90.get("TD", 0.0) or 10.0
+                        hsr_100_eq = eq_ref_90.get("HSR", 0.0) or 600.0
+                        spr_100_eq = eq_ref_90.get("SPRINT", 0.0) or 150.0
+                        acc_100_eq = eq_ref_90.get("ACC", 0.0) or 40.0
+                        dcc_100_eq = eq_ref_90.get("DCC", 0.0) or 40.0
+                        accdcc_100_eq = eq_ref_90.get("ACC_DCC", 0.0) or (acc_100_eq + dcc_100_eq)
+
+                        ses_md_raw = sesion.get('descripcion', 'TD')
+                        md_key = "Partido" if es_partido else normalizar_md_baremo(ses_md_raw)
+                        baremo_md = (
+                            {"TD": [75, 120], "HSR": [75, 120], "SPRINT": [75, 120], "ACC_DCC": [75, 120]}
+                            if es_partido
+                            else baremos_eq.get(md_key, baremos_eq["MD-5"])
+                        )
 
                         # Volúmenes
                         pct_dis_eq = (dis_m / dis_100_eq) * 100 if dis_100_eq > 0 else 0
@@ -1827,16 +2544,10 @@ elif vista_ent_sel == vistas_ent[3]:
                         # Exclusión estricta de porteros y de registros sin GPS real para no falsear medias
                         df_hist_campo = df_historico[(df_historico['POS'] != "POR") & (df_historico['DIS'] > 0)].copy()
                         
-                        # REFERENCIA 1: PARTIDO (Normalizado a 90 minutos)
-                        df_partidos = df_hist_campo[df_hist_campo['TIPO_SESION'].str.contains("Partido", na=False)]
-                        if not df_partidos.empty:
-                            min_efectivo_partido = np.where(df_partidos.get('MIN_GPS', df_partidos['MIN']) > 0, df_partidos.get('MIN_GPS', df_partidos['MIN']), df_partidos['MIN'])
-                            # Extraemos la densidad global y proyectamos un "Partido Teórico de 90'"
-                            v_ref_partido = (df_partidos['DIS'].sum() / min_efectivo_partido.sum()) * 90 * 1000
-                            i_ref_partido = (df_partidos['DIS AI'].sum() / min_efectivo_partido.sum()) * 90
-                            t_ref_partido = ((df_partidos['ACC'].sum() + df_partidos['DCC'].sum()) / min_efectivo_partido.sum()) * 90
-                        else:
-                            v_ref_partido, i_ref_partido, t_ref_partido = 10000, 600, 100
+                        # REFERENCIA 1: PARTIDO (Normalizado a 90 minutos desde motor centralizado)
+                        v_ref_partido = dis_100_eq * 1000.0
+                        i_ref_partido = hsr_100_eq
+                        t_ref_partido = accdcc_100_eq
                             
                         # REFERENCIA 2: ENTRENAMIENTO MD (Promedio Absoluto de Disponibles)
                         ses_md = sesion.get('descripcion', 'TD')
@@ -1884,6 +2595,20 @@ elif vista_ent_sel == vistas_ent[3]:
                                 r=[100, 100, 100, 100], theta=cats + [cats[0]], mode='lines', 
                                 line=dict(color='#94a3b8', dash='dot', width=2), name='100% Ref.'
                             ))
+                            max_rad_hd = max(120, p_vol, p_int, p_ten)
+                            if (not es_partido) and ("Partido" in tipo_ref):
+                                r_min_md = [baremo_md["TD"][0], baremo_md["HSR"][0], baremo_md["ACC_DCC"][0], baremo_md["TD"][0]]
+                                r_max_md = [baremo_md["TD"][1], baremo_md["HSR"][1], baremo_md["ACC_DCC"][1], baremo_md["TD"][1]]
+                                max_rad_hd = max(max_rad_hd, max(r_max_md))
+                                fig_hd.add_trace(go.Scatterpolar(
+                                    r=r_min_md, theta=cats + [cats[0]], mode='lines',
+                                    line=dict(color='#10b981', dash='dash', width=1.5), name=f'Mín {md_key}'
+                                ))
+                                fig_hd.add_trace(go.Scatterpolar(
+                                    r=r_max_md, theta=cats + [cats[0]], mode='lines',
+                                    line=dict(color='#10b981', dash='dash', width=1.5), fill='tonext',
+                                    fillcolor='rgba(16, 185, 129, 0.12)', name=f'Máx {md_key}'
+                                ))
                             # Polígono de la sesión
                             fig_hd.add_trace(go.Scatterpolar(
                                 r=[p_vol, p_int, p_ten, p_vol], theta=cats + [cats[0]], fill='toself', 
@@ -1895,7 +2620,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                 polar=dict(
                                     bgcolor='rgba(0,0,0,0)', 
                                     radialaxis=dict(
-                                        visible=True, range=[0, max(120, p_vol, p_int, p_ten)], 
+                                        visible=True, range=[0, max_rad_hd], 
                                         gridcolor="#1c1f26", linecolor="#1c1f26", tickfont=dict(color='#94a3b8')
                                     ),
                                     angularaxis=dict(
@@ -1915,23 +2640,13 @@ elif vista_ent_sel == vistas_ent[3]:
                         
                         cg5, cg6 = st.columns(2)
                         
-                        # --- MOTOR DE PERIODIZACIÓN TÁCTICA (ZONAS OBJETIVO AMPLIADAS) ---
-                        # Se definen las bandas objetivo como porcentajes [Min, Max] respecto a la media del partido
-                        zonas_pt = {
-                            "MD-5": {"DIS": [0.15, 0.45], "HSR": [0.00, 0.20], "ACC": [0.10, 0.40], "DCC": [0.10, 0.40]},
-                            "MD-4": {"DIS": [0.40, 0.70], "HSR": [0.10, 0.40], "ACC": [0.70, 1.30], "DCC": [0.70, 1.30]},
-                            "MD-3": {"DIS": [0.60, 0.90], "HSR": [0.50, 0.95], "ACC": [0.40, 0.75], "DCC": [0.40, 0.75]},
-                            "MD-2": {"DIS": [0.30, 0.55], "HSR": [0.15, 0.45], "ACC": [0.25, 0.55], "DCC": [0.25, 0.55]},
-                            "MD-1": {"DIS": [0.15, 0.35], "HSR": [0.00, 0.15], "ACC": [0.10, 0.30], "DCC": [0.10, 0.30]},
-                            "MD+1": {"DIS": [0.15, 0.45], "HSR": [0.00, 0.20], "ACC": [0.10, 0.40], "DCC": [0.10, 0.40]},
-                            "MD+2": {"DIS": [0.30, 0.60], "HSR": [0.10, 0.35], "ACC": [0.25, 0.60], "DCC": [0.25, 0.60]},
-                            "TD":   {"DIS": [0.45, 0.85], "HSR": [0.25, 0.75], "ACC": [0.45, 0.85], "DCC": [0.45, 0.85]},
-                            "Post-Partido": {"DIS": [0.30, 0.60], "HSR": [0.40, 0.80], "ACC": [0.50, 0.90], "DCC": [0.50, 0.90]}
+                        # --- MOTOR DE PERIODIZACIÓN TÁCTICA (CONECTADO A BAREMOS CONFIGURABLES POR MD) ---
+                        zona_obj = {
+                            "DIS": [baremo_md["TD"][0] / 100.0, baremo_md["TD"][1] / 100.0],
+                            "HSR": [baremo_md["HSR"][0] / 100.0, baremo_md["HSR"][1] / 100.0],
+                            "ACC": [baremo_md["ACC_DCC"][0] / 100.0, baremo_md["ACC_DCC"][1] / 100.0],
+                            "DCC": [baremo_md["ACC_DCC"][0] / 100.0, baremo_md["ACC_DCC"][1] / 100.0],
                         }
-                        
-                        ses_md = sesion.get('descripcion', 'TD')
-                        if es_partido: ses_md = "Partido" 
-                        zona_obj = {"DIS": [0.75, 1.20], "HSR": [0.75, 1.20], "ACC": [0.75, 1.20], "DCC": [0.75, 1.20]} if es_partido else zonas_pt.get(ses_md, zonas_pt["TD"])
                         
                         with cg5:
                             if df_graficos['DIS'].sum() > 0:
@@ -1940,8 +2655,9 @@ elif vista_ent_sel == vistas_ent[3]:
                                 # Evaluar Cumplimiento Individual/Grupal (Verde, Amarillo, Rojo)
                                 def eval_cump_vol_int(r):
                                     if es_partido:
-                                        ref_d = medias_indiv_partido.get(r['JUGADOR'], {}).get('DIS', dis_100_eq)
-                                        ref_h = medias_indiv_partido.get(r['JUGADOR'], {}).get('DIS AI', hsr_100_eq)
+                                        ref_j = obtener_ref_partido_jugador_90(refs_90, r['JUGADOR'], pos=r.get('POS', 'DEF'))
+                                        ref_d = ref_j.get('TD', dis_100_eq) or dis_100_eq
+                                        ref_h = ref_j.get('HSR', hsr_100_eq) or hsr_100_eq
                                     else:
                                         ref_d, ref_h = dis_100_eq, hsr_100_eq
                                         
@@ -1959,7 +2675,11 @@ elif vista_ent_sel == vistas_ent[3]:
                                 df_gps_sesion['DIS AI'] = df_gps_sesion.get('DIS AI', df_gps_sesion.get('HID >21', 0))
                                 df_gps_sesion['Cumplimiento'] = df_gps_sesion.apply(eval_cump_vol_int, axis=1)
                                 
-                                tit_v = "Vol. vs Int. (Banda Obj. Individual)" if es_partido else f"Vol. vs Int. (Banda Obj: {ses_md})"
+                                tit_v = (
+                                    "Vol. vs Int. (Banda Obj. Individual)"
+                                    if es_partido
+                                    else f"Vol. vs Int. (Obj {md_key}: TD {baremo_md['TD'][0]}-{baremo_md['TD'][1]}% · HSR {baremo_md['HSR'][0]}-{baremo_md['HSR'][1]}%)"
+                                )
                                 fig5 = px.scatter(df_gps_sesion, x='DIS', y='DIS AI', color='Cumplimiento', hover_name='JUGADOR', text='JUGADOR', title=tit_v, color_discrete_map={"Óptimo (En Objetivo)": "#10b981", "Excesivo": "#ef4444", "Deficiente": "#f59e0b"})
                                 fig5.update_traces(textposition='top center', marker=dict(size=12, opacity=0.8, line=dict(width=1, color='DarkSlateGrey')))
                                 fig5.update_layout(plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
@@ -1967,7 +2687,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                 # La zona objetivo global solo se dibuja en entrenamientos (en partidos es individual para cada punto)
                                 if not es_partido:
                                     fig5.add_shape(type="rect", x0=zona_obj["DIS"][0]*dis_100_eq, x1=zona_obj["DIS"][1]*dis_100_eq, y0=zona_obj["HSR"][0]*hsr_100_eq, y1=zona_obj["HSR"][1]*hsr_100_eq, fillcolor="green", opacity=0.15, line_width=2, line_color="green", layer="below")
-                                    fig5.add_annotation(x=zona_obj["DIS"][1]*dis_100_eq, y=zona_obj["HSR"][1]*hsr_100_eq, text="ZONA OBJETIVO", showarrow=False, font=dict(color="green", size=10), xanchor="right", yanchor="bottom")
+                                    fig5.add_annotation(x=zona_obj["DIS"][1]*dis_100_eq, y=zona_obj["HSR"][1]*hsr_100_eq, text=f"OBJ {md_key}", showarrow=False, font=dict(color="#10b981", size=10), xanchor="right", yanchor="bottom")
                                 
                                 st.plotly_chart(fig5, use_container_width=True, key=f"ses_h_{idx_real}")
                                 
@@ -1977,8 +2697,9 @@ elif vista_ent_sel == vistas_ent[3]:
                                 
                                 def eval_cump_ten(r):
                                     if es_partido:
-                                        ref_a = medias_indiv_partido.get(r['JUGADOR'], {}).get('ACC', acc_100_eq)
-                                        ref_d = medias_indiv_partido.get(r['JUGADOR'], {}).get('DCC', dcc_100_eq)
+                                        ref_j = obtener_ref_partido_jugador_90(refs_90, r['JUGADOR'], pos=r.get('POS', 'DEF'))
+                                        ref_a = ref_j.get('ACC', acc_100_eq) or acc_100_eq
+                                        ref_d = ref_j.get('DCC', dcc_100_eq) or dcc_100_eq
                                     else:
                                         ref_a, ref_d = acc_100_eq, dcc_100_eq
                                         
@@ -1994,14 +2715,18 @@ elif vista_ent_sel == vistas_ent[3]:
                                 df_accdcc['Cumplimiento'] = df_accdcc.apply(eval_cump_ten, axis=1)
                                 
                                 max_val = max(df_accdcc['ACC'].max(), df_accdcc['DCC'].max(), zona_obj["ACC"][1]*acc_100_eq*1.1) if not df_accdcc.empty else 10
-                                tit_t = "Tensión Mecánica (Banda Obj. Individual)" if es_partido else f"Tensión Mecánica (Banda Obj: {ses_md})"
+                                tit_t = (
+                                    "Tensión Mecánica (Banda Obj. Individual)"
+                                    if es_partido
+                                    else f"Tensión Mecánica (Obj {md_key}: ACC+DCC {baremo_md['ACC_DCC'][0]}-{baremo_md['ACC_DCC'][1]}%)"
+                                )
                                 fig4 = px.scatter(df_accdcc, x='DCC', y='ACC', color='Cumplimiento', hover_name='JUGADOR', text='JUGADOR', title=tit_t, color_discrete_map={"Óptimo (En Objetivo)": "#10b981", "Excesivo": "#ef4444", "Deficiente": "#f59e0b"})
                                 fig4.update_traces(textposition='top center', marker=dict(size=12, opacity=0.8, line=dict(width=1, color='DarkSlateGrey')))
                                 fig4.add_shape(type="line", x0=0, y0=0, x1=max_val, y1=max_val, line=dict(color="gray", dash="dot"))
                                 
                                 if not es_partido:
                                     fig4.add_shape(type="rect", x0=zona_obj["DCC"][0]*dcc_100_eq, x1=zona_obj["DCC"][1]*dcc_100_eq, y0=zona_obj["ACC"][0]*acc_100_eq, y1=zona_obj["ACC"][1]*acc_100_eq, fillcolor="green", opacity=0.15, line_width=2, line_color="green", layer="below")
-                                    fig4.add_annotation(x=zona_obj["DCC"][1]*dcc_100_eq, y=zona_obj["ACC"][1]*acc_100_eq, text="ZONA OBJETIVO", showarrow=False, font=dict(color="green", size=10), xanchor="right", yanchor="bottom")
+                                    fig4.add_annotation(x=zona_obj["DCC"][1]*dcc_100_eq, y=zona_obj["ACC"][1]*acc_100_eq, text=f"OBJ {md_key}", showarrow=False, font=dict(color="#10b981", size=10), xanchor="right", yanchor="bottom")
                                 
                                 fig4.update_layout(yaxis=dict(scaleanchor="x", scaleratio=1), plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)', legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1))
                                 st.plotly_chart(fig4, use_container_width=True, key=f"ses_a_{idx_real}")
@@ -2030,35 +2755,116 @@ elif vista_ent_sel == vistas_ent[3]:
                                 fig_den_m.update_layout(plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
                                 st.plotly_chart(fig_den_m, use_container_width=True, key=f"ses_den_m_{idx_real}")
 
-                        # --- TABLA DE CARGA EXTERNA (CON % RELATIVO INDIVIDUAL) ---
-                        with st.expander(":material/list_alt: Ver Tabla Detallada de Carga Externa"):
-                            df_tabla_ce = df_informe[df_informe['DIS'] > 0].copy()
+                        # --- BLOQUE % DE PARTIDO 90' POR JUGADOR (CONECTADO A BAREMOS DEL MD) ---
+                        df_tabla_ce = df_informe[df_informe['DIS'] > 0].copy()
+                        if not df_tabla_ce.empty:
                             df_tabla_ce['DIS AI'] = df_tabla_ce.get('DIS AI', df_tabla_ce.get('HID >21', 0))
-                            
-                            def calc_pct_match(row, metric):
-                                val_partido = medias_indiv_partido.get(row['JUGADOR'], {}).get(metric, 0)
-                                return (row[metric] / val_partido) * 100 if val_partido > 0 else 0
-                                
-                            df_tabla_ce['% DIS (Part)'] = df_tabla_ce.apply(lambda r: calc_pct_match(r, 'DIS'), axis=1)
-                            df_tabla_ce['% HSR (Part)'] = df_tabla_ce.apply(lambda r: calc_pct_match(r, 'DIS AI'), axis=1)
-                            df_tabla_ce['% ACC (Part)'] = df_tabla_ce.apply(lambda r: calc_pct_match(r, 'ACC'), axis=1)
-                            df_tabla_ce['DCC:ACC'] = (df_tabla_ce['DCC'] / df_tabla_ce['ACC'].replace(0, np.nan)).fillna(0)
-                            
-                            cols_ver_ce = ['JUGADOR', 'DIS', '% DIS (Part)', 'DIS AI', '% HSR (Part)', 'ACC', 'DCC', 'DCC:ACC', 'VMAX', '% VMAX']
-                            
-                            def fmt_barra_vmax(val):
-                                v = safe_float(val)
-                                col = "#10b981" if v >= 85 else ("#C5A059" if v >= 75 else "#64748b")
-                                w = min(max(v, 0), 100)
-                                return f"<div style='display:flex; align-items:center; gap:6px; justify-content:center;'><span style='min-width:42px;'>{v:.1f}%</span><div style='width:45px; height:5px; background:#1c1f26; border-radius:3px; overflow:hidden;'><div style='width:{w:.0f}%; height:100%; background:{col};'></div></div></div>"
+                            df_tabla_ce['SPRINT_M'] = extraer_distancia_sprint_df(df_tabla_ce)
+                            df_tabla_ce['ACC_DCC'] = df_tabla_ce['ACC'] + df_tabla_ce['DCC']
 
-                            estilo_ce = (df_tabla_ce[cols_ver_ce].style.hide(axis="index")
-                                         .format(escape="html")
-                                         .format({"DIS": "{:.2f}", "% DIS (Part)": "{:.1f}%", "DIS AI": "{:.0f}", "% HSR (Part)": "{:.1f}%", "ACC": "{:.0f}", "DCC": "{:.0f}", "DCC:ACC": "{:.2f}", "VMAX": "{:.2f}", "% VMAX": fmt_barra_vmax})
-                                         .format_index(escape="html", axis=1)
-                                         .map(lambda x: "color: #ef4444; font-weight: bold;" if isinstance(x, (int, float)) and x > 1.3 else "", subset=['DCC:ACC'])
-                                         .set_table_attributes('class="modern-dark-table"'))
-                            st.markdown(estilo_ce.to_html(), unsafe_allow_html=True)
+                            def _calc_pct_90_row(row_j, val_m, key_ref):
+                                ref_j = obtener_ref_partido_jugador_90(refs_90, row_j['JUGADOR'], pos=row_j.get('POS', 'DEF'))
+                                ref_v = ref_j.get(key_ref, 0.0)
+                                return (val_m / ref_v) * 100.0 if ref_v > 0 else 0.0
+
+                            def _origen_ref_row(row_j):
+                                ref_j = obtener_ref_partido_jugador_90(refs_90, row_j['JUGADOR'], pos=row_j.get('POS', 'DEF'))
+                                return str(ref_j.get('origen', 'sin_datos')).capitalize()
+
+                            df_tabla_ce['% DIS (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['DIS'], 'TD'), axis=1)
+                            df_tabla_ce['% HSR (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['DIS AI'], 'HSR'), axis=1)
+                            df_tabla_ce['% Sprint (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['SPRINT_M'], 'SPRINT'), axis=1)
+                            df_tabla_ce['% ACC+DCC (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['ACC_DCC'], 'ACC_DCC'), axis=1)
+                            df_tabla_ce['% ACC (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['ACC'], 'ACC'), axis=1)
+                            df_tabla_ce['DCC:ACC'] = (df_tabla_ce['DCC'] / df_tabla_ce['ACC'].replace(0, np.nan)).fillna(0)
+                            df_tabla_ce['Ref. 90\''] = df_tabla_ce.apply(_origen_ref_row, axis=1)
+
+                            def _color_celda_baremo_ses(val, rng):
+                                if not isinstance(val, (int, float)):
+                                    return ""
+                                est_b = evaluar_estado_baremo_pct(val, rng[0], rng[1])
+                                if est_b == "optimo":
+                                    return "background-color: rgba(16, 185, 129, 0.22); color: #10b981; font-weight: 800;"
+                                if est_b == "alto":
+                                    return "background-color: rgba(239, 68, 68, 0.22); color: #ef4444; font-weight: 800;"
+                                if est_b == "bajo":
+                                    return "background-color: rgba(245, 158, 11, 0.20); color: #f59e0b; font-weight: 800;"
+                                return "color: #94a3b8;"
+
+                            st.markdown(f"##### :material/track_changes: Cumplimiento Individual (% Partido 90') · {esc_html(md_key)}")
+                            st.caption(
+                                f"Horquilla objetivo {md_key}: **TD** {baremo_md['TD'][0]}-{baremo_md['TD'][1]}% · "
+                                f"**HSR** {baremo_md['HSR'][0]}-{baremo_md['HSR'][1]}% · "
+                                f"**Sprint** {baremo_md['SPRINT'][0]}-{baremo_md['SPRINT'][1]}% · "
+                                f"**ACC+DCC** {baremo_md['ACC_DCC'][0]}-{baremo_md['ACC_DCC'][1]}% "
+                                "(Verde = en rango · Ámbar = por debajo · Rojo = por encima)."
+                            )
+                            cols_pct_90_ses = [
+                                'JUGADOR', 'POS', 'DIS', '% DIS (Part)', 'DIS AI', '% HSR (Part)',
+                                'SPRINT_M', '% Sprint (Part)', 'ACC_DCC', '% ACC+DCC (Part)', "Ref. 90'"
+                            ]
+                            df_pct_show = df_tabla_ce[cols_pct_90_ses].rename(columns={
+                                'DIS': 'TD (km)',
+                                '% DIS (Part)': "% TD 90'",
+                                'DIS AI': 'HSR (m)',
+                                '% HSR (Part)': "% HSR 90'",
+                                'SPRINT_M': 'Sprint (m)',
+                                '% Sprint (Part)': "% Sprint 90'",
+                                'ACC_DCC': 'ACC+DCC',
+                                '% ACC+DCC (Part)': "% ACC+DCC 90'",
+                            })
+                            estilo_pct_ses = (
+                                df_pct_show.style.hide(axis="index")
+                                .format(escape="html")
+                                .format({
+                                    "TD (km)": "{:.2f}",
+                                    "% TD 90'": "{:.0f}%",
+                                    "HSR (m)": "{:.0f}",
+                                    "% HSR 90'": "{:.0f}%",
+                                    "Sprint (m)": "{:.0f}",
+                                    "% Sprint 90'": "{:.0f}%",
+                                    "ACC+DCC": "{:.0f}",
+                                    "% ACC+DCC 90'": "{:.0f}%",
+                                })
+                                .format_index(escape="html", axis=1)
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["TD"]), subset=["% TD 90'"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["HSR"]), subset=["% HSR 90'"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["SPRINT"]), subset=["% Sprint 90'"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["ACC_DCC"]), subset=["% ACC+DCC 90'"])
+                                .set_table_attributes('class="modern-dark-table"')
+                            )
+                            st.markdown(estilo_pct_ses.to_html(), unsafe_allow_html=True)
+
+                            # --- TABLA DE CARGA EXTERNA (CON % RELATIVO INDIVIDUAL) ---
+                            with st.expander(":material/list_alt: Ver Tabla Detallada de Carga Externa"):
+                                cols_ver_ce = ['JUGADOR', 'DIS', '% DIS (Part)', 'DIS AI', '% HSR (Part)', 'SPRINT_M', '% Sprint (Part)', 'ACC', 'DCC', '% ACC+DCC (Part)', 'DCC:ACC', 'VMAX', '% VMAX']
+
+                                def fmt_barra_vmax(val):
+                                    v = safe_float(val)
+                                    col = "#10b981" if v >= 85 else ("#C5A059" if v >= 75 else "#64748b")
+                                    w = min(max(v, 0), 100)
+                                    return f"<div style='display:flex; align-items:center; gap:6px; justify-content:center;'><span style='min-width:42px;'>{v:.1f}%</span><div style='width:45px; height:5px; background:#1c1f26; border-radius:3px; overflow:hidden;'><div style='width:{w:.0f}%; height:100%; background:{col};'></div></div></div>"
+
+                                df_ce_fmt = df_tabla_ce[cols_ver_ce].rename(columns={'SPRINT_M': 'Sprint (m)'})
+                                estilo_ce = (
+                                    df_ce_fmt.style.hide(axis="index")
+                                    .format(escape="html")
+                                    .format({
+                                        "DIS": "{:.2f}", "% DIS (Part)": "{:.1f}%",
+                                        "DIS AI": "{:.0f}", "% HSR (Part)": "{:.1f}%",
+                                        "Sprint (m)": "{:.0f}", "% Sprint (Part)": "{:.1f}%",
+                                        "ACC": "{:.0f}", "DCC": "{:.0f}", "% ACC+DCC (Part)": "{:.1f}%",
+                                        "DCC:ACC": "{:.2f}", "VMAX": "{:.2f}", "% VMAX": fmt_barra_vmax,
+                                    })
+                                    .format_index(escape="html", axis=1)
+                                    .map(lambda x: _color_celda_baremo_ses(x, baremo_md["TD"]), subset=["% DIS (Part)"])
+                                    .map(lambda x: _color_celda_baremo_ses(x, baremo_md["HSR"]), subset=["% HSR (Part)"])
+                                    .map(lambda x: _color_celda_baremo_ses(x, baremo_md["SPRINT"]), subset=["% Sprint (Part)"])
+                                    .map(lambda x: _color_celda_baremo_ses(x, baremo_md["ACC_DCC"]), subset=["% ACC+DCC (Part)"])
+                                    .map(lambda x: "color: #ef4444; font-weight: bold;" if isinstance(x, (int, float)) and x > 1.3 else "", subset=['DCC:ACC'])
+                                    .set_table_attributes('class="modern-dark-table"')
+                                )
+                                st.markdown(estilo_ce.to_html(), unsafe_allow_html=True)
                         
                         # =========================================================================
                         # ⚡ COSTE DE INEFICIENCIA EN REVULSIVOS (PACING DE SUPLENTES EN PARTIDO)
@@ -3303,194 +4109,3 @@ elif vista_ent_sel == vistas_ent[4]:
                 st.markdown(estilo_sim.to_html(), unsafe_allow_html=True)
 
     _render_simulador_carga_fragment()
-
-elif vista_ent_sel == vistas_ent[5]:
-    st.markdown("### :material/add_circle: Planificación de Sesiones")
-    st.caption("Gestiona el calendario del equipo: añade nuevos eventos a la izquierda o modifica/elimina los existentes a la derecha.")
-    
-    col_izq_add, col_der_edit = st.columns(2, gap="large")
-    
-    with col_izq_add:
-        with st.container(border=True):
-            st.markdown("#### :material/calendar_month: 1. Fecha del Evento")
-            dia_clicado = st.date_input("Selecciona una fecha:", date.today())
-            fecha_formateada = dia_clicado.strftime("%d-%m-%Y")
-            
-            sesiones_en_fecha = [s for s in st.session_state.sesiones if s["fecha"] == str(dia_clicado)]
-            if sesiones_en_fecha: 
-                st.info(f":material/info: Ya hay {len(sesiones_en_fecha)} evento(s) el {fecha_formateada}.")
-            else:
-                st.success(f":material/check_circle: Día libre el {fecha_formateada}. Listo para programar.")
-                
-        with st.container(border=True):
-            st.markdown("#### :material/settings: 2. Detalles de la Sesión")
-            tipo_nuevo = st.selectbox("Tipo de Evento:", ["Entrenamiento", "Partido Oficial", "Partido Amistoso"])
-            
-            desc_nuevo = ""
-            comp_nuevo = ""
-            rival_nuevo = ""
-            condicion_nuevo = "Casa"
-            ciudad_manual_nuevo = ""
-            
-            if tipo_nuevo == "Entrenamiento":
-                col_t1, col_t2 = st.columns(2)
-                desc_nuevo = col_t1.selectbox("Match Day:", ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"])
-                turnos_ocupados = {
-                    str(s.get("competicion") or "").strip()
-                    for s in sesiones_en_fecha
-                    if s.get("tipo") == "Entrenamiento"
-                }
-                idx_turno_def = 0
-                if sesiones_en_fecha:
-                    if "Mañana" in turnos_ocupados and "Tarde" not in turnos_ocupados:
-                        idx_turno_def = 2
-                    elif "Tarde" in turnos_ocupados and "Mañana" not in turnos_ocupados:
-                        idx_turno_def = 1
-                    elif "" in turnos_ocupados:
-                        idx_turno_def = 2 if "Tarde" not in turnos_ocupados else 1
-                turno_nuevo = col_t2.selectbox("Turno (dobles sesiones):", ["Única", "Mañana", "Tarde"], index=idx_turno_def)
-                comp_nuevo = "" if turno_nuevo == "Única" else turno_nuevo
-                if sesiones_en_fecha:
-                    st.caption("Si es una doble sesión en el mismo día, elige Mañana o Tarde para diferenciarlas.")
-            else:
-                if tipo_nuevo == "Partido Oficial":
-                    comp_nuevo = st.selectbox("Competición:", ["Liga", "Copa"])
-                
-                col_r1, col_r2 = st.columns(2)
-                rival_nuevo = col_r1.text_input("Rival:")
-                condicion_nuevo = col_r2.radio("Condición:", ["Casa", "Fuera"], horizontal=True)
-                
-                if condicion_nuevo == "Fuera":
-                    rivales_db = st.session_state.get("rivales_guardados", {})
-                    if rival_nuevo and rival_nuevo not in rivales_db:
-                        st.info(":material/info: Rival no guardado en la BBDD.")
-                        ciudad_manual_nuevo = st.text_input("Ciudad (Necesario para clima autom.):")
-                
-            if st.button(":material/save: Guardar Sesión", use_container_width=True, type="primary"):
-                if tipo_nuevo == "Entrenamiento":
-                    claves_existentes = {
-                        (str(s.get("descripcion") or "").strip(), str(s.get("competicion") or "").strip())
-                        for s in st.session_state.sesiones
-                        if s.get("fecha") == str(dia_clicado) and s.get("tipo") == "Entrenamiento"
-                    }
-                    if (desc_nuevo, comp_nuevo) in claves_existentes:
-                        for cand_turno in ("Tarde", "Mañana", "Sesión 2", "Sesión 3"):
-                            if (desc_nuevo, cand_turno) not in claves_existentes:
-                                comp_nuevo = cand_turno
-                                st.info(f":material/info: Ya existía un entrenamiento igual en esta fecha; se asignó el turno '{comp_nuevo}' para no sobrescribirlo.")
-                                break
-
-                ciudad_objetivo = st.session_state.get("ubicacion_local", "")
-                
-                if tipo_nuevo != "Entrenamiento" and condicion_nuevo == "Fuera":
-                    rival_info = st.session_state.get("rivales_guardados", {}).get(rival_nuevo, {})
-                    if isinstance(rival_info, dict) and rival_info.get("ciudad"):
-                        ciudad_objetivo = rival_info.get("ciudad")
-                    elif ciudad_manual_nuevo:
-                        ciudad_objetivo = ciudad_manual_nuevo
-                
-                clima_data = None
-                if ciudad_objetivo:
-                    with st.spinner(f"Sincronizando clima para {ciudad_objetivo}..."):
-                        clima_data = obtener_clima(ciudad_objetivo, str(dia_clicado))
-
-                st.session_state.sesiones.append({
-                    "fecha": str(dia_clicado), 
-                    "tipo": tipo_nuevo, 
-                    "descripcion": desc_nuevo,
-                    "competicion": comp_nuevo,
-                    "rival": rival_nuevo,
-                    "condicion": condicion_nuevo,
-                    "ciudad_manual": ciudad_manual_nuevo,
-                    "clima": clima_data,
-                    "disponibilidad": {},
-                    "informe_generado": False, 
-                    "datos_informe": []
-                })
-                guardar_datos(modulo="sesiones")
-                st.success("¡Evento creado en el calendario!")
-                st.rerun()
-
-    with col_der_edit:
-        if st.session_state.sesiones:
-            with st.container(border=True):
-                st.markdown("#### :material/edit_calendar: 3. Modificar o Eliminar Sesión Existente")
-                sesiones_ordenadas_ed = sorted(
-                    enumerate(st.session_state.sesiones),
-                    key=lambda x: x[1]["fecha"],
-                    reverse=True
-                )
-                opciones_ed = {
-                    idx_s: (
-                        f"{s_obj['fecha']} | {s_obj.get('nombre_dinamico', s_obj['tipo'])} "
-                        f"({s_obj.get('rival') if 'Partido' in s_obj['tipo'] else s_obj.get('subtitulo_dinamico', s_obj.get('descripcion', 'TD'))})"
-                    )
-                    for idx_s, s_obj in sesiones_ordenadas_ed
-                }
-                idx_sel_ed = st.selectbox(
-                    "Selecciona el evento a gestionar:",
-                    options=list(opciones_ed.keys()),
-                    format_func=lambda x: opciones_ed[x],
-                    key="sel_edit_sesion_add"
-                )
-                ses_ed = st.session_state.sesiones[idx_sel_ed]
-                
-                fecha_ed_actual = datetime.strptime(ses_ed["fecha"], "%Y-%m-%d").date()
-                nueva_fecha_ed = st.date_input("Fecha del Evento:", value=fecha_ed_actual, key=f"f_ed_{idx_sel_ed}")
-                
-                tipos_lista = ["Entrenamiento", "Partido Oficial", "Partido Amistoso"]
-                idx_t = tipos_lista.index(ses_ed["tipo"]) if ses_ed.get("tipo") in tipos_lista else 0
-                nuevo_tipo_ed = st.selectbox("Tipo de Evento:", tipos_lista, index=idx_t, key=f"t_ed_{idx_sel_ed}")
-                
-                nueva_desc_ed = ""
-                nueva_comp_ed = ""
-                nuevo_rival_ed = ""
-                nueva_cond_ed = "Casa"
-                nueva_ciudad_ed = ses_ed.get("ciudad_manual", "")
-                
-                if nuevo_tipo_ed == "Entrenamiento":
-                    mds_lista = ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"]
-                    idx_md = mds_lista.index(ses_ed.get("descripcion")) if ses_ed.get("descripcion") in mds_lista else 8
-                    col_emd1, col_emd2 = st.columns(2)
-                    nueva_desc_ed = col_emd1.selectbox("Match Day:", mds_lista, index=idx_md, key=f"md_ed_{idx_sel_ed}")
-                    turno_actual_ed = str(ses_ed.get("competicion") or "").strip()
-                    turnos_ed = ["Única", "Mañana", "Tarde"]
-                    if turno_actual_ed and turno_actual_ed not in turnos_ed:
-                        turnos_ed.append(turno_actual_ed)
-                    idx_turno_ed = turnos_ed.index(turno_actual_ed) if turno_actual_ed in turnos_ed else 0
-                    turno_sel_ed = col_emd2.selectbox("Turno:", turnos_ed, index=idx_turno_ed, key=f"turno_ed_{idx_sel_ed}")
-                    nueva_comp_ed = "" if turno_sel_ed == "Única" else turno_sel_ed
-                else:
-                    if nuevo_tipo_ed == "Partido Oficial":
-                        comps_lista = ["Liga", "Copa"]
-                        idx_c = comps_lista.index(ses_ed.get("competicion")) if ses_ed.get("competicion") in comps_lista else 0
-                        nueva_comp_ed = st.selectbox("Competición:", comps_lista, index=idx_c, key=f"comp_ed_{idx_sel_ed}")
-                    c_er1, c_er2 = st.columns(2)
-                    nuevo_rival_ed = c_er1.text_input("Rival:", value=ses_ed.get("rival", ""), key=f"riv_ed_{idx_sel_ed}")
-                    conds_lista = ["Casa", "Fuera"]
-                    idx_cond = conds_lista.index(ses_ed.get("condicion")) if ses_ed.get("condicion") in conds_lista else 0
-                    nueva_cond_ed = c_er2.radio("Condición:", conds_lista, index=idx_cond, horizontal=True, key=f"cond_ed_{idx_sel_ed}")
-                    if nueva_cond_ed == "Fuera":
-                        nueva_ciudad_ed = st.text_input("Ciudad (Opcional):", value=ses_ed.get("ciudad_manual", ""), key=f"ciu_ed_{idx_sel_ed}")
-                
-                c_btn_ed, c_btn_del = st.columns(2)
-                if c_btn_ed.button(":material/save: Guardar Cambios", use_container_width=True, key=f"btn_save_ed_{idx_sel_ed}"):
-                    st.session_state.sesiones[idx_sel_ed]["fecha"] = str(nueva_fecha_ed)
-                    st.session_state.sesiones[idx_sel_ed]["tipo"] = nuevo_tipo_ed
-                    st.session_state.sesiones[idx_sel_ed]["descripcion"] = nueva_desc_ed
-                    st.session_state.sesiones[idx_sel_ed]["competicion"] = nueva_comp_ed
-                    st.session_state.sesiones[idx_sel_ed]["rival"] = nuevo_rival_ed
-                    st.session_state.sesiones[idx_sel_ed]["condicion"] = nueva_cond_ed
-                    st.session_state.sesiones[idx_sel_ed]["ciudad_manual"] = nueva_ciudad_ed
-                    guardar_datos(modulo="sesiones")
-                    st.success("¡Sesión actualizada correctamente!")
-                    st.rerun()
-                    
-                if c_btn_del.button(":material/delete_forever: Eliminar Sesión", use_container_width=True, key=f"btn_del_ed_{idx_sel_ed}"):
-                    if st.session_state.get("ses_activa_idx") == idx_sel_ed:
-                        st.session_state.ses_activa_idx = None
-                        st.session_state.ses_activa_view = None
-                    del st.session_state.sesiones[idx_sel_ed]
-                    guardar_datos(modulo="sesiones")
-                    st.warning("Sesión eliminada del calendario.")
-                    st.rerun()
