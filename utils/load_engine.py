@@ -3624,3 +3624,421 @@ def obtener_perfil_simulador_md(md_perfil, df_hist_real, refs_90, baremos_xmd=No
         "origen": "historial",
         "n_sesiones": n_ses,
     }
+
+
+# ==============================================================================
+# FASE 11: PERFILES INDIVIDUALES DE PLANTILLA Y EVOLUCIÓN MENSUAL DE LESIONES
+# ==============================================================================
+
+
+def calcular_exposicion_vmax_jugador(df_master, jugador, umbral_pct=0.90, fecha_ref=None):
+    """
+    Calcula la VMax histórica real (excluyendo GPS_VIRTUAL == True) de un jugador
+    y los días transcurridos desde su última exposición >= umbral_pct * VMax.
+    """
+    vacio = {
+        "tiene_gps": False,
+        "vmax_hist": 0.0,
+        "umbral_kmh": 0.0,
+        "dias_desde_ultimo": None,
+        "ultima_fecha": None,
+        "exposiciones_temporada": 0,
+    }
+    jug_clean = limpiar_nombre(jugador)
+    if not jug_clean or df_master is None or df_master.empty:
+        return vacio
+
+    fecha_ref_dt = _to_date_safe(fecha_ref)
+    fecha_ref_ts = pd.Timestamp(fecha_ref_dt)
+
+    df = df_master.copy()
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df = df[df["JUG_CLEAN"] == jug_clean].copy()
+    if df.empty:
+        return vacio
+
+    df["FECHA_DT"] = pd.to_datetime(df["FECHA"], errors="coerce").dt.normalize()
+    df = df[df["FECHA_DT"].notna() & (df["FECHA_DT"] <= fecha_ref_ts)].copy()
+    if df.empty:
+        return vacio
+
+    if "GPS_VIRTUAL" in df.columns:
+        df = df[~df["GPS_VIRTUAL"].map(lambda x: safe_bool(x, False))].copy()
+    if df.empty:
+        return vacio
+
+    vmax_s = _num_series(df, "VMAX")
+    if "V_Max" in df.columns:
+        vmax_s = vmax_s.where(vmax_s > 0, _num_series(df, "V_Max"))
+    df["VMAX_REAL"] = vmax_s
+    df = df[df["VMAX_REAL"] > 0.0].copy()
+    if df.empty:
+        return vacio
+
+    vmax_hist = float(df["VMAX_REAL"].max())
+    umbral_kmh = vmax_hist * float(umbral_pct)
+    df_exp = df[df["VMAX_REAL"] >= umbral_kmh].copy()
+    if df_exp.empty:
+        return {
+            **vacio,
+            "tiene_gps": True,
+            "vmax_hist": round(vmax_hist, 1),
+            "umbral_kmh": round(umbral_kmh, 1),
+        }
+
+    ult_dt = df_exp["FECHA_DT"].max().date()
+    dias_desde = max((fecha_ref_dt - ult_dt).days, 0)
+    return {
+        "tiene_gps": True,
+        "vmax_hist": round(vmax_hist, 1),
+        "umbral_kmh": round(umbral_kmh, 1),
+        "dias_desde_ultimo": int(dias_desde),
+        "ultima_fecha": ult_dt.strftime("%Y-%m-%d"),
+        "exposiciones_temporada": int(df_exp["FECHA_DT"].dt.strftime("%Y-%m-%d").nunique()),
+    }
+
+
+def calcular_microciclo_jugador_90(
+    df_master,
+    jugador,
+    pos="DEF",
+    plantilla=None,
+    fecha_ref=None,
+    baremos_xmd=None,
+    config_mapeo=None,
+):
+    """
+    Calcula el acumulado de entrenamientos del microciclo actual (lunes a domingo)
+    de un jugador individual en % de partido normalizado a 90' frente a los baremos configurables.
+    """
+    fecha_ref_dt = _to_date_safe(fecha_ref)
+    lunes_dt = fecha_ref_dt - timedelta(days=fecha_ref_dt.weekday())
+    domingo_dt = lunes_dt + timedelta(days=6)
+    lunes_str = lunes_dt.strftime("%Y-%m-%d")
+    domingo_str = domingo_dt.strftime("%Y-%m-%d")
+
+    pos_u = str(pos or "DEF").upper()
+    es_portero = pos_u == "POR"
+    baremos_all = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
+    baremo_sem = baremos_all.get("SEMANAL", DEFAULT_BAREMOS_XMD["SEMANAL"])
+
+    vacio = {
+        "tiene_datos": False,
+        "tiene_referencia": False,
+        "es_portero": es_portero,
+        "n_sesiones": 0,
+        "lunes": lunes_str,
+        "domingo": domingo_str,
+        "ref_90": {"TD": 0.0, "HSR": 0.0, "SPRINT": 0.0, "ACC_DCC": 0.0, "origen": "sin_datos", "n_partidos": 0},
+        "metricas": [],
+    }
+    jug_clean = limpiar_nombre(jugador)
+    if es_portero or not jug_clean or df_master is None or df_master.empty:
+        return vacio
+
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+    ref_j = obtener_ref_partido_jugador_90(refs_90, jug_clean, pos=pos_u)
+    tiene_ref = bool(refs_90.get("tiene_referencias") and safe_float(ref_j.get("TD", 0.0)) > 0.0)
+
+    df = _extraer_metricas_carga_df(df_master)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df["FECHA_STR"] = df["FECHA"].astype(str).str.slice(0, 10)
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+
+    df_sem = df[
+        (df["JUG_CLEAN"] == jug_clean)
+        & (df["FECHA_STR"] >= lunes_str)
+        & (df["FECHA_STR"] <= domingo_str)
+        & (~tipo_col.str.contains("Partido", na=False))
+        & (df["TD_VAL"] > 0)
+    ].copy()
+
+    if df_sem.empty:
+        return {**vacio, "tiene_referencia": tiene_ref, "ref_90": ref_j}
+
+    td_tot = float((df_sem["TD_VAL"] + _num_series(df_sem, "COMP_DIS").clip(lower=0.0)).sum())
+    hsr_tot = float((df_sem["HSR_VAL"] + _num_series(df_sem, "COMP_DIS_AI").clip(lower=0.0)).sum())
+    spr_tot = float((df_sem["SPRINT_VAL"] + _num_series(df_sem, "COMP_SPR").clip(lower=0.0)).sum())
+    mec_tot = float(
+        (
+            df_sem["ACC_DCC_VAL"]
+            + _num_series(df_sem, "COMP_ACC").clip(lower=0.0)
+            + _num_series(df_sem, "COMP_DCC").clip(lower=0.0)
+        ).sum()
+    )
+
+    valores_act = {"TD": td_tot, "HSR": hsr_tot, "SPRINT": spr_tot, "ACC_DCC": mec_tot}
+    metricas_out = []
+    for m_cfg in OBJETIVOS_MICROCICLO_90:
+        m_key = m_cfg["key"]
+        obj_rng = baremo_sem.get(m_key, [m_cfg["obj_min"], m_cfg["obj_max"]])
+        val_act = float(valores_act.get(m_key, 0.0))
+        val_ref = float(ref_j.get(m_key, 0.0)) if tiene_ref else 0.0
+        pct_val = (val_act / val_ref * 100.0) if val_ref > 0.0 else 0.0
+        dec = m_cfg["dec"]
+        unidad = m_cfg["unidad"]
+        metricas_out.append({
+            "key": m_key,
+            "titulo": m_cfg["titulo"],
+            "icono": m_cfg["icono"],
+            "pct": round(pct_val, 1),
+            "obj_min": int(obj_rng[0]),
+            "obj_max": int(obj_rng[1]),
+            "valor_actual": val_act,
+            "valor_ref": val_ref,
+            "actual_txt": f"{val_act:.{dec}f} {unidad}",
+            "ref_txt": f"{val_ref:.{dec}f} {unidad}" if val_ref > 0.0 else "S/D",
+        })
+
+    return {
+        "tiene_datos": True,
+        "tiene_referencia": tiene_ref,
+        "es_portero": False,
+        "n_sesiones": int(df_sem["FECHA_STR"].nunique()),
+        "lunes": lunes_str,
+        "domingo": domingo_str,
+        "ref_90": ref_j,
+        "metricas": metricas_out,
+    }
+
+
+def calcular_serie_28d_jugador(df_master, jugador, fecha_ref=None):
+    """
+    Construye la serie cronológica diaria de los últimos 28 días de un jugador:
+    sRPE (CARGA sumada por día) y Wellness / Dolor / TQR promediados sin ceros ni contaminación.
+    """
+    fecha_ref_dt = _to_date_safe(fecha_ref)
+    inicio_dt = fecha_ref_dt - timedelta(days=27)
+    grid_fechas = pd.date_range(start=inicio_dt, end=fecha_ref_dt, freq="D")
+
+    df_vacio = pd.DataFrame({
+        "FECHA_DT": grid_fechas,
+        "FECHA": grid_fechas.strftime("%Y-%m-%d"),
+        "sRPE": 0.0,
+        "WELLNESS": np.nan,
+        "W_Dolor": np.nan,
+        "TQR": np.nan,
+    })
+    jug_clean = limpiar_nombre(jugador)
+    if not jug_clean or df_master is None or df_master.empty:
+        return {"tiene_datos": False, "df_28d": df_vacio}
+
+    df = df_master.copy()
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    df["FECHA_DT"] = pd.to_datetime(df["FECHA"], errors="coerce").dt.normalize()
+    df = df[
+        (df["JUG_CLEAN"] == jug_clean)
+        & (df["FECHA_DT"].notna())
+        & (df["FECHA_DT"] >= pd.Timestamp(inicio_dt))
+        & (df["FECHA_DT"] <= pd.Timestamp(fecha_ref_dt))
+    ].copy()
+    if df.empty:
+        return {"tiene_datos": False, "df_28d": df_vacio}
+
+    df["CARGA_NUM"] = _num_series(df, "CARGA").clip(lower=0.0)
+    for col_w in ("WELLNESS", "W_Dolor", "TQR"):
+        if col_w in df.columns:
+            num_w = pd.to_numeric(df[col_w], errors="coerce")
+            df[col_w] = num_w.where(num_w > 0.0, np.nan)
+        else:
+            df[col_w] = np.nan
+
+    carga_d = df.groupby("FECHA_DT")["CARGA_NUM"].sum()
+    well_d = df.groupby("FECHA_DT")[["WELLNESS", "W_Dolor", "TQR"]].mean()
+
+    out = pd.DataFrame(index=grid_fechas)
+    out["sRPE"] = carga_d.reindex(grid_fechas, fill_value=0.0).astype(float)
+    for col_w in ("WELLNESS", "W_Dolor", "TQR"):
+        out[col_w] = well_d[col_w].reindex(grid_fechas).astype(float)
+
+    out = out.reset_index().rename(columns={"index": "FECHA_DT"})
+    out["FECHA"] = out["FECHA_DT"].dt.strftime("%Y-%m-%d")
+
+    tiene_datos = bool(
+        (out["sRPE"] > 0.0).any()
+        or out["WELLNESS"].notna().any()
+        or out["W_Dolor"].notna().any()
+        or out["TQR"].notna().any()
+    )
+    return {"tiene_datos": tiene_datos, "df_28d": out[["FECHA_DT", "FECHA", "sRPE", "WELLNESS", "W_Dolor", "TQR"]]}
+
+
+def calcular_densidades_gps_vs_demarcacion(
+    df_master,
+    jugador,
+    pos_esp="",
+    pos_macro="DEF",
+    plantilla=None,
+    filtro_tipo="TODOS",
+    filtro_md="TODOS",
+):
+    """
+    Calcula densidades reales GPS (m/min, HSR/min, Sprint/min, ACC+DCC/min) con fallback MIN_GPS -> MIN
+    excluyendo GPS_VIRTUAL == True, y las compara contra la media de la demarcación del jugador.
+    """
+    vacio_dens = {"m_min": 0.0, "hsr_min": 0.0, "sprint_min": 0.0, "acc_dcc_min": 0.0}
+    vacio = {
+        "tiene_datos_jugador": False,
+        "tiene_demarcacion": False,
+        "etiqueta_demarcacion": pos_esp or pos_macro or "Plantilla",
+        "n_sesiones_jug": 0,
+        "n_companeros": 0,
+        "jugador": dict(vacio_dens),
+        "demarcacion": dict(vacio_dens),
+        "df_jug_filtrado": pd.DataFrame(),
+    }
+    jug_clean = limpiar_nombre(jugador)
+    if not jug_clean or df_master is None or df_master.empty:
+        return vacio
+
+    df = _extraer_metricas_carga_df(df_master)
+    df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
+    if "GPS_VIRTUAL" in df.columns:
+        df = df[~df["GPS_VIRTUAL"].map(lambda x: safe_bool(x, False))].copy()
+
+    df = df[(df["TD_VAL"] > 0.0) & (df["MIN_EF"] > 0.0)].copy()
+    if df.empty:
+        return vacio
+
+    tipo_col = df["TIPO_SESION"].astype(str) if "TIPO_SESION" in df.columns else pd.Series("", index=df.index)
+    if filtro_tipo == "Partido":
+        df = df[tipo_col.isin(["Partido", "Partido Oficial", "Partido Amistoso"])].copy()
+    elif filtro_tipo != "TODOS":
+        df = df[tipo_col == str(filtro_tipo)].copy()
+
+    if filtro_tipo == "Entrenamiento" and filtro_md != "TODOS" and "MD" in df.columns:
+        df = df[df["MD"].astype(str) == str(filtro_md)].copy()
+
+    if df.empty:
+        return vacio
+
+    df["M_MIN"] = (df["TD_VAL"] * 1000.0) / df["MIN_EF"]
+    df["HSR_MIN"] = df["HSR_VAL"] / df["MIN_EF"]
+    df["SPRINT_MIN"] = df["SPRINT_VAL"] / df["MIN_EF"]
+    df["ACC_DCC_MIN"] = df["ACC_DCC_VAL"] / df["MIN_EF"]
+
+    df_jug = df[df["JUG_CLEAN"] == jug_clean].copy()
+    if df_jug.empty:
+        return vacio
+
+    dens_jug = {
+        "m_min": round(float(df_jug["M_MIN"].mean()), 1),
+        "hsr_min": round(float(df_jug["HSR_MIN"].mean()), 2),
+        "sprint_min": round(float(df_jug["SPRINT_MIN"].mean()), 2),
+        "acc_dcc_min": round(float(df_jug["ACC_DCC_MIN"].mean()), 2),
+    }
+
+    pos_esp_map = {}
+    pos_macro_map = {}
+    for p in (plantilla or []):
+        jc = limpiar_nombre(p.get("JUGADOR", ""))
+        if not jc:
+            continue
+        pos_esp_map[jc] = str(p.get("pos_1") or "").strip()
+        pos_macro_map[jc] = str(p.get("POS") or "DEF").upper()
+
+    df["POS_ESP_P"] = df["JUG_CLEAN"].map(lambda jc: pos_esp_map.get(jc, ""))
+    if "POS" in df.columns:
+        df["POS_MACRO_P"] = df.apply(
+            lambda r: pos_macro_map.get(r["JUG_CLEAN"], str(r["POS"] or "DEF").upper()),
+            axis=1,
+        )
+    else:
+        df["POS_MACRO_P"] = df["JUG_CLEAN"].map(lambda jc: pos_macro_map.get(jc, "DEF"))
+
+    df_otros = df[df["JUG_CLEAN"] != jug_clean].copy()
+    pos_esp_clean = str(pos_esp or "").strip()
+    pos_macro_u = str(pos_macro or "DEF").upper()
+
+    df_dem = pd.DataFrame()
+    etiqueta_dem = pos_esp_clean or pos_macro_u
+    if pos_esp_clean:
+        cand_esp = df_otros[df_otros["POS_ESP_P"] == pos_esp_clean]
+        if not cand_esp.empty:
+            df_dem = cand_esp
+            etiqueta_dem = pos_esp_clean
+    if df_dem.empty and pos_macro_u:
+        cand_macro = df_otros[df_otros["POS_MACRO_P"] == pos_macro_u]
+        if not cand_macro.empty:
+            df_dem = cand_macro
+            etiqueta_dem = f"Demarcación {pos_macro_u}"
+
+    if df_dem.empty:
+        return {
+            "tiene_datos_jugador": True,
+            "tiene_demarcacion": False,
+            "etiqueta_demarcacion": etiqueta_dem,
+            "n_sesiones_jug": int(len(df_jug)),
+            "n_companeros": 0,
+            "jugador": dens_jug,
+            "demarcacion": dict(vacio_dens),
+            "df_jug_filtrado": df_jug,
+        }
+
+    dens_dem = {
+        "m_min": round(float(df_dem["M_MIN"].mean()), 1),
+        "hsr_min": round(float(df_dem["HSR_MIN"].mean()), 2),
+        "sprint_min": round(float(df_dem["SPRINT_MIN"].mean()), 2),
+        "acc_dcc_min": round(float(df_dem["ACC_DCC_MIN"].mean()), 2),
+    }
+
+    return {
+        "tiene_datos_jugador": True,
+        "tiene_demarcacion": True,
+        "etiqueta_demarcacion": etiqueta_dem,
+        "n_sesiones_jug": int(len(df_jug)),
+        "n_companeros": int(df_dem["JUG_CLEAN"].nunique()),
+        "jugador": dens_jug,
+        "demarcacion": dens_dem,
+        "df_jug_filtrado": df_jug,
+    }
+
+
+def construir_evolucion_mensual_lesiones(df_les_filtrada, df_les_rango_base=None, fecha_ref=None):
+    """
+    Agrupa lesiones nuevas iniciadas y días totales perdidos (Burden) por Año-Mes (YYYY-MM)
+    en orden cronológico estricto, rellenando con 0 los meses intermedios de la temporada.
+    """
+    cols = ["Anio_Mes", "Lesiones", "Burden_Dias"]
+    if df_les_filtrada is None or df_les_filtrada.empty:
+        return pd.DataFrame(columns=cols)
+
+    hoy_dt = _to_date_safe(fecha_ref)
+    lesiones_por_mes = {}
+    burden_por_mes = {}
+
+    for _, row in df_les_filtrada.iterrows():
+        fecha_dt = pd.to_datetime(row.get("id_sesion"), errors="coerce")
+        if pd.isna(fecha_dt):
+            continue
+        f_ini = fecha_dt.date()
+        mes_ini = f_ini.strftime("%Y-%m")
+        lesiones_por_mes[mes_ini] = lesiones_por_mes.get(mes_ini, 0) + 1
+
+        dias_tot = int(calcular_dias_baja_lesion(row, hoy=hoy_dt))
+        for d_off in range(max(dias_tot, 0)):
+            mes_b = (f_ini + timedelta(days=d_off)).strftime("%Y-%m")
+            burden_por_mes[mes_b] = burden_por_mes.get(mes_b, 0) + 1
+
+    meses_activos = set(lesiones_por_mes.keys()) | set(burden_por_mes.keys())
+    if not meses_activos:
+        return pd.DataFrame(columns=cols)
+
+    meses_rango = set(meses_activos)
+    if df_les_rango_base is not None and not df_les_rango_base.empty:
+        fechas_base = pd.to_datetime(df_les_rango_base["id_sesion"], errors="coerce").dropna()
+        if not fechas_base.empty:
+            meses_rango.update(fechas_base.dt.strftime("%Y-%m").tolist())
+
+    periodos = [pd.Period(m, freq="M") for m in meses_rango]
+    rango_continuo = pd.period_range(start=min(periodos), end=max(periodos), freq="M")
+
+    filas = []
+    for p in rango_continuo:
+        ym = p.strftime("%Y-%m")
+        filas.append({
+            "Anio_Mes": ym,
+            "Lesiones": int(lesiones_por_mes.get(ym, 0)),
+            "Burden_Dias": int(burden_por_mes.get(ym, 0)),
+        })
+    return pd.DataFrame(filas, columns=cols)
