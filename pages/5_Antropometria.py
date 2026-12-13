@@ -11,6 +11,7 @@ from utils.auth_guard import verificar_acceso_pagina
 from utils.load_engine import limpiar_nombre, safe_float
 from utils.math_helpers import emparejar_nombre, esc_html, leer_archivo_tabular, render_kpi_elite
 from utils.pdf_generator import generar_pdf_antropometria_jugador
+from utils.ui_components import material_icon
 from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -340,17 +341,19 @@ with tab_antro_jug:
         st.markdown("<br>", unsafe_allow_html=True)
         col_img, col_info = st.columns([1, 4])
         with col_img:
+            ico_person_antro = material_icon("person", size="70px", color="#64748b")
+            avatar_antro_fallback = f'<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;">{ico_person_antro}</div>'
             if jugador_datos and jugador_datos.get("foto"):
                 try:
                     img_src = resolver_url_media(jugador_datos["foto"])
                     if img_src:
                         st.markdown(f'<img src="{esc_html(img_src)}" style="width:100%; max-width:130px; border-radius:12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">', unsafe_allow_html=True)
                     else:
-                        st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                        st.markdown(avatar_antro_fallback, unsafe_allow_html=True)
                 except Exception:
-                    st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                    st.markdown(avatar_antro_fallback, unsafe_allow_html=True)
             else:
-                st.markdown('<div style="margin-bottom: 5px; line-height: 1; display: flex; justify-content: center;"><span class="material-symbols-outlined" style="font-size: 70px; color: #64748b;">person</span></div>', unsafe_allow_html=True)
+                st.markdown(avatar_antro_fallback, unsafe_allow_html=True)
         with col_info:
             st.markdown(f"<h2 style='margin-bottom: 0px;'>{esc_html(jugador_seleccionado)}</h2>", unsafe_allow_html=True)
             if jugador_datos:
@@ -442,10 +445,13 @@ with tab_antro_jug:
                     if pd.isna(actual):
                         return f"<span style='color:#94a3b8;'>{msg_na}</span>"
                     if actual < v_min:
-                        return f"<span style='color:#f59e0b;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>warning</span> Faltan {v_min - actual:.1f} {unidad}</span>"
+                        ico_w = material_icon("warning", size="1rem", color="#f59e0b", extra_style="margin-right: 4px;")
+                        return f"<span style='color:#f59e0b; display:inline-flex; align-items:center;'>{ico_w} Faltan {v_min - actual:.1f} {unidad}</span>"
                     elif actual > v_max:
-                        return f"<span style='color:#ef4444;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>error</span> Sobran {actual - v_max:.1f} {unidad}</span>"
-                    return "<span style='color:#10b981;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1rem;'>check_circle</span> En rango</span>"
+                        ico_e = material_icon("error", size="1rem", color="#ef4444", extra_style="margin-right: 4px;")
+                        return f"<span style='color:#ef4444; display:inline-flex; align-items:center;'>{ico_e} Sobran {actual - v_max:.1f} {unidad}</span>"
+                    ico_ok = material_icon("check_circle", size="1rem", color="#10b981", extra_style="margin-right: 4px;")
+                    return f"<span style='color:#10b981; display:inline-flex; align-items:center;'>{ico_ok} En rango</span>"
 
                 est_peso = evaluar_objetivo(peso_actual, peso_min, peso_max, "kg", msg_na="Sin datos")
                 est_grasa = evaluar_objetivo(grasa_actual, grasa_min, grasa_max, "%", msg_na="Sin pliegues")

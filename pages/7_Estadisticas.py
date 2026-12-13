@@ -20,6 +20,7 @@ from utils.load_engine import (
     safe_float,
 )
 from utils.math_helpers import esc_html, mostrar_tabla_moderna, obtener_firma_datos_sesion, render_kpi_elite
+from utils.ui_components import material_icon
 from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD ---
@@ -829,7 +830,7 @@ def _render_stats_jugadores_fragment():
                     if img_src:
                         avatar_html = f'<img src="{esc_html(img_src)}" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover; margin-right: 10px; border: 1px solid #1c1f26;">'
                     else:
-                        avatar_html = '<span class="material-symbols-outlined" style="font-size: 20px; color: #64748b; margin-right: 10px; vertical-align: middle;">person</span>'
+                        avatar_html = material_icon("person", size="20px", color="#64748b", extra_style="margin-right: 10px;")
 
                     st.markdown(
                         f"""

@@ -1022,6 +1022,40 @@ def es_dia_libre(sesiones, fecha_ref=None):
     return True
 
 
+MD1_DESC_TOKENS = frozenset({"md-1", "md - 1", "md -1", "md- 1", "tapering", "activacion"})
+
+
+def clasificar_contexto_dia_microciclo(sesiones, fecha_ref=None):
+    """Clasifica si la fecha es día libre, MATCH DAY o MD-1 (tapering) para suprimir alertas de carga baja."""
+    if fecha_ref is None:
+        fecha_dt = date.today()
+    elif isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime):
+        fecha_dt = fecha_ref
+    else:
+        fecha_dt = pd.to_datetime(fecha_ref).date()
+
+    fecha_str = fecha_dt.strftime("%Y-%m-%d")
+    manana_str = (fecha_dt + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    dia_libre = es_dia_libre(sesiones, fecha_dt)
+    ses_hoy = [s for s in (sesiones or []) if str(s.get("fecha", ""))[:10] == fecha_str]
+    ses_manana = [s for s in (sesiones or []) if str(s.get("fecha", ""))[:10] == manana_str]
+
+    es_match_day = any("partido" in limpiar_nombre(s.get("tipo", "")) for s in ses_hoy)
+    es_md_minus_1 = (not es_match_day) and (
+        any("partido" in limpiar_nombre(s.get("tipo", "")) for s in ses_manana)
+        or any(limpiar_nombre(s.get("descripcion", "")) in MD1_DESC_TOKENS for s in ses_hoy)
+    )
+    suprimir_carga_baja = dia_libre or es_match_day or es_md_minus_1
+
+    return {
+        "es_dia_libre": dia_libre,
+        "es_match_day": es_match_day,
+        "es_md_minus_1": es_md_minus_1,
+        "suprimir_carga_baja": suprimir_carga_baja,
+    }
+
+
 def es_jugador_excluido_alertas_carga(estado_disponibilidad=None, tiene_lesion_activa=False):
     """Indica si un jugador debe quedar excluido de alertas estándar de carga de grupo."""
     if tiene_lesion_activa:
@@ -1790,12 +1824,12 @@ def traducir_banderas_vestuario(
     if "EWMA_SPRINT" in ext_flags_det:
         lvl_s, rt_s = ext_flags_det["EWMA_SPRINT"]
         desc_s = "Pico alto de sprint esta semana" if lvl_s == "rojo" else "Carga elevada de sprint esta semana"
-        items.append({"desc": desc_s, "metric": f"ACWR {rt_s:.2f}", "lvl": lvl_s})
+        items.append({"desc": desc_s, "metric": f"ACWR {rt_s:.2f}", "lvl": lvl_s, "codigo": "sprint_alto", "es_aguda": True})
 
     if "EWMA_DIS_AI" in ext_flags_det:
         lvl_h, rt_h = ext_flags_det["EWMA_DIS_AI"]
         desc_h = "Pico alto de alta velocidad (HSR)" if lvl_h == "rojo" else "Alta velocidad (HSR) elevada"
-        items.append({"desc": desc_h, "metric": f"ACWR {rt_h:.2f}", "lvl": lvl_h})
+        items.append({"desc": desc_h, "metric": f"ACWR {rt_h:.2f}", "lvl": lvl_h, "codigo": "hsr_alto", "es_aguda": True})
 
     acc_det = ext_flags_det.get("EWMA_ACC")
     dcc_det = ext_flags_det.get("EWMA_DCC")
@@ -1806,16 +1840,16 @@ def traducir_banderas_vestuario(
             partes_ad.append(f"ACC {acc_det[1]:.2f}")
         if dcc_det:
             partes_ad.append(f"DCC {dcc_det[1]:.2f}")
-        items.append({"desc": "Sobrecarga de aceleraciones/frenadas", "metric": f"ACWR {' / '.join(partes_ad)}", "lvl": lvl_ad})
+        items.append({"desc": "Sobrecarga de aceleraciones/frenadas", "metric": f"ACWR {' / '.join(partes_ad)}", "lvl": lvl_ad, "codigo": "mec_alto", "es_aguda": True})
 
     # 2. Carga Interna (suprimiendo carga baja en días libres)
     if b1_lvl in ("rojo", "amarillo"):
         if rt_int >= ACWR_DANGER:
-            items.append({"desc": "Pico elevado de carga interna", "metric": f"ACWR {rt_int:.2f}", "lvl": "rojo"})
+            items.append({"desc": "Pico elevado de carga interna", "metric": f"ACWR {rt_int:.2f}", "lvl": "rojo", "codigo": "carga_alta", "es_aguda": True})
         elif rt_int >= ACWR_WARN_MIN:
-            items.append({"desc": "Carga interna elevada", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo"})
+            items.append({"desc": "Carga interna elevada", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo", "codigo": "carga_elevada", "es_aguda": True})
         elif (not dia_libre) and rt_int <= ACWR_LOW:
-            items.append({"desc": "Carga semanal baja respecto a su media", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo"})
+            items.append({"desc": "Carga semanal baja respecto a su media", "metric": f"ACWR {rt_int:.2f}", "lvl": "amarillo", "codigo": "carga_baja", "es_aguda": True})
 
     # 3. Dolor y Recuperación
     if b3_lvl in ("rojo", "amarillo"):
@@ -1824,34 +1858,34 @@ def traducir_banderas_vestuario(
             a.get("lvl") == "rojo" and a.get("titulo") == "Daño Muscular" for a in alertas_r
         )
         if dolor_rojo:
-            items.append({"desc": "Dolor muscular agudo", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": "rojo"})
+            items.append({"desc": "Dolor muscular agudo", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": "rojo", "codigo": "dolor_agudo", "es_aguda": True})
         elif w_dolor >= MIN_DOLOR_AMARILLO or "Sobrecarga Tisular" in titulos_r:
             lvl_d = "amarillo" if w_dolor < VETO_DOLOR_ROJO else "rojo"
-            items.append({"desc": "Molestia muscular por encima de su media", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": lvl_d})
+            items.append({"desc": "Molestia muscular por encima de su media", "metric": f"Dolor {w_dolor:.0f}/7", "lvl": lvl_d, "codigo": "molestia_muscular", "es_aguda": True})
 
         if "Fatiga Sistémica" in titulos_r or "Fatiga Muscular" in titulos_r:
-            items.append({"desc": "Fatiga acumulada al inicio de sesión", "metric": f"TQR {tqr:.0f}/10", "lvl": "rojo"})
+            items.append({"desc": "Fatiga acumulada al inicio de sesión", "metric": f"TQR {tqr:.0f}/10", "lvl": "rojo", "codigo": "fatiga_tqr", "es_aguda": True})
 
         if "Discordancia TQR/Wellness" in titulos_r:
-            items.append({"desc": "Recuperación irregular", "metric": "TQR vs Wellness", "lvl": "amarillo"})
+            items.append({"desc": "Recuperación irregular", "metric": "TQR vs Wellness", "lvl": "amarillo", "codigo": "recuperacion_irregular", "es_aguda": True})
         elif readiness_val is not None and readiness_val < 65.0 and not dolor_rojo and "Fatiga Sistémica" not in titulos_r and "Fatiga Muscular" not in titulos_r:
-            items.append({"desc": "Recuperación por debajo de su nivel habitual", "metric": f"Readiness {readiness_val:.0f}%", "lvl": "amarillo"})
+            items.append({"desc": "Recuperación por debajo de su nivel habitual", "metric": f"Readiness {readiness_val:.0f}%", "lvl": "amarillo", "codigo": "readiness_bajo", "es_aguda": True})
 
     # 4. Exposición a Velocidad Máxima
     if b4_lvl in ("rojo", "amarillo") and dias_sin_vmax is not None:
-        items.append({"desc": "Falta estímulo de velocidad máxima", "metric": f"{int(dias_sin_vmax)} días", "lvl": b4_lvl})
+        items.append({"desc": "Falta estímulo de velocidad máxima", "metric": f"{int(dias_sin_vmax)} días", "lvl": b4_lvl, "codigo": "falta_vmax", "es_aguda": True})
 
     # 5. Monotonía, Strain y Coste físico
     if b5_lvl in ("rojo", "amarillo"):
         if burnout_rojo:
-            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": f"Strain {strain:.0f}", "lvl": "rojo"})
+            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": f"Strain {strain:.0f}", "lvl": "rojo", "codigo": "burnout_strain", "es_aguda": True})
         elif burnout_ambar:
-            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": "Strain elevado", "lvl": "amarillo"})
+            items.append({"desc": "Fatiga acumulada y monotonía alta", "metric": "Strain elevado", "lvl": "amarillo", "codigo": "strain_elevado", "es_aguda": True})
         if alertas_efi:
             lvl_e = "rojo" if any(a.get("lvl") == "rojo" for a in alertas_efi) else "amarillo"
-            items.append({"desc": "Coste físico por encima de su media", "metric": "Eficiencia en sesión", "lvl": lvl_e})
+            items.append({"desc": "Coste físico por encima de su media", "metric": "Eficiencia en sesión", "lvl": lvl_e, "codigo": "eficiencia_alta", "es_aguda": True})
 
-    # 6. Historial reciente de lesión
+    # 6. Historial reciente de lesión (factor de contexto, no alerta aguda)
     if b6_lvl in ("rojo", "amarillo"):
         if lesion_reciente_txt:
             m_dias = re.search(r"hace (\d+)d", str(lesion_reciente_txt))
@@ -1860,24 +1894,29 @@ def traducir_banderas_vestuario(
             met_h = ", ".join(zonas_rep)
         else:
             met_h = "Historial <180 días"
-        items.append({"desc": "Antecedente lesional reciente", "metric": met_h, "lvl": b6_lvl})
+        items.append({"desc": "Antecedente lesional reciente", "metric": met_h, "lvl": b6_lvl, "codigo": "antecedente_lesional", "es_aguda": False})
 
-    orden_lvl = {"rojo": 0, "amarillo": 1, "verde": 2}
-    items.sort(key=lambda x: orden_lvl.get(x["lvl"], 3))
+    orden_lvl = {"rojo": 0, "amarillo": 1, "contexto": 2, "verde": 3}
+    items.sort(key=lambda x: orden_lvl.get(x["lvl"], 4))
     return items
 
 
 def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=None, ewma_cache=None):
     """
-    Evalúa los focos de atención para Inicio.py sin tope fijo de tarjetas:
-    - Focos principales: Riesgo Alto (rojo), veto de dolor agudo (W_Dolor >= 5 o daño muscular rojo) o >= 2 banderas activas.
-    - Avisos moderados aislados: jugadores con exactamente 1 bandera moderada (para resumen compacto discreto).
+    Evalúa los focos de atención para Inicio.py filtrando falsos positivos:
+    - 'Antecedente lesional reciente' (Bandera 6) es solo contexto y nunca dispara tarjeta por sí solo ni con carga baja.
+    - 'Carga semanal baja' (ACWR <= 0.80) se suprime en días libres, MATCH DAY y MD-1 (tapering).
+    - Focos principales: Riesgo Alto agudo (pts >= 50 o >= 2 banderas agudas rojas), veto clínico de dolor agudo
+      o >= 2 alertas agudas reales combinadas.
     """
     fecha_ref_dt = (
         fecha_ref
         if isinstance(fecha_ref, date) and not isinstance(fecha_ref, datetime)
         else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
     )
+    ctx_dia = clasificar_contexto_dia_microciclo(sesiones, fecha_ref_dt)
+    suprimir_carga_baja = ctx_dia["suprimir_carga_baja"]
+
     panel = evaluar_panel_banderas_riesgo(
         df_master=df_master,
         plantilla=plantilla,
@@ -1897,34 +1936,65 @@ def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=Non
 
     if df_disp is not None and not df_disp.empty:
         for _, row in df_disp.iterrows():
-            sem = row.get("Semaforo", "Bajo")
             veto_dolor = bool(row.get("Veto_Dolor", False))
             dolor_rojo = bool(row.get("Dolor_Rojo", False))
-            n_act = int(row.get("Banderas_Activas", 0))
-            n_roj = int(row.get("Banderas_Rojas", 0))
+            detalle_b = row.get("Detalle_Banderas", []) or []
             alertas_vest = row.get("Banderas_Vestuario", []) or []
 
-            es_principal = (sem == "Alto") or veto_dolor or dolor_rojo or (n_act >= 2)
-            if es_principal and alertas_vest:
-                lvl_card = "rojo" if (sem == "Alto" or dolor_rojo or n_roj >= 1) else "amarillo"
+            # Evaluar únicamente las 5 banderas agudas (excluir Bandera 6 de historial lesional y carga baja en MD/MD-1/descanso)
+            agudas_detalle = []
+            for b_it in detalle_b:
+                if b_it.get("nombre") == "Historial Reciente (Modulador)":
+                    continue
+                if suprimir_carga_baja and str(b_it.get("motivo", "")).startswith("Descenso agudo de carga"):
+                    continue
+                if b_it.get("lvl") in ("rojo", "amarillo"):
+                    agudas_detalle.append(b_it)
+
+            n_agudas = len(agudas_detalle)
+            n_agudas_rojas = sum(1 for b_it in agudas_detalle if b_it.get("lvl") == "rojo")
+            pts_agudas = sum(safe_float(b_it.get("pts", 0.0)) for b_it in agudas_detalle)
+
+            alertas_agudas = [
+                al for al in alertas_vest
+                if al.get("es_aguda", True)
+                and al.get("codigo") != "antecedente_lesional"
+                and not (suprimir_carga_baja and al.get("codigo") == "carga_baja")
+            ]
+            alertas_contexto = [
+                {**al, "lvl": "contexto"}
+                for al in alertas_vest
+                if (not al.get("es_aguda", True)) or al.get("codigo") == "antecedente_lesional"
+            ]
+
+            riesgo_alto_agudo = (pts_agudas >= 50.0) or (n_agudas_rojas >= 2)
+            es_principal = riesgo_alto_agudo or veto_dolor or dolor_rojo or (n_agudas >= 2)
+
+            if es_principal and alertas_agudas:
+                lvl_card = "rojo" if (riesgo_alto_agudo or dolor_rojo or n_agudas_rojas >= 1) else "amarillo"
+                semaforo_inicio = "Alto" if riesgo_alto_agudo else ("Moderado" if (n_agudas >= 2 or veto_dolor) else "Bajo")
+                alertas_mostrar = list(alertas_agudas) + alertas_contexto
                 focos_principales.append({
                     "jugador": row["JUGADOR"],
                     "nivel": lvl_card,
-                    "semaforo": sem,
-                    "n_banderas": n_act,
-                    "alertas": alertas_vest,
+                    "semaforo": semaforo_inicio,
+                    "n_banderas": n_agudas,
+                    "alertas": alertas_mostrar,
                 })
-            elif n_act == 1 and alertas_vest:
+            elif n_agudas == 1 and alertas_agudas:
                 avisos_moderados.append({
                     "jugador": row["JUGADOR"],
-                    "nivel": alertas_vest[0].get("lvl", "amarillo"),
-                    "alerta": alertas_vest[0],
+                    "nivel": alertas_agudas[0].get("lvl", "amarillo"),
+                    "alerta": alertas_agudas[0],
                 })
 
     return {
         "focos_principales": focos_principales,
         "avisos_moderados": avisos_moderados,
-        "es_dia_libre": bool(panel.get("es_dia_libre", False)),
+        "es_dia_libre": bool(ctx_dia["es_dia_libre"]),
+        "es_match_day": bool(ctx_dia["es_match_day"]),
+        "es_md_minus_1": bool(ctx_dia["es_md_minus_1"]),
+        "suprimir_carga_baja": bool(suprimir_carga_baja),
         "bajas_medicas": sorted(bajas_medicas),
         "readaptacion": sorted(readaptacion),
         "fecha_ref": panel.get("fecha_ref", fecha_ref_dt.strftime("%Y-%m-%d")),

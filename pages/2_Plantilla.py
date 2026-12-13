@@ -22,6 +22,7 @@ from utils.load_engine import (
     safe_float,
 )
 from utils.math_helpers import esc_html, get_base64_of_bin_file, mostrar_tabla_moderna, render_estado_vacio
+from utils.ui_components import material_icon
 from database.db_manager import guardar_datos, resolver_url_media
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -98,17 +99,19 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
                         rd_col = color_readiness(rd_val, rd_info["w_dolor"]) if rd_info else "#334155"
                         rd_txt = f"{rd_val:.0f}%" if rd_info else "S/D"
                         
+                        ico_person_avatar = material_icon("person", size="34px", color="#64748b")
+                        avatar_fallback_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;">{ico_person_avatar}</div>'
                         if jug.get("foto"):
                             try:
                                 img_src = resolver_url_media(jug["foto"])
                                 if img_src:
                                     img_html = f'<img src="{esc_html(img_src)}" style="border-color: {est_col};">'
                                 else:
-                                    img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
+                                    img_html = avatar_fallback_html
                             except Exception:
-                                img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
+                                img_html = avatar_fallback_html
                         else:
-                            img_html = f'<div style="height: 58px; width: 58px; margin: 4px auto 6px auto; border-radius: 50%; border: 2px solid {est_col}; display: flex; align-items: center; justify-content: center; background: #0b0e14;"><span class="material-symbols-outlined" style="font-size: 34px; color: #64748b;">person</span></div>'
+                            img_html = avatar_fallback_html
                         
                         nombre_esc = esc_html(nombre)
                         dorsal_esc = esc_html(dorsal)

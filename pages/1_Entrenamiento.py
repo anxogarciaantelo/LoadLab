@@ -51,6 +51,7 @@ from utils.math_helpers import (
     validar_columnas_excel,
 )
 from utils.pdf_generator import generar_pdf_completo, generar_pdf_microciclo
+from utils.ui_components import material_icon
 from database.db_manager import guardar_datos, reconstruir_dataframes_globales
 
 # --- COMPROBACIÓN DE SEGURIDAD Y SESIÓN ---
@@ -124,7 +125,11 @@ if vista_ent_sel == vistas_ent[0]:
             st.session_state.cal_offset -= 1
             st.rerun(scope="fragment")
         with c_nav2:
-            st.markdown(f"<h4 style='text-align: center; color: #f8fafc; margin-top: 0; margin-bottom: 10px; font-size: 1.15rem; text-transform: uppercase; font-weight: 800; letter-spacing: 1px;'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1.2rem; margin-right: 6px; color: #C5A059;'>calendar_month</span>{meses_nombres[month]} {year}</h4>", unsafe_allow_html=True)
+            ico_cal = material_icon("calendar_month", size="1.2rem", color="#C5A059")
+            st.markdown(
+                f"<h4 style='text-align: center; color: #f8fafc; margin-top: 0; margin-bottom: 10px; font-size: 1.15rem; text-transform: uppercase; font-weight: 800; letter-spacing: 1px; display: flex; align-items: center; justify-content: center; gap: 7px;'>{ico_cal}<span>{meses_nombres[month]} {year}</span></h4>",
+                unsafe_allow_html=True,
+            )
         if c_nav3.button(":material/chevron_right:", use_container_width=True, key="cal_next_mes"):
             st.session_state.cal_offset += 1
             st.rerun(scope="fragment")
@@ -2366,7 +2371,8 @@ elif vista_ent_sel == vistas_ent[3]:
                                             
                                             target_90_html = ""
                                             if c.get("Target_Base", 60) == 90:
-                                                target_90_html = "<span style='color: #f59e0b; margin-left: 5px;' title='Target 90 minutos por desentrenamiento'><span class='material-symbols-outlined' style='vertical-align: text-bottom; font-size: 1.1rem;'>warning</span> Target 90'</span>"
+                                                ico_warn_t90 = material_icon("warning", size="1.05rem", color="#f59e0b", extra_style="margin-right: 4px;")
+                                                target_90_html = f"<span style='color: #f59e0b; margin-left: 5px; display:inline-flex; align-items:center;' title='Target 90 minutos por desentrenamiento'>{ico_warn_t90} Target 90'</span>"
 
                                             st.markdown(f"""
                                             <div style="background: #111318; border: 1px solid #1c1f26; border-left: 4px solid #C5A059; padding: 12px; border-radius: 8px; margin-bottom: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.15);">
