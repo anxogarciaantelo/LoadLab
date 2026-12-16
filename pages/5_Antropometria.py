@@ -820,7 +820,7 @@ with tab_antro_jug:
             pdf_key = f"pdf_antro_{jugador_seleccionado}"
             
             if pdf_key not in st.session_state:
-                if st.button(":material/picture_as_pdf: Generar PDF Antropométrico", use_container_width=True):
+                if st.button(":material/picture_as_pdf: Generar PDF Antropométrico", type="secondary", use_container_width=True):
                     with st.spinner("Procesando gráficos y compilando PDF..."):
                         jugador_info = f"{jugador_datos.get('pos_1', jugador_datos.get('POS', ''))} | Edad: {jugador_datos.get('edad', '-')} | Altura: {jugador_datos.get('altura', '-')} cm" if jugador_datos else ""
                         kpis_pes = {
@@ -851,7 +851,7 @@ with tab_antro_jug:
                         use_container_width=True
                     )
                 with c_down2:
-                    if st.button(":material/delete: Descartar PDF", use_container_width=True):
+                    if st.button(":material/delete: Descartar PDF", type="secondary", use_container_width=True):
                         del st.session_state[pdf_key]
                         st.rerun()
 
@@ -862,7 +862,7 @@ with tab_antro_jug:
             st.markdown("#### :material/folder_zip: Descarga Masiva (Toda la Plantilla)")
             st.caption("Genera un archivo ZIP que contendrá los informes individuales en PDF de todos los jugadores.")
             
-            if st.button(":material/folder_zip: Generar ZIP con todos los informes", use_container_width=True):
+            if st.button(":material/folder_zip: Generar ZIP con todos los informes", type="secondary", use_container_width=True):
                 import zipfile
                 import io
                 
@@ -980,7 +980,7 @@ with tab_antro_jug:
                         use_container_width=True
                     )
                 with c_z2:
-                    if st.button(":material/delete: Descartar ZIP", use_container_width=True):
+                    if st.button(":material/delete: Descartar ZIP", type="secondary", use_container_width=True):
                         del st.session_state["zip_antro_all"]
                         st.rerun()
 
@@ -1011,7 +1011,7 @@ with tab_antro_up:
     with c_up2:
         archivo_antro = st.file_uploader("Sube el Excel o CSV mensual de antropometría:", type=["xlsx", "csv"])
     
-    if st.button(":material/upload: Procesar Archivo Antropométrico") and archivo_antro is not None:
+    if st.button(":material/upload: Procesar Archivo Antropométrico", type="primary", use_container_width=True) and archivo_antro is not None:
         try:
             df_up = leer_archivo_tabular(archivo_antro)
             if df_up.empty:
@@ -1136,7 +1136,7 @@ with tab_antro_edit:
         )
         
         # Botón para consolidar cambios
-        if st.button(":material/save: Guardar Cambios de la Tabla"):
+        if st.button(":material/save: Guardar Cambios de la Tabla", type="primary", use_container_width=True):
             nuevos_registros = []
             for _, row in edited_df.iterrows():
                 # Validación de seguridad: no guardar filas vacías o sin jugador

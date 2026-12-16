@@ -33,6 +33,7 @@ _MATERIAL_SVG_PATHS = {
     "shield": '<path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>',
     "speed": '<path d="m20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44zm-9.79 6.84a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83z"/>',
     "sports_score": '<path d="M11 6H9V4h2v2zm4-2h-2v2h2V4zM9 14h2v-2H9v2zm10-4V8h-2v2h2zm0 4v-2h-2v2h2zm-6 0h2v-2h-2v2zm6-10h-2v2h2V4zm-6 4V6h-2v2h2zm-6 2V8h2V6H7V4H5v16h2v-8h2v-2H7zm8 2h2v-2h-2v2zm-4-2v2h2v-2h-2zM9 8v2h2V8H9zm4 2h2V8h-2v2zm2-4v2h2V6h-2z"/>',
+    "sports_soccer": '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 3.3 1.35-.95a8 8 0 0 1 4.38 3.34l-.39 1.34-1.35.46L13 6.7V5.3zm-3.35-.95L11 5.3v1.4L7.01 9.49l-1.35-.46-.39-1.34a8.01 8.01 0 0 1 4.38-3.34zM7.08 17.11l-1.14.1A7.938 7.938 0 0 1 4 12c0-.12.01-.23.02-.35l1-.73 1.38.48 1.46 4.34-.78 1.37zm7.42 2.48c-.79.26-1.63.41-2.5.41s-1.71-.15-2.5-.41l-.69-1.49.64-1.1h5.11l.64 1.11-.7 1.48zM14.27 15H9.73l-1.35-4.02L12 8.44l3.63 2.54L14.27 15zm3.79 2.21-1.14-.1-.79-1.37 1.46-4.34 1.39-.47 1 .73c.01.11.02.22.02.34 0 1.99-.73 3.81-1.94 5.21z"/>',
     "sync": '<path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>',
     "traffic": '<path d="M20 10h-3V8.86c1.72-.45 3-2 3-3.86h-3V4c0-.55-.45-1-1-1H8c-.55 0-1 .45-1 1v1H4c0 1.86 1.28 3.41 3 3.86V10H4c0 1.86 1.28 3.41 3 3.86V15H4c0 1.86 1.28 3.41 3 3.86V20c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-1.14c1.72-.45 3-2 3-3.86h-3v-1.14c1.72-.45 3-2 3-3.86zm-8 9c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2zm0-5c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2zm0-5c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2z"/>',
     "verified": '<path d="m23 12-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82L8.6 22.5l3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12zm-12.91 4.72-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z"/>',
@@ -281,8 +282,9 @@ def render_microcycle_progress_bar(
     valor_actual_txt,
     ref_partido_txt,
     icono="directions_run",
+    minutos_ref_partido=95,
 ):
-    """Renderiza una barra de progreso de carga semanal (% de partido normalizado a 90') con banda objetivo."""
+    """Renderiza una barra de progreso de carga semanal (% vs partido) con banda objetivo."""
     pct_val = max(0.0, float(pct_partido or 0.0))
     escala_max = max(float(obj_max) * 1.25, pct_val * 1.05, 160.0)
     fill_w = min(100.0, (pct_val / escala_max) * 100.0)
@@ -314,7 +316,7 @@ def render_microcycle_progress_bar(
         f'<div class="ll-progress-meta" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 10px; color:#94a3b8; font-size:0.74rem; font-weight:600;">'
         f'<span style="white-space:nowrap;">Sem. actual: <strong style="color:#e2e8f0;">{esc_html(valor_actual_txt)}</strong></span>'
         f'{sep_html}'
-        f'<span style="white-space:nowrap;">Ref. 90\': <strong style="color:#e2e8f0;">{esc_html(ref_partido_txt)}</strong></span>'
+        f'<span style="white-space:nowrap;">Ref. {int(minutos_ref_partido)}\': <strong style="color:#e2e8f0;">{esc_html(ref_partido_txt)}</strong></span>'
         f'{sep_html}'
         f'<span style="white-space:nowrap;">Obj: <strong style="color:#10b981;">{int(obj_min)}–{int(obj_max)}%</strong></span>'
         f'</div>'

@@ -328,7 +328,9 @@ def construir_motor_ewma(df_master, fecha_hasta=None):
     # Días abiertos solo con Wellness matutino (sin RPE ni GPS cargado todavía)
     carga_eq = df.groupby("FECHA_DT")["CARGA"].sum()
     dis_eq = df.groupby("FECHA_DT")["DIS"].sum() if "DIS" in df.columns else pd.Series(0.0, index=carga_eq.index)
-    fechas_pendientes_carga = carga_eq[(carga_eq == 0.0) & (dis_eq == 0.0)].index
+    rpe_eq = df.groupby("FECHA_DT")["RPE"].sum() if "RPE" in df.columns else pd.Series(0.0, index=carga_eq.index)
+    fechas_con_carga = carga_eq[(carga_eq > 0.0) | (dis_eq > 0.0) | (rpe_eq > 0.0)].index
+    fechas_pendientes_carga = carga_eq[(carga_eq == 0.0) & (dis_eq == 0.0) & (rpe_eq == 0.0)].index
 
     ewma_cache = {
         "min_fecha": fecha_min,
@@ -385,9 +387,17 @@ def construir_motor_ewma(df_master, fecha_hasta=None):
             ready_float_df[jug_col] = ready_col_s
 
         if len(fechas_pendientes) > 0:
+            fechas_con_carga_ord = sorted(fechas_con_carga)
             aguda_df.loc[fechas_pendientes] = np.nan
             cronica_df.loc[fechas_pendientes] = np.nan
             ready_float_df.loc[fechas_pendientes] = np.nan
+            for f_p in fechas_pendientes:
+                prev_carga = [f_c for f_c in fechas_con_carga_ord if f_c < f_p]
+                if prev_carga:
+                    f_ref_c = prev_carga[-1]
+                    aguda_df.loc[f_p] = aguda_df.loc[f_ref_c]
+                    cronica_df.loc[f_p] = cronica_df.loc[f_ref_c]
+                    ready_float_df.loc[f_p] = ready_float_df.loc[f_ref_c]
             aguda_df = aguda_df.ffill().fillna(0.0)
             cronica_df = cronica_df.ffill().fillna(0.0)
             ready_float_df = ready_float_df.ffill().fillna(0.0)
@@ -423,6 +433,61 @@ def construir_motor_ewma(df_master, fecha_hasta=None):
         df[ready_col] = df[ready_col].fillna(False).astype(bool)
 
     return df, ewma_cache
+
+
+def _mask_filas_con_carga(df):
+    """Devuelve máscara booleana de filas con carga o GPS/RPE registrado (> 0)."""
+    if df is None or df.empty:
+        return pd.Series(dtype=bool)
+    cols_carga = (
+        "CARGA", "DIS", "RPE", "DIS AI", "HID >21", "ACC", "ACC >3",
+        "DCC", "DCC >3", "HID >24", "COMP_DIS_AI", "COMP_ACC", "COMP_DCC",
+    )
+    mask = pd.Series(False, index=df.index, dtype=bool)
+    for col in cols_carga:
+        if col in df.columns:
+            mask = mask | (_num_series(df, col) > 0.0)
+    return mask
+
+
+def obtener_fecha_evaluacion_ewma(df_master=None, sesiones=None, fecha_ref=None):
+    """
+    Determina la fecha efectiva de evaluación EWMA del equipo:
+    - Si en `fecha_ref` ya existe al menos una sesión con carga registrada, usa `fecha_ref`.
+    - Si en `fecha_ref` todavía no hay carga (día libre o sesión pendiente), usa la fecha
+      de la última sesión con carga registrada sin inyectar un 0.0 prematuro.
+    """
+    fecha_ref_dt = _to_date_safe(fecha_ref)
+    fecha_ref_str = fecha_ref_dt.strftime("%Y-%m-%d")
+
+    fechas_con_carga = set()
+    if df_master is not None and not df_master.empty and "FECHA" in df_master.columns:
+        df_f = df_master.copy()
+        df_f["FECHA_STR"] = df_f["FECHA"].astype(str).str.slice(0, 10)
+        df_f = df_f[df_f["FECHA_STR"] <= fecha_ref_str]
+        if not df_f.empty:
+            mask_c = _mask_filas_con_carga(df_f)
+            if mask_c.any():
+                fechas_con_carga.update(df_f.loc[mask_c, "FECHA_STR"].dropna().astype(str).tolist())
+    elif sesiones:
+        cols_chk = (
+            "CARGA", "DIS", "RPE", "DIS AI", "HID >21", "ACC", "ACC >3",
+            "DCC", "DCC >3", "HID >24", "COMP_DIS_AI", "COMP_ACC", "COMP_DCC",
+        )
+        for s in sesiones:
+            if not s.get("informe_generado") or not s.get("datos_informe"):
+                continue
+            f_s = str(s.get("fecha", ""))[:10]
+            if not f_s or f_s > fecha_ref_str:
+                continue
+            if any(any(safe_float(d.get(c, 0.0)) > 0.0 for c in cols_chk) for d in s.get("datos_informe", [])):
+                fechas_con_carga.add(f_s)
+
+    if fecha_ref_str in fechas_con_carga:
+        return fecha_ref_str
+    if fechas_con_carga:
+        return max(fechas_con_carga)
+    return fecha_ref_str
 
 
 def _resolver_ewma_cache(fecha_objetivo, df_master=None, sesiones=None, ewma_cache=None):
@@ -1326,6 +1391,9 @@ def evaluar_panel_banderas_riesgo(
     fecha_ref_date = fecha_ref_dt.date()
     fecha_ref_str = fecha_ref_date.strftime("%Y-%m-%d")
     dia_libre = es_dia_libre(sesiones, fecha_ref_date) if respetar_dia_libre else False
+    fecha_ewma_str = obtener_fecha_evaluacion_ewma(df_master=df_master, sesiones=sesiones, fecha_ref=fecha_ref_date)
+    sesion_pendiente_carga = fecha_ewma_str < fecha_ref_str
+    suprimir_desentrenamiento = dia_libre or (respetar_dia_libre and sesion_pendiente_carga)
 
     disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=fecha_ref_date)
 
@@ -1339,18 +1407,43 @@ def evaluar_panel_banderas_riesgo(
             })
 
     if df_master is None or df_master.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
+        return {
+            "disponibles": pd.DataFrame(),
+            "excluidos": excluidos,
+            "fecha_ref": fecha_ref_str,
+            "fecha_ewma": fecha_ewma_str,
+            "sesion_pendiente_carga": bool(sesion_pendiente_carga),
+            "es_dia_libre": dia_libre,
+        }
 
     df = df_master.copy()
     df["FECHA_DT"] = pd.to_datetime(df["FECHA"], errors="coerce").dt.normalize()
     df = df[(df["FECHA_DT"].notna()) & (df["FECHA_DT"] <= fecha_ref_dt)].copy()
     if df.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
+        return {
+            "disponibles": pd.DataFrame(),
+            "excluidos": excluidos,
+            "fecha_ref": fecha_ref_str,
+            "fecha_ewma": fecha_ewma_str,
+            "sesion_pendiente_carga": bool(sesion_pendiente_carga),
+            "es_dia_libre": dia_libre,
+        }
 
     df["JUGADOR_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
     df = df[df["JUGADOR_CLEAN"] != ""].copy()
     if df.empty:
-        return {"disponibles": pd.DataFrame(), "excluidos": excluidos, "fecha_ref": fecha_ref_str, "es_dia_libre": dia_libre}
+        return {
+            "disponibles": pd.DataFrame(),
+            "excluidos": excluidos,
+            "fecha_ref": fecha_ref_str,
+            "fecha_ewma": fecha_ewma_str,
+            "sesion_pendiente_carga": bool(sesion_pendiente_carga),
+            "es_dia_libre": dia_libre,
+        }
+
+    fecha_ewma_str = obtener_fecha_evaluacion_ewma(df_master=df, sesiones=sesiones, fecha_ref=fecha_ref_date)
+    sesion_pendiente_carga = fecha_ewma_str < fecha_ref_str
+    suprimir_desentrenamiento = dia_libre or (respetar_dia_libre and sesion_pendiente_carga)
 
     df = _preparar_columnas_ewma_df(df)
 
@@ -1394,8 +1487,8 @@ def evaluar_panel_banderas_riesgo(
         if f_s and f_s <= fecha_ref_str:
             md_por_fecha[f_s] = "MD" if "Partido" in str(s.get("tipo", "")) else s.get("descripcion", "TD")
 
-    # EWMA unificado hasta fecha_ref
-    ewma_hoy = obtener_ewma_fecha(fecha_ref_str, df_master=df, sesiones=sesiones, ewma_cache=ewma_cache)
+    # EWMA unificado hasta la última fecha efectiva con carga registrada (sin 0.0 prematuro hoy)
+    ewma_hoy = obtener_ewma_fecha(fecha_ewma_str, df_master=df, sesiones=sesiones, ewma_cache=ewma_cache)
     ewma_clean = {limpiar_nombre(k): v for k, v in (ewma_hoy or {}).items()}
 
     # Altas médicas cerradas (para reiniciar conteo de VMax tras alta)
@@ -1479,7 +1572,7 @@ def evaluar_panel_banderas_riesgo(
             elif ag_int >= MIN_AGUDA_CARGA and rt_int >= ACWR_WARN_MIN:
                 b1_lvl, b1_pts = "amarillo", 12
                 b1_motivo = f"Carga Interna elevada: A/C {rt_int:.2f} ({ag_int:.0f} UA)"
-            elif (not dia_libre) and cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
+            elif (not suprimir_desentrenamiento) and cr_int >= MIN_AGUDA_CARGA and rt_int <= ACWR_LOW:
                 b1_lvl, b1_pts = "amarillo", 8
                 b1_motivo = f"Descenso agudo de carga: A/C {rt_int:.2f}"
 
@@ -1597,7 +1690,7 @@ def evaluar_panel_banderas_riesgo(
                     b4_motivo = f"Estímulo reciente ({dias_sin_vmax}d desde >85% VMax)"
 
         # --- Bandera 5: Monotonía/Strain (Foster) y Eficiencia Metabólica/Neuro ---
-        monot, strain = calcular_monotonia_7d(sesiones, jug_nom, fecha_ref_str, devolver_strain=True, df_master=df)
+        monot, strain = calcular_monotonia_7d(sesiones, jug_nom, fecha_ewma_str, devolver_strain=True, df_master=df)
         monot_strain_valido = (dias_historial >= 7 and dias_activos_7d >= 3)
         if not monot_strain_valido:
             strain_mostrable = 0.0 if dias_historial < 2 else round(float(strain), 0)
@@ -1736,7 +1829,7 @@ def evaluar_panel_banderas_riesgo(
             b6_lvl=b6_lvl,
             lesion_reciente_txt=lesion_reciente_txt,
             zonas_rep=zonas_rep,
-            dia_libre=dia_libre,
+            dia_libre=suprimir_desentrenamiento,
         )
 
         filas_disp.append({
@@ -1789,6 +1882,8 @@ def evaluar_panel_banderas_riesgo(
         "disponibles": df_disp,
         "excluidos": excluidos,
         "fecha_ref": fecha_ref_str,
+        "fecha_ewma": fecha_ewma_str,
+        "sesion_pendiente_carga": bool(sesion_pendiente_carga),
         "es_dia_libre": dia_libre,
     }
 
@@ -1916,8 +2011,6 @@ def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=Non
         else (date.today() if fecha_ref is None else pd.to_datetime(fecha_ref).date())
     )
     ctx_dia = clasificar_contexto_dia_microciclo(sesiones, fecha_ref_dt)
-    suprimir_carga_baja = ctx_dia["suprimir_carga_baja"]
-
     panel = evaluar_panel_banderas_riesgo(
         df_master=df_master,
         plantilla=plantilla,
@@ -1927,6 +2020,8 @@ def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=Non
         ewma_cache=ewma_cache,
         respetar_dia_libre=True,
     )
+    sesion_pendiente_carga = bool(panel.get("sesion_pendiente_carga", False))
+    suprimir_carga_baja = ctx_dia["suprimir_carga_baja"] or sesion_pendiente_carga
     disp_map = clasificar_disponibilidad_actual(plantilla, sesiones, lesiones, fecha_ref=fecha_ref_dt)
     bajas_medicas = [info["jugador"] for info in disp_map.values() if info["categoria"] == "Lesionado"]
     readaptacion = [info["jugador"] for info in disp_map.values() if info["categoria"] == "Readaptación"]
@@ -1996,13 +2091,19 @@ def evaluar_focos_inicio(df_master, plantilla, sesiones, lesiones, fecha_ref=Non
         "es_match_day": bool(ctx_dia["es_match_day"]),
         "es_md_minus_1": bool(ctx_dia["es_md_minus_1"]),
         "suprimir_carga_baja": bool(suprimir_carga_baja),
+        "sesion_pendiente_carga": bool(sesion_pendiente_carga),
         "bajas_medicas": sorted(bajas_medicas),
         "readaptacion": sorted(readaptacion),
         "fecha_ref": panel.get("fecha_ref", fecha_ref_dt.strftime("%Y-%m-%d")),
+        "fecha_ewma": panel.get("fecha_ewma", fecha_ref_dt.strftime("%Y-%m-%d")),
     }
 
 
 BAREMOS_KEY_CONFIG_MAPEO = "_baremos_xmd"
+MINUTOS_REF_PARTIDO_KEY = "_minutos_ref_partido"
+DEFAULT_MINUTOS_REF_PARTIDO = 95
+MIN_MINUTOS_REF_PARTIDO = 80
+MAX_MINUTOS_REF_PARTIDO = 110
 
 ORDEN_BAREMOS_XMD = (
     ("MD+1", "MD+1 (Recuperación)"),
@@ -2083,10 +2184,43 @@ def obtener_baremos_xmd(config_mapeo=None):
     return _sanitizar_baremos_dict(cfg.get(BAREMOS_KEY_CONFIG_MAPEO))
 
 
-def guardar_baremos_en_config_mapeo(config_mapeo, baremos):
-    """Devuelve una copia de config_mapeo preservando sus claves previas y actualizando _baremos_xmd."""
+def sanitizar_minutos_ref_partido(valor):
+    """Normaliza la duración de referencia de partido (sin calentamiento) al rango 80-110' (default 95')."""
+    if valor is None or isinstance(valor, bool):
+        return DEFAULT_MINUTOS_REF_PARTIDO
+    num = safe_float(valor)
+    if num <= 0.0:
+        return DEFAULT_MINUTOS_REF_PARTIDO
+    return max(MIN_MINUTOS_REF_PARTIDO, min(MAX_MINUTOS_REF_PARTIDO, int(round(num))))
+
+
+def obtener_minutos_ref_partido(config_mapeo=None):
+    """Lee minutos de referencia de partido desde config_mapeo['_minutos_ref_partido'] (fallback 95')."""
+    cfg = config_mapeo
+    if cfg is None:
+        try:
+            import streamlit as st
+            cfg = st.session_state.get("config_mapeo", {})
+        except Exception:
+            cfg = {}
+    if not isinstance(cfg, dict) or MINUTOS_REF_PARTIDO_KEY not in cfg:
+        return DEFAULT_MINUTOS_REF_PARTIDO
+    return sanitizar_minutos_ref_partido(cfg.get(MINUTOS_REF_PARTIDO_KEY))
+
+
+def guardar_minutos_ref_en_config_mapeo(config_mapeo, minutos_ref):
+    """Devuelve una copia de config_mapeo preservando sus claves previas y actualizando _minutos_ref_partido."""
+    base = copy.deepcopy(config_mapeo) if isinstance(config_mapeo, dict) else {}
+    base[MINUTOS_REF_PARTIDO_KEY] = sanitizar_minutos_ref_partido(minutos_ref)
+    return base
+
+
+def guardar_baremos_en_config_mapeo(config_mapeo, baremos, minutos_ref_partido=None):
+    """Devuelve una copia de config_mapeo preservando sus claves previas y actualizando baremos y referencia."""
     base = copy.deepcopy(config_mapeo) if isinstance(config_mapeo, dict) else {}
     base[BAREMOS_KEY_CONFIG_MAPEO] = _sanitizar_baremos_dict(baremos)
+    if minutos_ref_partido is not None:
+        base[MINUTOS_REF_PARTIDO_KEY] = sanitizar_minutos_ref_partido(minutos_ref_partido)
     return base
 
 
@@ -2228,18 +2362,27 @@ def calcular_referencias_partido_90(
     max_partidos=5,
     min_partidos_indiv=3,
     min_minutos=45.0,
+    minutos_ref_partido=None,
+    config_mapeo=None,
 ):
     """
-    Calcula la referencia individual de partido normalizada a 90' (M_Ref, 90') por jugador
-    promediando los últimos 3-5 partidos representativos escalados a 90', con fallback a la
-    media de su demarcación normalizada a 90' y a la media del equipo.
+    Calcula la referencia individual de partido normalizada a `minutos_ref_partido` (default 95', sin calentamiento)
+    promediando los últimos 3-5 partidos representativos escalados a dicha duración, con fallback a la
+    media de su demarcación y a la media del equipo.
     """
+    min_ref_int = (
+        sanitizar_minutos_ref_partido(minutos_ref_partido)
+        if minutos_ref_partido is not None
+        else obtener_minutos_ref_partido(config_mapeo)
+    )
+    min_ref = float(min_ref_int)
     vacio_ref = {"TD": 0.0, "HSR": 0.0, "SPRINT": 0.0, "ACC": 0.0, "DCC": 0.0, "ACC_DCC": 0.0}
     res_vacio = {
         "por_jugador": {},
         "por_demarcacion": {},
         "equipo": dict(vacio_ref),
         "tiene_referencias": False,
+        "minutos_ref_partido": min_ref_int,
     }
     if df_master is None or df_master.empty:
         return res_vacio
@@ -2281,12 +2424,12 @@ def calcular_referencias_partido_90(
         if not df_real.empty:
             df_part = df_real.copy()
 
-    df_part["TD_90"] = (df_part["TD_VAL"] / df_part["MIN_EF"]) * 90.0
-    df_part["HSR_90"] = (df_part["HSR_VAL"] / df_part["MIN_EF"]) * 90.0
-    df_part["SPRINT_90"] = (df_part["SPRINT_VAL"] / df_part["MIN_EF"]) * 90.0
-    df_part["ACC_90"] = (df_part["ACC_VAL"] / df_part["MIN_EF"]) * 90.0
-    df_part["DCC_90"] = (df_part["DCC_VAL"] / df_part["MIN_EF"]) * 90.0
-    df_part["ACC_DCC_90"] = (df_part["ACC_DCC_VAL"] / df_part["MIN_EF"]) * 90.0
+    df_part["TD_90"] = (df_part["TD_VAL"] / df_part["MIN_EF"]) * min_ref
+    df_part["HSR_90"] = (df_part["HSR_VAL"] / df_part["MIN_EF"]) * min_ref
+    df_part["SPRINT_90"] = (df_part["SPRINT_VAL"] / df_part["MIN_EF"]) * min_ref
+    df_part["ACC_90"] = (df_part["ACC_VAL"] / df_part["MIN_EF"]) * min_ref
+    df_part["DCC_90"] = (df_part["DCC_VAL"] / df_part["MIN_EF"]) * min_ref
+    df_part["ACC_DCC_90"] = (df_part["ACC_DCC_VAL"] / df_part["MIN_EF"]) * min_ref
 
     cols_90 = {
         "TD": "TD_90",
@@ -2354,6 +2497,7 @@ def calcular_referencias_partido_90(
         "por_demarcacion": por_demarcacion,
         "equipo": ref_eq,
         "tiene_referencias": bool(ref_eq.get("TD", 0.0) > 0.0),
+        "minutos_ref_partido": min_ref_int,
     }
 
 
@@ -2483,11 +2627,13 @@ def calcular_progreso_microciclo_90(
     lunes_str = lunes_dt.strftime("%Y-%m-%d")
     domingo_str = domingo_dt.strftime("%Y-%m-%d")
 
+    min_ref_int = obtener_minutos_ref_partido(config_mapeo)
     vacio_res = {
         "tiene_datos": False,
         "n_jugadores": 0,
         "origen_rol": "Sin partidos con rol",
         "uso_fallback_demarcacion": False,
+        "minutos_ref_partido": min_ref_int,
         "metricas": [],
     }
     if df_master is None or df_master.empty:
@@ -2499,7 +2645,9 @@ def calcular_progreso_microciclo_90(
     if not grupo_clean:
         return {**vacio_res, "origen_rol": origen_rol}
 
-    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+    refs_90 = calcular_referencias_partido_90(
+        df_master, plantilla=plantilla, fecha_hasta=domingo_str, config_mapeo=config_mapeo
+    )
     if not refs_90.get("tiene_referencias"):
         return {**vacio_res, "origen_rol": origen_rol}
 
@@ -2574,6 +2722,7 @@ def calcular_progreso_microciclo_90(
         "n_jugadores": int(len(acum_jug)),
         "origen_rol": origen_rol,
         "uso_fallback_demarcacion": uso_fallback,
+        "minutos_ref_partido": min_ref_int,
         "metricas": metricas_out,
     }
 
@@ -2596,6 +2745,7 @@ def calcular_microciclo_vivo_90(
     lunes_str = lunes_d.strftime("%Y-%m-%d")
     domingo_str = domingo_d.strftime("%Y-%m-%d")
 
+    min_ref_int = obtener_minutos_ref_partido(config_mapeo)
     baremos_all = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
     baremo_sem = baremos_all.get("SEMANAL", DEFAULT_BAREMOS_XMD["SEMANAL"])
     vacio = {
@@ -2603,12 +2753,15 @@ def calcular_microciclo_vivo_90(
         "baremo_sem": baremo_sem,
         "origen_rol": "Sin datos",
         "tiene_datos": False,
+        "minutos_ref_partido": min_ref_int,
     }
     if df_master is None or df_master.empty:
         return vacio
 
     grupos = _resolver_grupos_rol_microciclo(sesiones, plantilla, lunes_str, domingo_str, domingo_d)
-    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+    refs_90 = calcular_referencias_partido_90(
+        df_master, plantilla=plantilla, fecha_hasta=domingo_str, config_mapeo=config_mapeo
+    )
 
     df = _extraer_metricas_carga_df(df_master)
     df["JUG_CLEAN"] = df["JUGADOR"].map(limpiar_nombre)
@@ -2678,16 +2831,16 @@ def calcular_microciclo_vivo_90(
                 "POS": pos_j,
                 "Sesiones": int(ses_count.get(jc, 0)),
                 "TD (km)": round(td_val, 2),
-                "% TD 90'": round(pct_td, 1),
+                "% TD": round(pct_td, 1),
                 "HSR (m)": round(hsr_val, 0),
-                "% HSR 90'": round(pct_hsr, 1),
+                "% HSR": round(pct_hsr, 1),
                 "Sprint (m)": round(spr_val, 0),
-                "% Sprint 90'": round(pct_spr, 1),
+                "% Sprint": round(pct_spr, 1),
                 "ACC+DCC": round(mec_val, 0),
-                "% ACC+DCC 90'": round(pct_mec, 1),
+                "% ACC+DCC": round(pct_mec, 1),
                 "% VMax Sem": round(pct_vmax, 1),
                 ">90% VMax": "Sí" if cumple_vmax else ("S/D" if v_hist <= 20.0 else "No"),
-                "Ref. 90'": r_j.get("origen", "sin_datos").capitalize(),
+                f"Ref. {min_ref_int}'": r_j.get("origen", "sin_datos").capitalize(),
             })
 
     tiene_datos = any(len(v) > 0 for v in grupos_out.values())
@@ -2696,6 +2849,7 @@ def calcular_microciclo_vivo_90(
         "baremo_sem": baremo_sem,
         "origen_rol": grupos["origen_rol"],
         "tiene_datos": tiene_datos,
+        "minutos_ref_partido": min_ref_int,
     }
 
 
@@ -2808,6 +2962,7 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
     Calcula la evolución macro semanal cronológica (carga interna, externa, % partido 90' y disponibilidad),
     los 4 KPIs globales de temporada y la tabla acumulada por jugador y demarcación.
     """
+    min_ref_int = obtener_minutos_ref_partido(config_mapeo)
     _ = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
     cols_jug = [
         "JUGADOR",
@@ -2815,10 +2970,10 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
         "Sesiones",
         "Disponibilidad (%)",
         "Media Sem. sRPE",
-        "Sem. % TD 90'",
-        "Sem. % HSR 90'",
-        "Sem. % Sprint 90'",
-        "Sem. % ACC+DCC 90'",
+        "Sem. % TD",
+        "Sem. % HSR",
+        "Sem. % Sprint",
+        "Sem. % ACC+DCC",
         "Exp. >90% VMax",
     ]
     vacio = {
@@ -2832,6 +2987,7 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
             "disponibilidad_media": None,
         },
         "tiene_referencias_90": False,
+        "minutos_ref_partido": min_ref_int,
     }
 
     df_base = _preparar_df_temporada_base(df_master, plantilla=plantilla)
@@ -2877,7 +3033,7 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
     if df_act.empty:
         return vacio
 
-    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla)
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, config_mapeo=config_mapeo)
     tiene_refs = bool(refs_90.get("tiene_referencias"))
 
     semanas_ord = sorted(df_act["LUNES_STR"].unique())
@@ -3023,10 +3179,10 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
             "Sesiones": n_ses,
             "Disponibilidad (%)": disp_j,
             "Media Sem. sRPE": media_srpe_j,
-            "Sem. % TD 90'": pct_td_j,
-            "Sem. % HSR 90'": pct_hsr_j,
-            "Sem. % Sprint 90'": pct_spr_j,
-            "Sem. % ACC+DCC 90'": pct_mec_j,
+            "Sem. % TD": pct_td_j,
+            "Sem. % HSR": pct_hsr_j,
+            "Sem. % Sprint": pct_spr_j,
+            "Sem. % ACC+DCC": pct_mec_j,
             "Exp. >90% VMax": exp_vmax,
         })
 
@@ -3037,6 +3193,7 @@ def calcular_resumen_temporada(df_master, sesiones, plantilla, baremos_xmd=None,
         "df_jugadores": df_jugadores,
         "kpis": kpis,
         "tiene_referencias_90": tiene_refs,
+        "minutos_ref_partido": min_ref_int,
     }
 
 
@@ -3045,6 +3202,7 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
     Calcula la distribución por Match Day (absoluta y % Partido 90') y genera 4 insights
     automáticos en lenguaje de vestuario sobre picos, descarga pre-partido, baremos y dispersión.
     """
+    min_ref_int = obtener_minutos_ref_partido(config_mapeo)
     baremos = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
     vacio = {
         "tiene_datos": False,
@@ -3052,6 +3210,7 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
         "mds_disponibles": [],
         "baremos": baremos,
         "tiene_referencias_90": False,
+        "minutos_ref_partido": min_ref_int,
         "insights": [],
     }
 
@@ -3077,7 +3236,7 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
     df_md["Sprint"] = df_md["SPRINT_TOT"]
     df_md["ACC+DCC"] = df_md["ACC_DCC_TOT"]
 
-    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla)
+    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, config_mapeo=config_mapeo)
     tiene_refs = bool(refs_90.get("tiene_referencias"))
 
     td_p90_list, hsr_p90_list, spr_p90_list, mec_p90_list = [], [], [], []
@@ -3212,10 +3371,10 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
                 "detalle": resumen_tap,
             }
 
-    # Insight 3: Cumplimiento de objetivos (% Partido 90') frente a baremos Fase 9
+    # Insight 3: Cumplimiento de objetivos (% vs partido) frente a baremos Fase 9
     if not tiene_refs or df_md["HSR_pct90"].dropna().empty:
         ins_baremo = {
-            "titulo": "Cumplimiento de baremos (% Partido 90')",
+            "titulo": "Cumplimiento de baremos (% vs partido)",
             "estado": "info",
             "icono": "flag",
             "resumen": "Sin referencias de partido o GPS suficiente para comparar contra baremos.",
@@ -3250,7 +3409,7 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
 
         if not cortos and not pasados:
             ins_baremo = {
-                "titulo": "Cumplimiento de baremos (% Partido 90')",
+                "titulo": "Cumplimiento de baremos (% vs partido)",
                 "estado": "ok",
                 "icono": "verified",
                 "resumen": "Todas las medianas por Match Day encajan en los baremos configurados.",
@@ -3263,10 +3422,10 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
             if pasados:
                 trozos.append("Por encima: " + "; ".join(pasados[:3]))
             ins_baremo = {
-                "titulo": "Cumplimiento de baremos (% Partido 90')",
+                "titulo": "Cumplimiento de baremos (% vs partido)",
                 "estado": "warn" if len(cortos) + len(pasados) <= 2 else "alert",
                 "icono": "flag",
-                "resumen": "Algunos Match Days se desvían del % de partido 90' objetivo.",
+                "resumen": "Algunos Match Days se desvían del % vs partido objetivo.",
                 "detalle": " | ".join(trozos) + ".",
             }
 
@@ -3304,6 +3463,7 @@ def analizar_ondulacion_md_temporada(df_master, plantilla, baremos_xmd=None, con
         "mds_disponibles": mds_disponibles,
         "baremos": baremos,
         "tiene_referencias_90": tiene_refs,
+        "minutos_ref_partido": min_ref_int,
         "insights": [ins_picos, ins_taper, ins_baremo, ins_var],
     }
 
@@ -3717,6 +3877,7 @@ def calcular_microciclo_jugador_90(
     lunes_str = lunes_dt.strftime("%Y-%m-%d")
     domingo_str = domingo_dt.strftime("%Y-%m-%d")
 
+    min_ref_int = obtener_minutos_ref_partido(config_mapeo)
     pos_u = str(pos or "DEF").upper()
     es_portero = pos_u == "POR"
     baremos_all = _sanitizar_baremos_dict(baremos_xmd) if baremos_xmd is not None else obtener_baremos_xmd(config_mapeo)
@@ -3729,6 +3890,7 @@ def calcular_microciclo_jugador_90(
         "n_sesiones": 0,
         "lunes": lunes_str,
         "domingo": domingo_str,
+        "minutos_ref_partido": min_ref_int,
         "ref_90": {"TD": 0.0, "HSR": 0.0, "SPRINT": 0.0, "ACC_DCC": 0.0, "origen": "sin_datos", "n_partidos": 0},
         "metricas": [],
     }
@@ -3736,7 +3898,9 @@ def calcular_microciclo_jugador_90(
     if es_portero or not jug_clean or df_master is None or df_master.empty:
         return vacio
 
-    refs_90 = calcular_referencias_partido_90(df_master, plantilla=plantilla, fecha_hasta=domingo_str)
+    refs_90 = calcular_referencias_partido_90(
+        df_master, plantilla=plantilla, fecha_hasta=domingo_str, config_mapeo=config_mapeo
+    )
     ref_j = obtener_ref_partido_jugador_90(refs_90, jug_clean, pos=pos_u)
     tiene_ref = bool(refs_90.get("tiene_referencias") and safe_float(ref_j.get("TD", 0.0)) > 0.0)
 
@@ -3797,6 +3961,7 @@ def calcular_microciclo_jugador_90(
         "n_sesiones": int(df_sem["FECHA_STR"].nunique()),
         "lunes": lunes_str,
         "domingo": domingo_str,
+        "minutos_ref_partido": min_ref_int,
         "ref_90": ref_j,
         "metricas": metricas_out,
     }

@@ -751,11 +751,11 @@ def aplicar_color_sidebar():
                 </div>
             """, unsafe_allow_html=True)
 
-            if st.button(":material/swap_horiz: Cambiar Equipo", use_container_width=True, key="btn_cambiar_eq_sb"):
+            if st.button(":material/swap_horiz: Cambiar Equipo", type="secondary", use_container_width=True, key="btn_cambiar_eq_sb"):
                 st.session_state.pop("_cache_equipos_usuario", None)
                 st.session_state.equipo_seleccionado = False
                 st.rerun()
-            if st.button(":material/logout: Cerrar Sesión", use_container_width=True, key="btn_cerrar_ses_sb"):
+            if st.button(":material/logout: Cerrar Sesión", type="secondary", use_container_width=True, key="btn_cerrar_ses_sb"):
                 try:
                     from database.db_manager import get_supabase_client
                     get_supabase_client().auth.sign_out()
