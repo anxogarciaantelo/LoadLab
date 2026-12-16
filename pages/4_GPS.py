@@ -299,12 +299,6 @@ else:
                 
                 # --- NUEVOS FILTROS DE RADAR DINÁMICOS Y COMPACTOS ---
                 st.markdown("##### :material/tune: Ajustes de Comparación (Radar)")
-                st.markdown("""
-                <style>
-                div[role="radiogroup"] { gap: 0.2rem !important; margin-bottom: 10px; }
-                div[role="radiogroup"] label { margin-right: 15px !important; }
-                </style>
-                """, unsafe_allow_html=True)
 
                 c_rad1, c_rad2 = st.columns(2)
                 with c_rad1:
@@ -908,7 +902,7 @@ else:
                 pdf_key = f"pdf_gps_ind_{jug_sel}_{sesion_sel}"
                 
                 if pdf_key not in st.session_state:
-                    if st.button(":material/picture_as_pdf: Generar Informe en PDF", use_container_width=True, type="primary"):
+                    if st.button(":material/picture_as_pdf: Generar Informe en PDF", use_container_width=True, type="secondary"):
                         with st.spinner("Compilando gráficos y generando informe..."):
                             import tempfile
                             
@@ -965,6 +959,6 @@ else:
                             use_container_width=True
                         )
                     with c_down2:
-                        if st.button(":material/delete: Descartar PDF", use_container_width=True):
+                        if st.button(":material/delete: Descartar PDF", type="secondary", use_container_width=True):
                             del st.session_state[pdf_key]
                             st.rerun()

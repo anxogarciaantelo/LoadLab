@@ -57,8 +57,11 @@ if df_disp.empty and not excluidos_medicos:
 # 1. CABECERA DE KPIs (SOLO DISPONIBLES)
 # ==========================================
 st.markdown("### :material/notifications_active: Monitor de Banderas de Carga y Readiness")
+f_ref_lbl = resultado_panel.get("fecha_ref", str(date.today()))
+f_ewma_lbl = resultado_panel.get("fecha_ewma", f_ref_lbl)
+nota_ewma = f" · EWMA a última sesión con carga (**{f_ewma_lbl}**)" if f_ewma_lbl != f_ref_lbl else ""
 st.caption(
-    f"Fecha de evaluación: **{resultado_panel.get('fecha_ref', str(date.today()))}** | "
+    f"Fecha de evaluación: **{f_ref_lbl}**{nota_ewma} | "
     "Motor unificado EWMA + Z-Score + Vacuna VMax (sin reentrenamiento ni cajas negras)."
 )
 

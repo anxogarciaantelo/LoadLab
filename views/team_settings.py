@@ -2,10 +2,14 @@ import pandas as pd
 import streamlit as st
 from database.db_manager import guardar_datos
 from utils.load_engine import (
+    DEFAULT_MINUTOS_REF_PARTIDO,
+    MAX_MINUTOS_REF_PARTIDO,
+    MIN_MINUTOS_REF_PARTIDO,
     ORDEN_BAREMOS_XMD,
     get_default_baremos_xmd,
     guardar_baremos_en_config_mapeo,
     obtener_baremos_xmd,
+    obtener_minutos_ref_partido,
 )
 from utils.math_helpers import get_base64_of_bin_file, get_default_config_mapeo
 
@@ -25,7 +29,7 @@ def render_panel_principal():
                 nueva_ubicacion = st.text_input("Ciudad del Equipo (Para clima):", value=st.session_state.get("ubicacion_local", ""))
                 nuevo_escudo_up = st.file_uploader("Escudo del Equipo (Imagen):", type=["jpg", "png", "jpeg"])
                 
-                btn_guardar_cuenta = st.form_submit_button(":material/save: Guardar Cambios", use_container_width=True)
+                btn_guardar_cuenta = st.form_submit_button(":material/save: Guardar Cambios", type="primary", use_container_width=True)
                 if btn_guardar_cuenta:
                     st.session_state.nombre_equipo = nuevo_nombre
                     st.session_state.categoria_equipo = nueva_categoria
@@ -40,7 +44,7 @@ def render_panel_principal():
                     st.rerun()
         with st.expander(":material/sync: Sincronización Retrospectiva de GPS"):
             st.caption("Recalcula y traslada los datos de GPS (incluidos los minutos) a jugadores sin dispositivo basándose en su estado, posición y minutos de partido, en todas las sesiones pasadas.")
-            if st.button(":material/update: Ejecutar Sincronización Histórica", use_container_width=True, type="primary"):
+            if st.button(":material/update: Ejecutar Sincronización Histórica", use_container_width=True, type="secondary"):
                 from utils.math_helpers import aplicar_imputacion_gps_global
                 sesiones_modificadas = 0
                 for s in st.session_state.sesiones:
@@ -125,7 +129,7 @@ def render_panel_principal():
                     n_r27_30 = st.text_input("27-30 km/h:", value=cfg_g.get("r_27_30", "Distance Speed Range (27 - 30 km)"))
                     n_r30_45 = st.text_input(">30 km/h:", value=cfg_g.get("r_30_45", "Distance Speed Range (30 - 45 km)"))
 
-                btn_mapeo = st.form_submit_button(":material/save: Guardar Mapeo", use_container_width=True)
+                btn_mapeo = st.form_submit_button(":material/save: Guardar Mapeo", type="primary", use_container_width=True)
                 
                 if btn_mapeo:
                     nuevo_mapeo = dict(st.session_state.get("config_mapeo") or {})
@@ -159,7 +163,7 @@ def render_panel_principal():
         st.markdown("#### :material/partly_cloudy_day: Sincronizar Clima")
         with st.expander(":material/cloud_download: Descargar Histórico (Meteo)", expanded=True):
             st.caption("Añade el clima a sesiones pasadas.")
-            if st.button(":material/sync: Sincronizar Clima", use_container_width=True):
+            if st.button(":material/sync: Sincronizar Clima", type="secondary", use_container_width=True):
                 from utils.math_helpers import obtener_clima 
                 st.cache_data.clear()
                 sesiones_actualizadas = 0
@@ -193,14 +197,31 @@ def render_panel_principal():
                         if errores:
                             for e in errores[:5]: st.write(e)
 
-    # --- OBJETIVOS DE CARGA (% PARTIDO 90' POR MD) ---
+    # --- OBJETIVOS DE CARGA (% VS PARTIDO POR MD) ---
     st.markdown("---")
-    st.markdown("#### :material/tune: Objetivos de Carga (% Partido 90' por MD)")
-    with st.expander(":material/track_changes: Configurar horquillas mín-máx (% Partido 90')", expanded=True):
+    st.markdown("#### :material/tune: Objetivos de Carga (% vs partido por MD)")
+    with st.expander(":material/track_changes: Configurar horquillas mín-máx (% vs partido)", expanded=True):
         st.caption(
-            "Define los rangos objetivo de cada Match Day y del acumulado semanal frente a la referencia individual de partido (90'). "
-            "Se guardan en la configuración del equipo y actualizan automáticamente Informe de Sesión, Microciclo Vivo e Inicio."
+            "Define la duración de referencia de partido y los rangos objetivo de cada Match Day y del acumulado semanal "
+            "frente a la referencia individual de partido. Se guardan en la configuración del equipo y actualizan "
+            "automáticamente Informe de Sesión, Microciclo Vivo, Plantilla e Inicio."
         )
+        min_ref_act = obtener_minutos_ref_partido(st.session_state.get("config_mapeo"))
+        c_ref_1, c_ref_2 = st.columns([1.1, 2.2])
+        with c_ref_1:
+            min_ref_input = st.number_input(
+                "Minutos de referencia de partido",
+                min_value=MIN_MINUTOS_REF_PARTIDO,
+                max_value=MAX_MINUTOS_REF_PARTIDO,
+                value=int(min_ref_act),
+                step=1,
+                key="input_min_ref_partido",
+            )
+        with c_ref_2:
+            st.markdown("<div style='height: 22px;'></div>", unsafe_allow_html=True)
+            st.caption(
+                f"Tiempo competitivo con descuentos (sin calentamiento). Valor por defecto: {DEFAULT_MINUTOS_REF_PARTIDO}'."
+            )
         baremos_act = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
         filas_bar = []
         claves_bar = []
@@ -262,18 +283,26 @@ def render_panel_principal():
                 st.warning("Revisa los rangos antes de guardar:\n- " + "\n- ".join(errores_bar))
             else:
                 st.session_state.config_mapeo = guardar_baremos_en_config_mapeo(
-                    st.session_state.get("config_mapeo"), nuevos_baremos
+                    st.session_state.get("config_mapeo"),
+                    nuevos_baremos,
+                    minutos_ref_partido=min_ref_input,
                 )
                 guardar_datos(modulo="configuracion")
-                st.success(":material/check_circle: Baremos de % de partido (90') guardados correctamente.")
+                st.success(
+                    f":material/check_circle: Baremos (% vs partido · Ref. {int(min_ref_input)}') guardados correctamente."
+                )
                 st.rerun()
 
-        if cb2.button(":material/restart_alt: Restaurar baremos científicos", use_container_width=True, key="btn_reset_baremos_xmd"):
+        if cb2.button(":material/restart_alt: Restaurar baremos científicos", type="secondary", use_container_width=True, key="btn_reset_baremos_xmd"):
             st.session_state.config_mapeo = guardar_baremos_en_config_mapeo(
-                st.session_state.get("config_mapeo"), get_default_baremos_xmd()
+                st.session_state.get("config_mapeo"),
+                get_default_baremos_xmd(),
+                minutos_ref_partido=DEFAULT_MINUTOS_REF_PARTIDO,
             )
             guardar_datos(modulo="configuracion")
-            st.success(":material/check_circle: Baremos científicos restaurados.")
+            st.success(
+                f":material/check_circle: Baremos científicos y referencia ({DEFAULT_MINUTOS_REF_PARTIDO}') restaurados."
+            )
             st.rerun()
 
     # --- ZONA DE PELIGRO (No abarca el ancho total) ---
@@ -284,7 +313,7 @@ def render_panel_principal():
             st.error("¡CUIDADO! Se eliminará permanentemente la plantilla y el historial.")
             confirmacion_borrado = st.checkbox("Entiendo las consecuencias.")
             
-            if st.button(":material/delete_forever: Sí, borrar todos los datos", use_container_width=True, disabled=not confirmacion_borrado):
+            if st.button(":material/delete_forever: Sí, borrar todos los datos", type="secondary", use_container_width=True, disabled=not confirmacion_borrado):
                 st.session_state.plantilla = []
                 st.session_state.sesiones = []
                 st.session_state.lesiones = []

@@ -1106,7 +1106,7 @@ with tab_rivales:
                     scrolling=True
                 )
             
-            if st.button(f":material/delete: Eliminar a {rival_elegido} de la lista"):
+            if st.button(f":material/delete: Eliminar a {rival_elegido} de la lista", type="secondary"):
                 del st.session_state["rivales_guardados"][rival_elegido]
                 guardar_datos(modulo="configuracion")
                 st.success(f"Equipo {rival_elegido} eliminado.")
@@ -1128,7 +1128,7 @@ with tab_rivales:
                 ciudad_rival = st.text_input("Ciudad (Para Clima):")
             with col_fn4:
                 st.markdown("<br>", unsafe_allow_html=True)
-                submit_rival = st.form_submit_button(":material/save: Guardar")
+                submit_rival = st.form_submit_button(":material/save: Guardar", type="primary", use_container_width=True)
             
             if submit_rival:
                 if nombre_nuevo_rival:

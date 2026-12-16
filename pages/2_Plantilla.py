@@ -24,6 +24,8 @@ from utils.load_engine import (
     evaluar_panel_banderas_riesgo,
     limpiar_nombre,
     obtener_ewma_fecha,
+    obtener_fecha_evaluacion_ewma,
+    obtener_minutos_ref_partido,
     obtener_ref_partido_jugador_90,
     safe_bool,
     safe_float,
@@ -154,7 +156,7 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
                         """
                         st.markdown(tarjeta_html, unsafe_allow_html=True)
                         
-                        if st.button(":material/search: Perfil", key=f"btn_ver_perfil_{idx_global}", use_container_width=True):
+                        if st.button(":material/search: Perfil", key=f"btn_ver_perfil_{idx_global}", type="secondary", use_container_width=True):
                             st.session_state.vista_plantilla = f":material/person: {nombre}"
                             st.rerun()
 
@@ -162,12 +164,12 @@ if st.session_state.vista_plantilla == ":material/groups: Plantilla":
         st.markdown("---")
         c_vacio, c_btn_mod = st.columns([6, 1])
         with c_btn_mod:
-            if st.button(":material/settings: Modificar", use_container_width=True):
+            if st.button(":material/settings: Modificar", type="secondary", use_container_width=True):
                 st.session_state.vista_plantilla = ":material/settings: Modificar Plantilla"
                 st.rerun()
         
 elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantilla":
-    if st.button(":material/arrow_back: Volver a la Plantilla", key="btn_volver_mod"):
+    if st.button(":material/arrow_back: Volver a la Plantilla", type="secondary", key="btn_volver_mod"):
         st.session_state.vista_plantilla = ":material/groups: Plantilla"
         st.rerun()
         
@@ -190,7 +192,7 @@ elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantill
             with c_m5:
                 foto_up = st.file_uploader("Foto de Perfil (Opcional):", type=["jpg", "png", "jpeg"])
                 
-            if st.form_submit_button(":material/save: Guardar Jugador") and nombre_j:
+            if st.form_submit_button(":material/save: Guardar Jugador", type="primary", use_container_width=True) and nombre_j:
                 st.session_state.plantilla.append({
                     "JUGADOR": nombre_j,
                     "POS": "POR" if pos_pri=="Portero" else ("DEF" if pos_pri in ["Central", "Lateral"] else ("MED" if pos_pri in ["Mediocentro", "Mediapunta"] else "ATA")),
@@ -224,7 +226,7 @@ elif st.session_state.vista_plantilla == ":material/settings: Modificar Plantill
                 jugador_a_borrar = st.selectbox("Selecciona el jugador a eliminar (Histórico o Actual):", lista_borrar)
                 st.warning(":material/warning: Cuidado: Se borrarán TODOS sus registros históricos (Plantilla, Sesiones, GPS, Lesiones, Antropometría y Valoraciones). Esta acción es irreversible.")
                 
-                if st.form_submit_button(":material/delete_forever: Confirmar Eliminación Global"):
+                if st.form_submit_button(":material/delete_forever: Confirmar Eliminación Global", type="secondary", use_container_width=True):
                     # 1. Borrar de Plantilla
                     st.session_state.plantilla = [j for j in st.session_state.plantilla if j["JUGADOR"] != jugador_a_borrar]
                     
@@ -358,7 +360,7 @@ else:
         pad = max((vmax - vmin) * margen_pct, margen_min)
         return [round(max(piso, vmin - pad), 2), round(vmax + pad, 2)]
 
-    if st.button(":material/arrow_back: Volver a la Plantilla", key="btn_volver_plantilla"):
+    if st.button(":material/arrow_back: Volver a la Plantilla", type="secondary", key="btn_volver_plantilla"):
         st.session_state.vista_plantilla = ":material/groups: Plantilla"
         st.rerun()
 
@@ -419,8 +421,14 @@ else:
     dias_baja_temp = sum(int(calcular_dias_baja_lesion(l_it, hoy=hoy_dt_pf)) for l_it in les_jug)
     n_les_activas = sum(1 for l_it in les_jug if l_it.get("estado") == "Activa")
 
-    # 5. Referencia de Partido normalizada a 90'
-    refs_90_all = calcular_referencias_partido_90(df_master_all, plantilla=plantilla_all, fecha_hasta=hoy_str_pf)
+    # 5. Referencia de Partido normalizada a minutos configurados (default 95')
+    min_ref_pf = obtener_minutos_ref_partido(st.session_state.get("config_mapeo"))
+    refs_90_all = calcular_referencias_partido_90(
+        df_master_all,
+        plantilla=plantilla_all,
+        fecha_hasta=hoy_str_pf,
+        config_mapeo=st.session_state.get("config_mapeo"),
+    )
     ref_jug_90 = obtener_ref_partido_jugador_90(refs_90_all, jug_nombre, pos=pos_macro)
     origen_ref_map = {
         "individual": f"Sus partidos ({ref_jug_90.get('n_partidos', 0)})",
@@ -488,7 +496,7 @@ else:
                 new_alt = st.number_input("Altura (cm):", min_value=120, max_value=220, value=int(safe_float(alt_val) or 178))
 
             new_foto = st.file_uploader("Actualizar foto (Dejar vacío para mantener):", type=["jpg", "png", "jpeg"])
-            if st.form_submit_button(":material/save: Guardar Cambios"):
+            if st.form_submit_button(":material/save: Guardar Cambios", type="primary", use_container_width=True):
                 st.session_state.plantilla[i]["pos_1"] = new_pos1
                 st.session_state.plantilla[i]["pos_2"] = new_pos2
                 st.session_state.plantilla[i]["POS"] = (
@@ -582,7 +590,7 @@ else:
                 meta_txt=f"{sem_j} · {n_act_b}/6",
             )
 
-    # Mini-ficha horizontal: Referencia de Partido (M_Ref normalizada a 90') + VMax histórica
+    # Mini-ficha horizontal: Referencia de Partido (M_Ref configurable) + VMax histórica
     vmax_ficha_txt = f"{exp_vmax['vmax_hist']:.1f} km/h" if exp_vmax["tiene_gps"] else "S/D"
     if pos_macro == "POR" or not refs_90_all.get("tiene_referencias") or safe_float(ref_jug_90.get("TD", 0.0)) <= 0.0:
         td_ref_t, hsr_ref_t, spr_ref_t, mec_ref_t = "S/D", "S/D", "S/D", "S/D"
@@ -598,10 +606,10 @@ else:
         f'<div class="font-mono-hud" style="color:#f8fafc; font-size:1.05rem; font-weight:800; margin-top:2px;">{esc_html(val_r)}</div>'
         f'</div>'
         for lbl_r, val_r in (
-            ("TD (90')", td_ref_t),
-            ("HSR >21 (90')", hsr_ref_t),
-            ("Sprint >24 (90')", spr_ref_t),
-            ("ACC+DCC (90')", mec_ref_t),
+            (f"TD ({min_ref_pf}')", td_ref_t),
+            (f"HSR >21 ({min_ref_pf}')", hsr_ref_t),
+            (f"Sprint >24 ({min_ref_pf}')", spr_ref_t),
+            (f"ACC+DCC ({min_ref_pf}')", mec_ref_t),
             ("VMax Histórica", vmax_ficha_txt),
         )
     )
@@ -610,7 +618,7 @@ else:
         f'border-radius:10px; padding:11px 14px; margin:10px 0 14px 0;">'
         f'<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">'
         f'<span style="display:inline-flex; align-items:center; gap:6px; color:#f8fafc; font-size:0.82rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px;">'
-        f'{material_icon("sports_score", size="1rem", color="#C5A059")} Referencia de Partido (M_Ref 90\')</span>'
+        f'{material_icon("sports_score", size="1rem", color="#C5A059")} Referencia de Partido (Ref. {min_ref_pf}\')</span>'
         f'<span class="status-pill pill-gold">{esc_html(origen_ref_txt)}</span>'
         f'</div>'
         f'<div style="display:flex; flex-wrap:wrap; gap:8px;">{ref_items_html}</div>'
@@ -643,9 +651,9 @@ else:
     # ------------------------------------------
     if vista_perfil_sel == vistas_perfil_jug[0]:
         render_section_header(
-            "Microciclo actual (% de partido 90')",
+            "Microciclo actual (% vs partido)",
             icono="monitoring",
-            subtitulo="Acumulado de entrenamientos de la semana frente a baremos configurables del equipo",
+            subtitulo=f"Acumulado de entrenamientos de la semana frente a baremos del equipo (Ref. {min_ref_pf}')",
             compact=True,
         )
         prog_jug = calcular_microciclo_jugador_90(
@@ -657,7 +665,7 @@ else:
             config_mapeo=st.session_state.get("config_mapeo"),
         )
         if prog_jug.get("es_portero"):
-            st.info(":material/info: Para porteros no aplica el reparto de carrera de partido 90'. Revisa el control diario sRPE y Wellness inferior.")
+            st.info(f":material/info: Para porteros no aplica el reparto de carrera de partido (Ref. {min_ref_pf}'). Revisa el control diario sRPE y Wellness inferior.")
         elif not prog_jug.get("tiene_datos"):
             render_empty_state(
                 icono="directions_run",
@@ -680,9 +688,10 @@ else:
                                 valor_actual_txt=m_it["actual_txt"],
                                 ref_partido_txt=m_it["ref_txt"],
                                 icono=m_it["icono"],
+                                minutos_ref_partido=min_ref_pf,
                             )
             if not prog_jug.get("tiene_referencia"):
-                st.caption(":material/info: Sin referencia de partido 90' disponible todavía; se muestran los acumulados semanales.")
+                st.caption(f":material/info: Sin referencia de partido (Ref. {min_ref_pf}') disponible todavía; se muestran los acumulados semanales.")
             else:
                 st.caption(f"Microciclo {prog_jug['lunes']} al {prog_jug['domingo']} · {prog_jug['n_sesiones']} día(s) de entrenamiento · Referencia: {origen_ref_txt}.")
 
@@ -758,10 +767,11 @@ else:
             )
             st.plotly_chart(fig_28, use_container_width=True, key=f"perfil_28d_chart_{i}")
 
-            # Snapshot EWMA actual + Últimas sesiones
-            ewma_hoy = obtener_ewma_fecha(hoy_str_pf, df_master=df_master_all, sesiones=sesiones_all, ewma_cache=ewma_cache_all)
+            # Snapshot EWMA actual (en última fecha con carga registrada si hoy no hay sesión cargada)
+            fecha_ewma_pf = obtener_fecha_evaluacion_ewma(df_master=df_master_all, sesiones=sesiones_all, fecha_ref=hoy_dt_pf)
+            ewma_hoy = obtener_ewma_fecha(fecha_ewma_pf, df_master=df_master_all, sesiones=sesiones_all, ewma_cache=ewma_cache_all)
             j_ewma = next((v for k, v in ewma_hoy.items() if limpiar_nombre(k) == jug_clean), {"EWMA AGUDA": 0.0, "EWMA CRÓNICA": 0.0, "RATIO A/C": 1.0})
-            monot_ind, strain_ind = calcular_monotonia_7d(sesiones_all, jug_nombre, hoy_str_pf, devolver_strain=True, df_master=df_master_all)
+            monot_ind, strain_ind = calcular_monotonia_7d(sesiones_all, jug_nombre, fecha_ewma_pf, devolver_strain=True, df_master=df_master_all)
             cew1, cew2, cew3, cew4 = st.columns(4)
             with cew1:
                 render_kpi_card("EWMA Aguda", f"{safe_float(j_ewma.get('EWMA AGUDA', 0.0)):.0f} UA", color_borde="#C5A059")
@@ -773,6 +783,8 @@ else:
                 render_kpi_card("Ratio A/C", f"{rt_ac:.2f}", color_borde=col_ac)
             with cew4:
                 render_kpi_card("Monotonía / Strain 7d", f"{monot_ind:.2f}", subtitulo=f"Strain: {strain_ind:.0f} UA", color_borde="#8b5cf6")
+            if fecha_ewma_pf != hoy_str_pf:
+                st.caption(f"Estado EWMA/ACWR evaluado a la última sesión con carga registrada ({fecha_ewma_pf}).")
 
             if not df_jug_master.empty:
                 st.markdown("##### Últimas sesiones registradas")

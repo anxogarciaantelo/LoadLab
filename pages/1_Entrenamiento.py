@@ -37,6 +37,7 @@ from utils.load_engine import (
     obtener_baremos_xmd,
     obtener_estado_simulador_ewma,
     obtener_ewma_fecha,
+    obtener_minutos_ref_partido,
     obtener_perfil_simulador_md,
     obtener_ref_partido_jugador_90,
     proyectar_sesion_ewma,
@@ -123,6 +124,7 @@ vista_ent_sel = st.segmented_control(
     width="stretch",
     key="ent_vista_selector",
 ) or vistas_ent[0]
+min_ref_ent = obtener_minutos_ref_partido(st.session_state.get("config_mapeo"))
 
 if vista_ent_sel == vistas_ent[0]:
     @st.fragment
@@ -140,7 +142,7 @@ if vista_ent_sel == vistas_ent[0]:
         
         # Botones de navegación del mes
         c_nav1, c_nav2, c_nav3 = st.columns([1, 3, 1])
-        if c_nav1.button(":material/chevron_left:", use_container_width=True, key="cal_prev_mes"):
+        if c_nav1.button(":material/chevron_left:", type="secondary", use_container_width=True, key="cal_prev_mes"):
             st.session_state.cal_offset -= 1
             st.rerun(scope="fragment")
         with c_nav2:
@@ -149,7 +151,7 @@ if vista_ent_sel == vistas_ent[0]:
                 f"<h4 style='text-align: center; color: #f8fafc; margin-top: 0; margin-bottom: 10px; font-size: 1.15rem; text-transform: uppercase; font-weight: 800; letter-spacing: 1px; display: flex; align-items: center; justify-content: center; gap: 7px;'>{ico_cal}<span>{meses_nombres[month]} {year}</span></h4>",
                 unsafe_allow_html=True,
             )
-        if c_nav3.button(":material/chevron_right:", use_container_width=True, key="cal_next_mes"):
+        if c_nav3.button(":material/chevron_right:", type="secondary", use_container_width=True, key="cal_next_mes"):
             st.session_state.cal_offset += 1
             st.rerun(scope="fragment")
         
@@ -240,10 +242,10 @@ if vista_ent_sel == vistas_ent[0]:
             st.session_state["plan_sem_fecha_ref"] = hoy_plan
 
         c_ps1, c_ps2, c_ps3 = st.columns([2.0, 1.0, 1.0])
-        if c_ps2.button(":material/today: Semana actual", use_container_width=True, key="btn_plan_sem_actual"):
+        if c_ps2.button(":material/today: Semana actual", type="secondary", use_container_width=True, key="btn_plan_sem_actual"):
             st.session_state["plan_sem_fecha_ref"] = hoy_plan
             st.rerun()
-        if c_ps3.button(":material/event_upcoming: Próxima semana", use_container_width=True, key="btn_plan_sem_prox"):
+        if c_ps3.button(":material/event_upcoming: Próxima semana", type="secondary", use_container_width=True, key="btn_plan_sem_prox"):
             st.session_state["plan_sem_fecha_ref"] = hoy_plan + timedelta(days=7)
             st.rerun()
         fecha_ref_plan = c_ps1.date_input(
@@ -647,7 +649,7 @@ if vista_ent_sel == vistas_ent[0]:
                             nueva_ciudad_ed = st.text_input("Ciudad (Opcional):", value=ses_ed.get("ciudad_manual", ""), key=f"ciu_ed_{idx_sel_ed}")
 
                     c_btn_ed, c_btn_del = st.columns(2)
-                    if c_btn_ed.button(":material/save: Guardar Cambios", use_container_width=True, key=f"btn_save_ed_{idx_sel_ed}"):
+                    if c_btn_ed.button(":material/save: Guardar Cambios", type="primary", use_container_width=True, key=f"btn_save_ed_{idx_sel_ed}"):
                         st.session_state.sesiones[idx_sel_ed]["fecha"] = str(nueva_fecha_ed)
                         st.session_state.sesiones[idx_sel_ed]["tipo"] = nuevo_tipo_ed
                         st.session_state.sesiones[idx_sel_ed]["descripcion"] = nueva_desc_ed
@@ -659,7 +661,7 @@ if vista_ent_sel == vistas_ent[0]:
                         st.success("¡Sesión actualizada correctamente!")
                         st.rerun()
 
-                    if c_btn_del.button(":material/delete_forever: Eliminar Sesión", use_container_width=True, key=f"btn_del_ed_{idx_sel_ed}"):
+                    if c_btn_del.button(":material/delete_forever: Eliminar Sesión", type="secondary", use_container_width=True, key=f"btn_del_ed_{idx_sel_ed}"):
                         if st.session_state.get("ses_activa_idx") == idx_sel_ed:
                             st.session_state.ses_activa_idx = None
                             st.session_state.ses_activa_view = None
@@ -685,6 +687,7 @@ elif vista_ent_sel == vistas_ent[1]:
             isinstance(cache_temp, dict)
             and cache_temp.get("firma") == firma_temp
             and cache_temp.get("baremos") == baremos_temp
+            and cache_temp.get("min_ref") == min_ref_ent
         ):
             resumen_temp = cache_temp["resumen"]
             ondulacion_temp = cache_temp["ondulacion"]
@@ -694,15 +697,18 @@ elif vista_ent_sel == vistas_ent[1]:
                 st.session_state.sesiones,
                 st.session_state.plantilla,
                 baremos_xmd=baremos_temp,
+                config_mapeo=st.session_state.get("config_mapeo"),
             )
             ondulacion_temp = analizar_ondulacion_md_temporada(
                 df_master_temp,
                 st.session_state.plantilla,
                 baremos_xmd=baremos_temp,
+                config_mapeo=st.session_state.get("config_mapeo"),
             )
             st.session_state["_cache_temporada_f10"] = {
                 "firma": firma_temp,
                 "baremos": baremos_temp,
+                "min_ref": min_ref_ent,
                 "resumen": resumen_temp,
                 "ondulacion": ondulacion_temp,
             }
@@ -748,9 +754,9 @@ elif vista_ent_sel == vistas_ent[1]:
             with kt3:
                 pct_hsr_k = kpis_t.get("pct_hsr_90_medio")
                 render_kpi_card(
-                    "% Partido 90' semanal (HSR)",
+                    "% vs partido semanal (HSR)",
                     f"{pct_hsr_k:.0f}%" if pct_hsr_k is not None else "S/D",
-                    subtitulo="Media semanal en entrenos",
+                    subtitulo=f"Media semanal en entrenos (Ref. {min_ref_ent}')",
                     icono="speed",
                     color_borde="#0ea5e9",
                 )
@@ -771,14 +777,14 @@ elif vista_ent_sel == vistas_ent[1]:
             es_ext_b1 = met_b1 != "sRPE"
             modo_b1 = cb1_2.radio(
                 "Escala de carga:",
-                ["Valor absoluto", "% Partido 90'"],
+                ["Valor absoluto", "% vs partido"],
                 horizontal=True,
                 key="temp_b1_modo",
                 disabled=not (es_ext_b1 and tiene_refs_t),
             )
-            modo_eff_b1 = "% Partido 90'" if (es_ext_b1 and tiene_refs_t and modo_b1 == "% Partido 90'") else "Valor absoluto"
+            modo_eff_b1 = "% vs partido" if (es_ext_b1 and tiene_refs_t and modo_b1 == "% vs partido") else "Valor absoluto"
             if es_ext_b1 and not tiene_refs_t:
-                st.caption("Sin partidos con GPS real para calcular el % Partido 90'; mostrando valor absoluto.")
+                st.caption("Sin partidos con GPS real para calcular el % vs partido; mostrando valor absoluto.")
 
             cfg_b1 = {
                 "sRPE": ("sRPE", None, None, "UA", "Carga interna semanal (UA)"),
@@ -788,8 +794,8 @@ elif vista_ent_sel == vistas_ent[1]:
                 "ACC+DCC": ("ACC+DCC", "ACC_DCC_pct90", "ACC_DCC", "acc", "ACC + DCC (>3 m/s²) semanal"),
             }
             col_abs_1, col_pct_1, bar_key_1, unit_1, tit_1 = cfg_b1[met_b1]
-            y_col_1 = col_pct_1 if modo_eff_b1 == "% Partido 90'" else col_abs_1
-            y_unit_1 = "% Partido 90'" if modo_eff_b1 == "% Partido 90'" else unit_1
+            y_col_1 = col_pct_1 if modo_eff_b1 == "% vs partido" else col_abs_1
+            y_unit_1 = "% vs partido" if modo_eff_b1 == "% vs partido" else unit_1
 
             fig_b1 = go.Figure()
             fig_b1.add_trace(
@@ -803,7 +809,7 @@ elif vista_ent_sel == vistas_ent[1]:
                     hovertemplate="%{x}<br>" + esc_html(met_b1) + ": %{y:.1f} " + esc_html(y_unit_1) + "<extra></extra>",
                 )
             )
-            if modo_eff_b1 == "% Partido 90'" and bar_key_1 and bar_key_1 in baremos_temp.get("SEMANAL", {}):
+            if modo_eff_b1 == "% vs partido" and bar_key_1 and bar_key_1 in baremos_temp.get("SEMANAL", {}):
                 lo_s, hi_s = baremos_temp["SEMANAL"][bar_key_1]
                 fig_b1.add_hrect(
                     y0=lo_s,
@@ -881,16 +887,16 @@ elif vista_ent_sel == vistas_ent[1]:
                 es_ext_b2 = met_b2 != "sRPE"
                 modo_b2 = cb2_2.radio(
                     "Escala Match Day:",
-                    ["Valor absoluto", "% Partido 90'"],
+                    ["Valor absoluto", "% vs partido"],
                     horizontal=True,
                     key="temp_b2_modo",
                     disabled=not (es_ext_b2 and tiene_refs_md),
                 )
-                modo_eff_b2 = "% Partido 90'" if (es_ext_b2 and tiene_refs_md and modo_b2 == "% Partido 90'") else "Valor absoluto"
+                modo_eff_b2 = "% vs partido" if (es_ext_b2 and tiene_refs_md and modo_b2 == "% vs partido") else "Valor absoluto"
 
                 col_abs_2, col_pct_2, bar_key_2, unit_2, _ = cfg_b1[met_b2]
-                y_col_2 = col_pct_2 if modo_eff_b2 == "% Partido 90'" else col_abs_2
-                y_unit_2 = "% Partido 90'" if modo_eff_b2 == "% Partido 90'" else unit_2
+                y_col_2 = col_pct_2 if modo_eff_b2 == "% vs partido" else col_abs_2
+                y_unit_2 = "% vs partido" if modo_eff_b2 == "% vs partido" else unit_2
 
                 fig_md = go.Figure()
                 colores_md = {
@@ -905,7 +911,7 @@ elif vista_ent_sel == vistas_ent[1]:
                     "TD": "#C5A059",
                 }
 
-                if modo_eff_b2 == "% Partido 90'" and bar_key_2:
+                if modo_eff_b2 == "% vs partido" and bar_key_2:
                     los_b, his_b = [], []
                     for md_l in mds_disp_t:
                         rng_m = baremos_temp.get(normalizar_md_baremo(md_l), {}).get(bar_key_2, [0, 0])
@@ -916,7 +922,7 @@ elif vista_ent_sel == vistas_ent[1]:
                             x=mds_disp_t,
                             y=[max(0.0, hi_v - lo_v) for lo_v, hi_v in zip(los_b, his_b)],
                             base=los_b,
-                            name="Banda objetivo Fase 9 (% Partido 90')",
+                            name="Banda objetivo (% vs partido)",
                             marker_color="rgba(16, 185, 129, 0.18)",
                             marker_line=dict(color="rgba(16, 185, 129, 0.55)", width=1),
                             width=0.72,
@@ -1000,7 +1006,7 @@ elif vista_ent_sel == vistas_ent[1]:
             render_section_header(
                 "Acumulado de Temporada por Jugador y Demarcación",
                 icono="groups",
-                subtitulo="Media semanal de carga interna, % Partido 90' en entrenamientos y exposiciones >90% VMax",
+                subtitulo=f"Media semanal de carga interna, % vs partido en entrenamientos (Ref. {min_ref_ent}') y exposiciones >90% VMax",
             )
 
             pos_disp_b3 = ["Todas"] + [p for p in ("POR", "DEF", "MED", "ATA") if p in set(df_jug_t["POS"].astype(str))]
@@ -1031,10 +1037,10 @@ elif vista_ent_sel == vistas_ent[1]:
                         "Sesiones": lambda x: f"{int(x)}" if pd.notna(x) else "0",
                         "Disponibilidad (%)": lambda x: _fmt_num_t(x, "%", 0),
                         "Media Sem. sRPE": lambda x: _fmt_num_t(x, " UA", 0),
-                        "Sem. % TD 90'": lambda x: _fmt_num_t(x, "%", 0),
-                        "Sem. % HSR 90'": lambda x: _fmt_num_t(x, "%", 0),
-                        "Sem. % Sprint 90'": lambda x: _fmt_num_t(x, "%", 0),
-                        "Sem. % ACC+DCC 90'": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % TD": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % HSR": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % Sprint": lambda x: _fmt_num_t(x, "%", 0),
+                        "Sem. % ACC+DCC": lambda x: _fmt_num_t(x, "%", 0),
                         "Exp. >90% VMax": lambda x: f"{int(x)}" if pd.notna(x) else "0",
                     })
                     .format_index(escape="html", axis=1)
@@ -1087,7 +1093,9 @@ elif vista_ent_sel == vistas_ent[2]:
                 st.caption("Vista resumen de cada semana (los microciclos planificados aparecen automáticamente el domingo previo). Pulsa **Abrir informe** para ver el análisis completo.")
 
                 df_master_m = st.session_state.get("df_master_informes", pd.DataFrame())
-                refs_90_m = calcular_referencias_partido_90(df_master_m, plantilla=st.session_state.plantilla)
+                refs_90_m = calcular_referencias_partido_90(
+                    df_master_m, plantilla=st.session_state.plantilla, config_mapeo=st.session_state.get("config_mapeo")
+                )
                 baremos_m = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
                 baremo_sem_m = baremos_m["SEMANAL"]
                 n_plantilla_m = len(st.session_state.get("plantilla", []))
@@ -1245,11 +1253,11 @@ elif vista_ent_sel == vistas_ent[2]:
                             )
                             st.markdown(card_micro_html, unsafe_allow_html=True)
                             if m_info["tiene_informe"]:
-                                if st.button(":material/analytics: Abrir informe", key=f"btn_open_micro_{num_sem_c}", type="primary", use_container_width=True):
+                                if st.button(":material/analytics: Abrir informe", key=f"btn_open_micro_{num_sem_c}", type="secondary", use_container_width=True):
                                     st.session_state["micro_activo_num_sem"] = num_sem_c
                                     st.rerun()
                             else:
-                                st.button(":material/event_upcoming: Planificado (sin informes)", key=f"btn_open_micro_{num_sem_c}", disabled=True, use_container_width=True)
+                                st.button(":material/event_upcoming: Planificado (sin informes)", key=f"btn_open_micro_{num_sem_c}", type="secondary", disabled=True, use_container_width=True)
             else:
                 row = dict_micros_vis[micro_sel_num]
                 num_sem = row["num_semana"]
@@ -1258,7 +1266,7 @@ elif vista_ent_sel == vistas_ent[2]:
 
                 c_back_m, c_tit_m = st.columns([1.2, 4.8])
                 with c_back_m:
-                    if st.button(":material/arrow_back: Volver a Microciclos", use_container_width=True, key="btn_back_micros_cards"):
+                    if st.button(":material/arrow_back: Volver a Microciclos", type="secondary", use_container_width=True, key="btn_back_micros_cards"):
                         st.session_state["micro_activo_num_sem"] = None
                         st.rerun()
                 with c_tit_m:
@@ -1574,7 +1582,7 @@ elif vista_ent_sel == vistas_ent[2]:
                         st.plotly_chart(fig_disai, use_container_width=True, key=f"micro_disai_{num_sem}_{idx_real}")
 
                     st.markdown("---")
-                    st.markdown("#### :material/track_changes: Microciclo Vivo (% Partido 90')")
+                    st.markdown("#### :material/track_changes: Microciclo Vivo (% vs partido)")
                     micro_vivo = calcular_microciclo_vivo_90(
                         df_master=st.session_state.df_master_informes,
                         sesiones=st.session_state.sesiones,
@@ -1584,8 +1592,9 @@ elif vista_ent_sel == vistas_ent[2]:
                         config_mapeo=st.session_state.get("config_mapeo"),
                     )
                     b_sem = micro_vivo["baremo_sem"]
+                    min_ref_mv = micro_vivo.get("minutos_ref_partido", min_ref_ent)
                     st.caption(
-                        f"Acumulado de entrenamientos frente a referencia individual (90') · "
+                        f"Acumulado de entrenamientos frente a referencia individual (Ref. {min_ref_mv}') · "
                         f"Objetivo semanal: **TD** {b_sem['TD'][0]}-{b_sem['TD'][1]}% · "
                         f"**HSR** {b_sem['HSR'][0]}-{b_sem['HSR'][1]}% · "
                         f"**Sprint** {b_sem['SPRINT'][0]}-{b_sem['SPRINT'][1]}% · "
@@ -1634,20 +1643,20 @@ elif vista_ent_sel == vistas_ent[2]:
                                 .format({
                                     "Sesiones": "{:.0f}",
                                     "TD (km)": "{:.2f}",
-                                    "% TD 90'": "{:.0f}%",
+                                    "% TD": "{:.0f}%",
                                     "HSR (m)": "{:.0f}",
-                                    "% HSR 90'": "{:.0f}%",
+                                    "% HSR": "{:.0f}%",
                                     "Sprint (m)": "{:.0f}",
-                                    "% Sprint 90'": "{:.0f}%",
+                                    "% Sprint": "{:.0f}%",
                                     "ACC+DCC": "{:.0f}",
-                                    "% ACC+DCC 90'": "{:.0f}%",
+                                    "% ACC+DCC": "{:.0f}%",
                                     "% VMax Sem": "{:.1f}%",
                                 })
                                 .format_index(escape="html", axis=1)
-                                .map(lambda x: _color_pct_sem(x, b_sem["TD"]), subset=["% TD 90'"])
-                                .map(lambda x: _color_pct_sem(x, b_sem["HSR"]), subset=["% HSR 90'"])
-                                .map(lambda x: _color_pct_sem(x, b_sem["SPRINT"]), subset=["% Sprint 90'"])
-                                .map(lambda x: _color_pct_sem(x, b_sem["ACC_DCC"]), subset=["% ACC+DCC 90'"])
+                                .map(lambda x: _color_pct_sem(x, b_sem["TD"]), subset=["% TD"])
+                                .map(lambda x: _color_pct_sem(x, b_sem["HSR"]), subset=["% HSR"])
+                                .map(lambda x: _color_pct_sem(x, b_sem["SPRINT"]), subset=["% Sprint"])
+                                .map(lambda x: _color_pct_sem(x, b_sem["ACC_DCC"]), subset=["% ACC+DCC"])
                                 .map(_color_vmax_90, subset=[">90% VMax"])
                                 .set_table_attributes('class="modern-dark-table"')
                             )
@@ -1662,11 +1671,12 @@ elif vista_ent_sel == vistas_ent[2]:
                 
                     df_jug_sum = pd.merge(df_jug_sum_int, df_jug_sum_ext, on='JUGADOR', how='left').fillna(0)
                 
-                    # --- MÚLTIPLOS DE PARTIDO (Motor centralizado M_Ref 90') Y RATIO DCC/ACC ---
+                    # --- MÚLTIPLOS DE PARTIDO (Motor centralizado M_Ref configurable) Y RATIO DCC/ACC ---
                     refs_90_micro = calcular_referencias_partido_90(
                         st.session_state.df_master_informes,
                         plantilla=st.session_state.plantilla,
                         fecha_hasta=row["domingo_dt"].strftime("%Y-%m-%d"),
+                        config_mapeo=st.session_state.get("config_mapeo"),
                     )
                     pos_map_micro = {limpiar_nombre(p.get("JUGADOR", "")): p.get("POS", "DEF") for p in st.session_state.plantilla}
 
@@ -1754,7 +1764,7 @@ elif vista_ent_sel == vistas_ent[2]:
                     pdf_key = f"pdf_listo_{num_sem}_{idx_real}"
 
                     if pdf_key not in st.session_state:
-                        if st.button(":material/settings: Generar PDF del Microciclo", key=f"btn_prepara_pdf_{num_sem}_{idx_real}"):
+                        if st.button(":material/settings: Generar PDF del Microciclo", type="secondary", use_container_width=True, key=f"btn_prepara_pdf_{num_sem}_{idx_real}"):
                             with st.spinner("Procesando gráficos y PDF (esto puede tardar unos segundos)..."):
                                 st.session_state[pdf_key] = generar_pdf_microciclo(nombre_etiqueta, df_diario, df_indiv, kpis_micro, diccionario_figuras_micro, st.session_state.get('escudo_equipo'))
                             st.rerun()
@@ -1766,31 +1776,15 @@ elif vista_ent_sel == vistas_ent[2]:
                                 data=st.session_state[pdf_key],
                                 file_name=f"M{int(row['Micro_Num'])}.pdf",
                                 mime="application/pdf",
+                                use_container_width=True,
                                 key=f"btn_descarga_pdf_{num_sem}_{idx_real}"
                             )
                         with col_pdf2:
-                            if st.button(":material/delete: Descartar PDF", key=f"btn_borrar_pdf_ses_{idx_real}", use_container_width=True):
+                            if st.button(":material/delete: Descartar PDF", type="secondary", key=f"btn_borrar_pdf_ses_{idx_real}", use_container_width=True):
                                 del st.session_state[pdf_key]
                                 st.rerun()
 
 elif vista_ent_sel == vistas_ent[3]:
-    # --- CSS ESPECÍFICO LIGERO PARA BOTONES ---
-    st.markdown("""
-    <style>
-    div[data-testid="stHorizontalBlock"] button {
-        min-height: 48px !important;
-        padding: 0 !important;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-    div[data-testid="stHorizontalBlock"] button p {
-        font-size: 1.5rem !important; 
-        margin: 0 !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
     if not st.session_state.sesiones:
         render_estado_vacio(
             icono=":material/calendar_month:", 
@@ -1815,6 +1809,22 @@ elif vista_ent_sel == vistas_ent[3]:
         # VISTA 1: LISTADO DE MICROCICLOS Y SESIONES (CALENDARIO COMPRIMIDO)
         # =======================================================
         if active_idx is None:
+            # --- CSS ESPECÍFICO PARA BOTONES DE ICONO DE LA LISTA DE SESIONES ---
+            st.markdown("""
+            <style>
+            div[data-testid="stHorizontalBlock"] button:not([data-testid*="segmented_control"]) {
+                min-height: 48px !important;
+                padding: 0 !important;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+            div[data-testid="stHorizontalBlock"] button:not([data-testid*="segmented_control"]) p {
+                font-size: 1.5rem !important;
+                margin: 0 !important;
+            }
+            </style>
+            """, unsafe_allow_html=True)
             hoy_ses_vis = date.today()
             micros_dict = {}
             semanas_unicas = set()
@@ -1913,12 +1923,12 @@ elif vista_ent_sel == vistas_ent[3]:
                                     card_s_html = f"<div style='background: linear-gradient(90deg, rgba(16,185,129,0.10) 0%, #0b0e14 60%); border: 1px solid rgba(255,255,255,0.07); border-left: 3px solid {color_borde}; border-radius: 6px; padding: 4px 8px; height: 48px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 6px rgba(0,0,0,0.25); margin-bottom: 8px;'><div><strong class='font-mono-hud' style='color: #f8fafc; font-size: 0.85rem; line-height: 1; display:block;'>{tipo_str_esc}</strong><span class='status-pill pill-green' style='margin-top:3px; padding:1px 6px; font-size:0.6rem;'>{sub_esc}</span></div>{temp_pill}</div>"
                                 st.markdown(card_s_html, unsafe_allow_html=True)
                                 
-                            if c_b1.button(":material/local_hospital:", key=f"bd_{idx_real}", help="Disponibilidad", use_container_width=True): toggle_view(idx_real, "disp"); st.rerun()
-                            if c_b2.button(":material/bar_chart:", key=f"bi_{idx_real}", help="Informe", use_container_width=True): toggle_view(idx_real, "inf"); st.rerun()
-                            if c_b3.button(":material/folder_open:", key=f"bc_{idx_real}", help="Cargar Datos", use_container_width=True): toggle_view(idx_real, "datos"); st.rerun()
-                            if c_b4.button(":material/emergency:", key=f"bl_{idx_real}", help="Lesión", use_container_width=True): toggle_view(idx_real, "les"); st.rerun()
+                            if c_b1.button(":material/local_hospital:", key=f"bd_{idx_real}", help="Disponibilidad", type="secondary", use_container_width=True): toggle_view(idx_real, "disp"); st.rerun()
+                            if c_b2.button(":material/bar_chart:", key=f"bi_{idx_real}", help="Informe", type="secondary", use_container_width=True): toggle_view(idx_real, "inf"); st.rerun()
+                            if c_b3.button(":material/folder_open:", key=f"bc_{idx_real}", help="Cargar Datos", type="secondary", use_container_width=True): toggle_view(idx_real, "datos"); st.rerun()
+                            if c_b4.button(":material/emergency:", key=f"bl_{idx_real}", help="Lesión", type="secondary", use_container_width=True): toggle_view(idx_real, "les"); st.rerun()
                             if es_partido:
-                                if c_b5.button(":material/bolt:", key=f"bs_{idx_real}", help="Stats Partido", use_container_width=True): toggle_view(idx_real, "stats"); st.rerun()
+                                if c_b5.button(":material/bolt:", key=f"bs_{idx_real}", help="Stats Partido", type="secondary", use_container_width=True): toggle_view(idx_real, "stats"); st.rerun()
 
         # =======================================================
         # VISTA 2: PANTALLA COMPLETA PARA HERRAMIENTAS (ROUTER)
@@ -1931,7 +1941,7 @@ elif vista_ent_sel == vistas_ent[3]:
             # Barra superior de navegación nativa
             col_back, col_title = st.columns([1, 5])
             with col_back:
-                if st.button(":material/arrow_back: Volver", use_container_width=True):
+                if st.button(":material/arrow_back: Volver", type="secondary", use_container_width=True):
                     toggle_view(None, None)
                     st.rerun()
             with col_title:
@@ -2145,10 +2155,10 @@ elif vista_ent_sel == vistas_ent[3]:
                         pct_vmax_m = df_para_medias_gps['% VMAX'].mean() if pd.notna(df_para_medias_gps['% VMAX'].mean()) else 0.0
                         
                         if es_partido:
-                            # En partido normalizamos a 90' para que los suplentes no hundan la media real del equipo
+                            # En partido normalizamos a la duración de referencia configurada (sin calentamiento)
                             min_tot_ci = df_para_medias[df_para_medias['MIN'] > 0]['MIN'].sum() if not df_para_medias.empty else 0.0
-                            carga_m = (df_para_medias['CARGA'].sum() / min_tot_ci) * 90.0 if min_tot_ci > 0 else 0.0
-                            min_m = 90.0 if min_tot_ci > 0 else 0.0
+                            carga_m = (df_para_medias['CARGA'].sum() / min_tot_ci) * float(min_ref_ent) if min_tot_ci > 0 else 0.0
+                            min_m = float(min_ref_ent) if min_tot_ci > 0 else 0.0
                             
                             if not df_para_medias_gps.empty:
                                 min_ef_gps = np.where(df_para_medias_gps.get('MIN_GPS', df_para_medias_gps['MIN']) > 0, df_para_medias_gps.get('MIN_GPS', df_para_medias_gps['MIN']), df_para_medias_gps['MIN'])
@@ -2156,11 +2166,11 @@ elif vista_ent_sel == vistas_ent[3]:
                             else:
                                 min_tot_gps = 0.0
                                 
-                            dis_m = (df_para_medias_gps['DIS'].sum() / min_tot_gps) * 90.0 if min_tot_gps > 0 else 0.0
-                            hsr_m = (df_para_medias_gps['DIS AI'].sum() / min_tot_gps) * 90.0 if min_tot_gps > 0 else 0.0
-                            spr_m = (df_para_medias_gps['Nº SPR'].sum() / min_tot_gps) * 90.0 if min_tot_gps > 0 else 0.0
-                            acc_m = (df_para_medias_gps['ACC'].sum() / min_tot_gps) * 90.0 if min_tot_gps > 0 else 0.0
-                            dcc_m = (df_para_medias_gps['DCC'].sum() / min_tot_gps) * 90.0 if min_tot_gps > 0 else 0.0
+                            dis_m = (df_para_medias_gps['DIS'].sum() / min_tot_gps) * float(min_ref_ent) if min_tot_gps > 0 else 0.0
+                            hsr_m = (df_para_medias_gps['DIS AI'].sum() / min_tot_gps) * float(min_ref_ent) if min_tot_gps > 0 else 0.0
+                            spr_m = (df_para_medias_gps['Nº SPR'].sum() / min_tot_gps) * float(min_ref_ent) if min_tot_gps > 0 else 0.0
+                            acc_m = (df_para_medias_gps['ACC'].sum() / min_tot_gps) * float(min_ref_ent) if min_tot_gps > 0 else 0.0
+                            dcc_m = (df_para_medias_gps['DCC'].sum() / min_tot_gps) * float(min_ref_ent) if min_tot_gps > 0 else 0.0
                         else:
                             carga_m = df_para_medias['CARGA'].mean() if pd.notna(df_para_medias['CARGA'].mean()) else 0.0
                             min_m = df_para_medias['MIN'].mean() if pd.notna(df_para_medias['MIN'].mean()) else 0.0
@@ -2276,12 +2286,13 @@ elif vista_ent_sel == vistas_ent[3]:
                             </div>
                             """
 
-                        # --- REFERENCIAS 100% PARTIDO (MOTOR CENTRALIZADO M_Ref 90') Y BAREMOS CONFIGURABLES ---
+                        # --- REFERENCIAS 100% PARTIDO (MOTOR CENTRALIZADO M_Ref configurable) Y BAREMOS CONFIGURABLES ---
                         baremos_eq = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
                         refs_90 = calcular_referencias_partido_90(
                             st.session_state.df_master_informes,
                             plantilla=st.session_state.plantilla,
                             fecha_hasta=sesion["fecha"],
+                            config_mapeo=st.session_state.get("config_mapeo"),
                         )
                         eq_ref_90 = refs_90.get("equipo", {})
                         dis_100_eq = eq_ref_90.get("TD", 0.0) or 10.0
@@ -2305,9 +2316,9 @@ elif vista_ent_sel == vistas_ent[3]:
                         pct_acc_eq = ((acc_m + dcc_m) / (acc_100_eq + dcc_100_eq)) * 100 if (acc_100_eq + dcc_100_eq) > 0 else 0
                         
                         # Densidades (m/min o acc/min)
-                        den_dis_100 = (dis_100_eq * 1000) / 90
-                        den_hsr_100 = hsr_100_eq / 90
-                        den_mec_100 = (acc_100_eq + dcc_100_eq) / 90
+                        den_dis_100 = (dis_100_eq * 1000) / float(min_ref_ent)
+                        den_hsr_100 = hsr_100_eq / float(min_ref_ent)
+                        den_mec_100 = (acc_100_eq + dcc_100_eq) / float(min_ref_ent)
                         
                         den_dis_act = (dis_m * 1000) / min_m if min_m > 0 else 0
                         den_hsr_act = hsr_m / min_m if min_m > 0 else 0
@@ -2507,14 +2518,14 @@ elif vista_ent_sel == vistas_ent[3]:
                         
                         # --- HUELLA DACTILAR DE LA SESIÓN ---
                         if es_partido:
-                            # Normalizamos el rendimiento global de ESTE partido a 90' para compararlo con justeza
+                            # Normalizamos el rendimiento global de ESTE partido a la referencia configurada para compararlo con justeza
                             min_efectivo_sesion = np.where(df_para_medias_gps.get('MIN_GPS', df_para_medias_gps['MIN']) > 0, df_para_medias_gps.get('MIN_GPS', df_para_medias_gps['MIN']), df_para_medias_gps['MIN'])
                             min_totales = min_efectivo_sesion.sum()
                             
                             if min_totales > 0:
-                                vol_actual = (df_para_medias_gps['DIS'].sum() / min_totales) * 90 * 1000
-                                int_actual = (df_para_medias_gps['DIS AI'].sum() / min_totales) * 90
-                                ten_actual = ((df_para_medias_gps['ACC'].sum() + df_para_medias_gps['DCC'].sum()) / min_totales) * 90
+                                vol_actual = (df_para_medias_gps['DIS'].sum() / min_totales) * float(min_ref_ent) * 1000
+                                int_actual = (df_para_medias_gps['DIS AI'].sum() / min_totales) * float(min_ref_ent)
+                                ten_actual = ((df_para_medias_gps['ACC'].sum() + df_para_medias_gps['DCC'].sum()) / min_totales) * float(min_ref_ent)
                             else:
                                 vol_actual, int_actual, ten_actual = 0, 0, 0
                         else:
@@ -2527,7 +2538,7 @@ elif vista_ent_sel == vistas_ent[3]:
                         # Exclusión estricta de porteros y de registros sin GPS real para no falsear medias
                         df_hist_campo = df_historico[(df_historico['POS'] != "POR") & (df_historico['DIS'] > 0)].copy()
                         
-                        # REFERENCIA 1: PARTIDO (Normalizado a 90 minutos desde motor centralizado)
+                        # REFERENCIA 1: PARTIDO (Normalizado a la referencia configurada desde motor centralizado)
                         v_ref_partido = dis_100_eq * 1000.0
                         i_ref_partido = hsr_100_eq
                         t_ref_partido = accdcc_100_eq
@@ -2738,9 +2749,10 @@ elif vista_ent_sel == vistas_ent[3]:
                                 fig_den_m.update_layout(plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)')
                                 st.plotly_chart(fig_den_m, use_container_width=True, key=f"ses_den_m_{idx_real}")
 
-                        # --- BLOQUE % DE PARTIDO 90' POR JUGADOR (CONECTADO A BAREMOS DEL MD) ---
+                        # --- BLOQUE % VS PARTIDO POR JUGADOR (CONECTADO A BAREMOS DEL MD) ---
                         df_tabla_ce = df_informe[df_informe['DIS'] > 0].copy()
                         if not df_tabla_ce.empty:
+                            col_ref_ses = f"Ref. {min_ref_ent}'"
                             df_tabla_ce['DIS AI'] = df_tabla_ce.get('DIS AI', df_tabla_ce.get('HID >21', 0))
                             df_tabla_ce['SPRINT_M'] = extraer_distancia_sprint_df(df_tabla_ce)
                             df_tabla_ce['ACC_DCC'] = df_tabla_ce['ACC'] + df_tabla_ce['DCC']
@@ -2760,7 +2772,7 @@ elif vista_ent_sel == vistas_ent[3]:
                             df_tabla_ce['% ACC+DCC (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['ACC_DCC'], 'ACC_DCC'), axis=1)
                             df_tabla_ce['% ACC (Part)'] = df_tabla_ce.apply(lambda r: _calc_pct_90_row(r, r['ACC'], 'ACC'), axis=1)
                             df_tabla_ce['DCC:ACC'] = (df_tabla_ce['DCC'] / df_tabla_ce['ACC'].replace(0, np.nan)).fillna(0)
-                            df_tabla_ce['Ref. 90\''] = df_tabla_ce.apply(_origen_ref_row, axis=1)
+                            df_tabla_ce[col_ref_ses] = df_tabla_ce.apply(_origen_ref_row, axis=1)
 
                             def _color_celda_baremo_ses(val, rng):
                                 if not isinstance(val, (int, float)):
@@ -2774,9 +2786,9 @@ elif vista_ent_sel == vistas_ent[3]:
                                     return "background-color: rgba(245, 158, 11, 0.20); color: #f59e0b; font-weight: 800;"
                                 return "color: #94a3b8;"
 
-                            st.markdown(f"##### :material/track_changes: Cumplimiento Individual (% Partido 90') · {esc_html(md_key)}")
+                            st.markdown(f"##### :material/track_changes: Cumplimiento Individual (% vs partido) · {esc_html(md_key)}")
                             st.caption(
-                                f"Horquilla objetivo {md_key}: **TD** {baremo_md['TD'][0]}-{baremo_md['TD'][1]}% · "
+                                f"Horquilla objetivo {md_key} (Ref. {min_ref_ent}'): **TD** {baremo_md['TD'][0]}-{baremo_md['TD'][1]}% · "
                                 f"**HSR** {baremo_md['HSR'][0]}-{baremo_md['HSR'][1]}% · "
                                 f"**Sprint** {baremo_md['SPRINT'][0]}-{baremo_md['SPRINT'][1]}% · "
                                 f"**ACC+DCC** {baremo_md['ACC_DCC'][0]}-{baremo_md['ACC_DCC'][1]}% "
@@ -2784,36 +2796,36 @@ elif vista_ent_sel == vistas_ent[3]:
                             )
                             cols_pct_90_ses = [
                                 'JUGADOR', 'POS', 'DIS', '% DIS (Part)', 'DIS AI', '% HSR (Part)',
-                                'SPRINT_M', '% Sprint (Part)', 'ACC_DCC', '% ACC+DCC (Part)', "Ref. 90'"
+                                'SPRINT_M', '% Sprint (Part)', 'ACC_DCC', '% ACC+DCC (Part)', col_ref_ses
                             ]
                             df_pct_show = df_tabla_ce[cols_pct_90_ses].rename(columns={
                                 'DIS': 'TD (km)',
-                                '% DIS (Part)': "% TD 90'",
+                                '% DIS (Part)': "% TD",
                                 'DIS AI': 'HSR (m)',
-                                '% HSR (Part)': "% HSR 90'",
+                                '% HSR (Part)': "% HSR",
                                 'SPRINT_M': 'Sprint (m)',
-                                '% Sprint (Part)': "% Sprint 90'",
+                                '% Sprint (Part)': "% Sprint",
                                 'ACC_DCC': 'ACC+DCC',
-                                '% ACC+DCC (Part)': "% ACC+DCC 90'",
+                                '% ACC+DCC (Part)': "% ACC+DCC",
                             })
                             estilo_pct_ses = (
                                 df_pct_show.style.hide(axis="index")
                                 .format(escape="html")
                                 .format({
                                     "TD (km)": "{:.2f}",
-                                    "% TD 90'": "{:.0f}%",
+                                    "% TD": "{:.0f}%",
                                     "HSR (m)": "{:.0f}",
-                                    "% HSR 90'": "{:.0f}%",
+                                    "% HSR": "{:.0f}%",
                                     "Sprint (m)": "{:.0f}",
-                                    "% Sprint 90'": "{:.0f}%",
+                                    "% Sprint": "{:.0f}%",
                                     "ACC+DCC": "{:.0f}",
-                                    "% ACC+DCC 90'": "{:.0f}%",
+                                    "% ACC+DCC": "{:.0f}%",
                                 })
                                 .format_index(escape="html", axis=1)
-                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["TD"]), subset=["% TD 90'"])
-                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["HSR"]), subset=["% HSR 90'"])
-                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["SPRINT"]), subset=["% Sprint 90'"])
-                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["ACC_DCC"]), subset=["% ACC+DCC 90'"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["TD"]), subset=["% TD"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["HSR"]), subset=["% HSR"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["SPRINT"]), subset=["% Sprint"])
+                                .map(lambda x: _color_celda_baremo_ses(x, baremo_md["ACC_DCC"]), subset=["% ACC+DCC"])
                                 .set_table_attributes('class="modern-dark-table"')
                             )
                             st.markdown(estilo_pct_ses.to_html(), unsafe_allow_html=True)
@@ -3224,7 +3236,7 @@ elif vista_ent_sel == vistas_ent[3]:
                         
                         pdf_key = f"pdf_inf_{idx_real}"
                         if pdf_key not in st.session_state:
-                            if st.button(":material/picture_as_pdf: Generar PDF del Informe de Sesión", use_container_width=True, key=f"btn_pdf_inf_{idx_real}"):
+                            if st.button(":material/picture_as_pdf: Generar PDF del Informe de Sesión", type="secondary", use_container_width=True, key=f"btn_pdf_inf_{idx_real}"):
                                 with st.spinner("Procesando gráficos y compilando PDF (esto puede tardar unos segundos)..."):
                                     st.session_state[pdf_key] = generar_pdf_completo(
                                         sesion, df_para_medias, df_graficos, 
@@ -3257,7 +3269,7 @@ elif vista_ent_sel == vistas_ent[3]:
                                     key=f"btn_down_pdf_{idx_real}"
                                 )
                             with c_pdf2:
-                                if st.button(":material/delete: Descartar PDF", use_container_width=True, key=f"btn_del_pdf_{idx_real}"):
+                                if st.button(":material/delete: Descartar PDF", type="secondary", use_container_width=True, key=f"btn_del_pdf_{idx_real}"):
                                     del st.session_state[pdf_key]
                                     st.rerun()
                 else:
@@ -3320,7 +3332,7 @@ elif vista_ent_sel == vistas_ent[3]:
                         with col_btn1:
                             submit_manual = st.form_submit_button(":material/save: Guardar y Calcular Tabla", type="primary", use_container_width=True)
                         with col_btn2:
-                            del_manual = st.form_submit_button(":material/delete: Vaciar Datos de Sesión", use_container_width=True)
+                            del_manual = st.form_submit_button(":material/delete: Vaciar Datos de Sesión", type="secondary", use_container_width=True)
                             
                         if submit_manual:
                             full_records = []
@@ -3739,7 +3751,7 @@ elif vista_ent_sel == vistas_ent[3]:
                         
                         les_comentarios = st.text_input("Comentarios / Mecanismo:")
                         
-                        if st.form_submit_button(":material/save: Registrar Lesión", type="primary"):
+                        if st.form_submit_button(":material/save: Registrar Lesión", type="primary", use_container_width=True):
                             nueva_lesion = {"id_sesion": sesion["fecha"], "tipo_sesion": "Partido" if es_partido else "Entrenamiento", "jugador": les_jugador, "tipo": les_tipo, "zona": les_zona, "lado": les_lado, "lateralidad": les_lat, "contacto": les_contacto, "cesped": les_cesped, "recidiva": les_recidiva, "comentarios": les_comentarios, "dias_baja": None, "estado": "Activa", "fecha_registro": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
                             st.session_state.lesiones.append(nueva_lesion)
                             guardar_datos(modulo="lesiones")
@@ -3802,7 +3814,7 @@ elif vista_ent_sel == vistas_ent[3]:
                     pos_invitado = c_inv2.selectbox("Posición:", ["POR", "DEF", "MED", "ATA"], key=f"pos_inv_{idx_real}")
                     rol_invitado = c_inv3.selectbox("Rol:", ["Suplente", "Titular"], key=f"rol_inv_{idx_real}")
                     min_invitado = c_inv4.number_input("Minutos:", min_value=0, max_value=90, value=45, key=f"min_inv_{idx_real}")
-                    if st.button(":material/add_circle: Incluir en la tabla del partido", key=f"btn_add_inv_{idx_real}"):
+                    if st.button(":material/add_circle: Incluir en la tabla del partido", type="primary", key=f"btn_add_inv_{idx_real}"):
                         if nombre_invitado.strip():
                             if "estadisticas_invitados" not in sesion: sesion["estadisticas_invitados"] = []
                             sesion["estadisticas_invitados"].append({"JUGADOR": nombre_invitado.strip() + " (Cantera)", "POS": pos_invitado, "Rol": rol_invitado, "Minutos": min_invitado, "Goles": 0, "Goles Encajados": 0, "GF_Campo": 0, "GC_Campo": 0, "Asistencias": 0, "Amarillas": 0, "Rojas": 0})
@@ -3826,7 +3838,7 @@ elif vista_ent_sel == vistas_ent[3]:
                             hide_index=True,
                             disabled=["JUGADOR", "POS", "Rol", "GF en Campo", "GC en Campo"]
                         )
-                        if st.form_submit_button(":material/save: Guardar Estadísticas de Partido", type="primary"):
+                        if st.form_submit_button(":material/save: Guardar Estadísticas de Partido", type="primary", use_container_width=True):
                             lista_gf = [min(max(int(x), 1), 90) for x in re.findall(r'\d+', str_min_gf)]
                             lista_gc = [min(max(int(x), 1), 90) for x in re.findall(r'\d+', str_min_gc)]
                             
@@ -3914,7 +3926,9 @@ elif vista_ent_sel == vistas_ent[4]:
         else:
             df_hist_real = df_hist_sim.copy()
 
-        refs_90_sim = calcular_referencias_partido_90(df_hist_sim, plantilla=st.session_state.plantilla)
+        refs_90_sim = calcular_referencias_partido_90(
+            df_hist_sim, plantilla=st.session_state.plantilla, config_mapeo=st.session_state.get("config_mapeo")
+        )
         baremos_sim = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
 
         md_perfiles = ["MD-4", "MD-3", "MD-2", "MD-1", "MD+1C", "Personalizado"]
@@ -3960,7 +3974,7 @@ elif vista_ent_sel == vistas_ent[4]:
                     else (
                         "Ajuste manual libre sobre los valores actuales."
                         if md_perfil_sel == "Personalizado"
-                        else f"Sin historial en {md_perfil_sel}: precargado con el punto medio de tus baremos % partido 90' (Fase 9)."
+                        else f"Sin historial en {md_perfil_sel}: precargado con el punto medio de tus baremos % vs partido."
                     )
                 )
 
@@ -3986,21 +4000,21 @@ elif vista_ent_sel == vistas_ent[4]:
 
             cs_r2_1, cs_r2_2, cs_r2_3 = st.columns(3)
             pct_hsr_sim = cs_r2_1.slider(
-                "% Partido 90' HSR (>21 km/h):",
+                "% vs partido HSR (>21 km/h):",
                 min_value=0,
                 max_value=150,
                 step=5,
                 key="sim_pct_hsr",
             )
             pct_spr_sim = cs_r2_2.slider(
-                "% Partido 90' Sprint (>24 km/h):",
+                "% vs partido Sprint (>24 km/h):",
                 min_value=0,
                 max_value=150,
                 step=5,
                 key="sim_pct_spr",
             )
             pct_mec_sim = cs_r2_3.slider(
-                "% Partido 90' ACC+DCC (>3 m/s²):",
+                "% vs partido ACC+DCC (>3 m/s²):",
                 min_value=0,
                 max_value=150,
                 step=5,
@@ -4125,7 +4139,7 @@ elif vista_ent_sel == vistas_ent[4]:
             sim_rows.append(row_sim)
 
         if uso_ref_orientativa:
-            st.caption("Algunos jugadores aún no tienen partidos con GPS real; su proyección externa usa una referencia 90' orientativa.")
+            st.caption(f"Algunos jugadores aún no tienen partidos con GPS real; su proyección externa usa una referencia orientativa ({min_ref_ent}').")
 
         df_sim = pd.DataFrame(sim_rows)
         if df_sim.empty:

@@ -14,6 +14,7 @@ from utils.load_engine import (
     calcular_readiness,
     evaluar_focos_inicio,
     limpiar_nombre,
+    obtener_minutos_ref_partido,
     safe_float,
 )
 from utils.math_helpers import (
@@ -270,7 +271,7 @@ if st.session_state.get("modo_recuperacion_password", False):
         with st.form("form_nueva_password"):
             nueva_pass = st.text_input("Nueva contraseña", type="password", placeholder="Mínimo 6 caracteres", key="rec_new_pass")
             confirm_pass = st.text_input("Confirmar nueva contraseña", type="password", placeholder="Repite la nueva contraseña", key="rec_conf_pass")
-            btn_guardar_pass = st.form_submit_button("Guardar nueva contraseña", use_container_width=True)
+            btn_guardar_pass = st.form_submit_button("Guardar nueva contraseña", type="primary", use_container_width=True)
             if btn_guardar_pass:
                 if len(nueva_pass) < 6:
                     st.warning("La contraseña debe tener al menos 6 caracteres.")
@@ -303,7 +304,7 @@ if st.session_state.get("modo_recuperacion_password", False):
                     except Exception as e:
                         st.error(f"No se pudo actualizar la contraseña. El enlace puede haber caducado; solicita uno nuevo. ({e})")
 
-        if st.button(":material/arrow_back: Volver al inicio de sesión", key="btn_cancel_recovery", use_container_width=True):
+        if st.button(":material/arrow_back: Volver al inicio de sesión", key="btn_cancel_recovery", type="secondary", use_container_width=True):
             st.session_state.pop("_recovery_access_token", None)
             st.session_state.pop("_recovery_refresh_token", None)
             st.session_state["modo_recuperacion_password"] = False
@@ -362,7 +363,7 @@ if not st.session_state.autenticado:
                 unsafe_allow_html=True,
             )
         with c_nav3:
-            if st.button(":material/login: INICIAR SESIÓN", key="btn_nav_login", use_container_width=True):
+            if st.button(":material/login: INICIAR SESIÓN", key="btn_nav_login", type="primary", use_container_width=True):
                 st.session_state.mostrar_login_view = True
                 st.rerun()
 
@@ -387,7 +388,7 @@ if not st.session_state.autenticado:
             
             c_cta1, c_cta2 = st.columns([1.2, 1])
             with c_cta1:
-                if st.button(":material/rocket_launch: ACCEDER A LA PLATAFORMA", key="btn_hero_login", use_container_width=True):
+                if st.button(":material/rocket_launch: ACCEDER A LA PLATAFORMA", key="btn_hero_login", type="primary", use_container_width=True):
                     st.session_state.mostrar_login_view = True
                     st.rerun()
             with c_cta2:
@@ -487,7 +488,7 @@ if not st.session_state.autenticado:
         st.markdown("<br>", unsafe_allow_html=True)
         _, c_bot_cta, _ = st.columns([1.5, 1.5, 1.5])
         with c_bot_cta:
-            if st.button(":material/login: ENTRAR A LOADLAB / CREAR CUENTA", key="btn_footer_login", use_container_width=True):
+            if st.button(":material/login: ENTRAR A LOADLAB / CREAR CUENTA", key="btn_footer_login", type="primary", use_container_width=True):
                 st.session_state.mostrar_login_view = True
                 st.rerun()
         st.stop()
@@ -497,7 +498,7 @@ if not st.session_state.autenticado:
     # ----------------------------------------------------
     c_back_l, _ = st.columns([1, 4])
     with c_back_l:
-        if st.button(":material/arrow_back: Volver a la presentación", key="btn_back_landing", use_container_width=True):
+        if st.button(":material/arrow_back: Volver a la presentación", key="btn_back_landing", type="secondary", use_container_width=True):
             st.session_state.mostrar_login_view = False
             st.rerun()
 
@@ -562,7 +563,7 @@ if not st.session_state.autenticado:
                 # --- NUEVO: Checkbox de recordar ---
                 recordarme = st.checkbox("Mantenerme conectado", value=True)
                 
-                submit_btn = st.form_submit_button("Iniciar Sesión", use_container_width=True)
+                submit_btn = st.form_submit_button("Iniciar Sesión", type="primary", use_container_width=True)
                 if submit_btn:
                     try:
                         client = get_supabase_client()
@@ -592,7 +593,7 @@ if not st.session_state.autenticado:
             with st.expander(":material/lock_reset: ¿Has olvidado tu contraseña?", expanded=False):
                 with st.form(key="form_reset_password"):
                     reset_email = st.text_input("Correo electrónico de tu cuenta", key="reset_email_input", placeholder="tu@email.com")
-                    submit_reset = st.form_submit_button("Enviar enlace de recuperación", use_container_width=True)
+                    submit_reset = st.form_submit_button("Enviar enlace de recuperación", type="primary", use_container_width=True)
                     if submit_reset:
                         email_limpio = (reset_email or "").strip()
                         if "@" not in email_limpio or "." not in email_limpio.split("@")[-1]:
@@ -630,7 +631,7 @@ if not st.session_state.autenticado:
                 )
 
                 acepta_privacidad = st.checkbox("Acepto los términos y el aviso de privacidad", key="check_privacidad")
-                submit_reg = st.form_submit_button("Registrarse", use_container_width=True)
+                submit_reg = st.form_submit_button("Registrarse", type="primary", use_container_width=True)
                 
                 if submit_reg:
                     if not acepta_privacidad:
@@ -653,25 +654,6 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
     # 1. Estilos específicos de las tarjetas de equipo (el fondo animado ya vive en style.css)
     css_fondo_equipos = """
     <style>
-    /* Botones de acceder a los equipos */
-    div[data-testid="column"] button {
-        background-color: #C5A059 !important;
-        border: none !important;
-        color: #111318 !important;
-        font-weight: 800 !important;
-        border-radius: 8px !important;
-        padding: 12px !important;
-        text-transform: uppercase;
-        letter-spacing: 1px;
-        transition: all 0.3s ease !important;
-        box-shadow: 0 4px 10px rgba(197, 160, 89, 0.3) !important;
-    }
-    div[data-testid="column"] button:hover {
-        background-color: #D6B26E !important;
-        transform: translateY(-2px);
-        box-shadow: 0 6px 15px rgba(197, 160, 89, 0.5) !important;
-    }
-    
     /* Fondo cristal para el desplegable de Crear Equipo */
     div[data-testid="stExpander"] details {
         background-color: rgba(17, 19, 24, 0.95) !important;
@@ -700,7 +682,7 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
     # Consulta a Supabase memorizada de forma segura por usuario en st.session_state
     _, c_ref_eq, _ = st.columns([2, 1, 2])
     with c_ref_eq:
-        if st.button(":material/refresh: Actualizar equipos", key="btn_refrescar_equipos_sel", use_container_width=True):
+        if st.button(":material/refresh: Actualizar equipos", key="btn_refrescar_equipos_sel", type="secondary", use_container_width=True):
             st.session_state.pop("_cache_equipos_usuario", None)
             st.rerun()
 
@@ -747,7 +729,7 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                         )
                         st.markdown(tarjeta_html, unsafe_allow_html=True)
                         
-                        if st.button(":material/login: Acceder", key=f"btn_{eq_id}", use_container_width=True):
+                        if st.button(":material/login: Acceder", key=f"btn_{eq_id}", type="primary", use_container_width=True):
                             if cargar_datos_equipo(eq_id):
                                 validar_estructuras_memoria()
                                 sincronizar_plantilla_sesiones()
@@ -769,28 +751,9 @@ if st.session_state.autenticado and not st.session_state.equipo_seleccionado:
                 n_division = st.text_input("División / Liga:")
                 n_temporada = st.text_input("Temporada:", value="2026/2027")
                 
-                # Inyectar CSS solo para el botón de este formulario específico (Rojo)
-                st.markdown("""
-                    <style>
-                    [data-testid="stForm"] [data-testid="stFormSubmitButton"] button {
-                        background-color: #dc2626 !important;
-                        color: #ffffff !important;
-                        border: none !important;
-                        font-weight: 800 !important;
-                        text-transform: uppercase;
-                        letter-spacing: 1px;
-                        box-shadow: 0 4px 6px rgba(220, 38, 38, 0.3) !important;
-                    }
-                    [data-testid="stForm"] [data-testid="stFormSubmitButton"] button:hover {
-                        background-color: #b91c1c !important;
-                        transform: translateY(-2px);
-                    }
-                    </style>
-                """, unsafe_allow_html=True)
-                
                 c_btn1, c_btn2, c_btn3 = st.columns([1, 1.5, 1])
                 with c_btn2:
-                    btn_crear = st.form_submit_button(":material/rocket_launch: CREAR Y ACCEDER", use_container_width=True)
+                    btn_crear = st.form_submit_button(":material/rocket_launch: CREAR Y ACCEDER", type="primary", use_container_width=True)
                 
                 if btn_crear and n_nombre:
                     client = asegurar_sesion_supabase()
@@ -958,7 +921,7 @@ if st.session_state.get("equipo_seleccionado", False):
         fecha_partido_text = fecha_p_dt.strftime("%d/%m/%Y")
         
         if dias_diff == 0:
-            md_text = f'{material_icon("emergency", size="1.35rem", color="#ef4444")} <span>MATCH DAY</span>'
+            md_text = f'{material_icon("sports_soccer", size="1.35rem", color="#C5A059")} <span>MATCH DAY</span>'
         elif dias_diff == 1:
             md_text = f'{material_icon("bolt", size="1.35rem", color="#f59e0b")} <span>MD - 1</span>'
         elif dias_diff == 2:
@@ -991,6 +954,7 @@ if st.session_state.get("equipo_seleccionado", False):
     es_dia_descanso = focos_data.get("es_dia_libre", False)
     es_match_day = focos_data.get("es_match_day", False)
     es_md_minus_1 = focos_data.get("es_md_minus_1", False)
+    sesion_pendiente_carga = focos_data.get("sesion_pendiente_carga", False)
 
     def get_avatar_html(jugador_nombre):
         for p in st.session_state.get("plantilla", []):
@@ -1105,6 +1069,8 @@ if st.session_state.get("equipo_seleccionado", False):
             sub_focos = "Tapering (MD-1) · alertas de carga baja suprimidas"
         elif es_dia_descanso:
             sub_focos = "Día libre / descanso · alertas de carga baja suprimidas"
+        elif sesion_pendiente_carga:
+            sub_focos = "Sesión de hoy pendiente de carga · alertas de carga baja suprimidas"
         else:
             sub_focos = "Riesgo alto, dolor agudo o ≥2 alertas agudas combinadas"
         render_section_header("Focos de atención hoy", icono="notifications_active", subtitulo=sub_focos)
@@ -1133,11 +1099,13 @@ if st.session_state.get("equipo_seleccionado", False):
             )
 
         if avisos_moderados:
+            n_av_iso = len(avisos_moderados)
+            txt_av_iso = "1 aviso moderado aislado" if n_av_iso == 1 else f"{n_av_iso} avisos moderados aislados"
             noms_iso = ", ".join(esc_html(av["jugador"]) for av in avisos_moderados)
             st.markdown(
                 f'<div class="ll-alert-summary">'
                 f'{material_icon("info", size="1.05rem", color="#f59e0b")}'
-                f'<span><strong style="color:#f59e0b;">{len(avisos_moderados)} aviso(s) moderado(s) aislado(s):</strong> {noms_iso}</span>'
+                f'<span><strong style="color:#f59e0b;">{txt_av_iso}:</strong> {noms_iso}</span>'
                 f'</div>',
                 unsafe_allow_html=True,
             )
@@ -1145,13 +1113,14 @@ if st.session_state.get("equipo_seleccionado", False):
 
     st.markdown("---")
 
-    # --- 3. PROGRESO DEL MICROCICLO ACTUAL (% DE PARTIDO NORMALIZADO A 90') ---
+    # --- 3. PROGRESO DEL MICROCICLO ACTUAL (% VS PARTIDO) ---
+    min_ref_cfg = obtener_minutos_ref_partido(st.session_state.get("config_mapeo"))
     c_prog_head, c_prog_rol = st.columns([2.2, 1.0])
     with c_prog_head:
         render_section_header(
-            "Progreso del microciclo actual (% partido 90')",
+            "Progreso del microciclo actual (% vs partido)",
             icono="monitoring",
-            subtitulo="Acumulado de entrenamientos de la semana frente a referencia individual de partido (90')",
+            subtitulo=f"Acumulado de entrenamientos de la semana frente a referencia individual de partido (Ref. {min_ref_cfg}')",
             compact=True,
         )
     with c_prog_rol:
@@ -1190,8 +1159,9 @@ if st.session_state.get("equipo_seleccionado", False):
                             valor_actual_txt=m_it["actual_txt"],
                             ref_partido_txt=m_it["ref_txt"],
                             icono=m_it["icono"],
+                            minutos_ref_partido=min_ref_cfg,
                         )
-        nota_fb = " · con respaldo por demarcación (90')" if prog_micro.get("uso_fallback_demarcacion") else ""
+        nota_fb = f" · con respaldo por demarcación (Ref. {min_ref_cfg}')" if prog_micro.get("uso_fallback_demarcacion") else ""
         st.caption(
             f"Grupo **{rol_micro_sel}** ({prog_micro['n_jugadores']} jugadores con GPS en entrenamientos esta semana · "
             f"referencia de rol: {prog_micro['origen_rol']}{nota_fb})."
@@ -1202,7 +1172,7 @@ if st.session_state.get("equipo_seleccionado", False):
     # --- BOTÓN DE CONFIGURACIÓN ESTRECHO A LA DERECHA ---
     c_vacio, c_btn = st.columns([6, 1])
     with c_btn:
-        if st.button(":material/settings: Configuración", use_container_width=True):
+        if st.button(":material/settings: Configuración", type="secondary", use_container_width=True):
             st.session_state.mostrar_configuracion = not st.session_state.get("mostrar_configuracion", False)
 
     if st.session_state.get("mostrar_configuracion", False):
