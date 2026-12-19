@@ -232,11 +232,7 @@ if vista_ent_sel == vistas_ent[0]:
     _render_calendario_entreno_fragment()
 
     st.markdown("---")
-    with st.expander(":material/date_range: Planificar semana (Auto-MD)", expanded=False):
-        st.caption(
-            "Planifica de lunes a domingo con cálculo automático del Match Day según los partidos de la semana "
-            "y el último partido registrado. Puedes ajustar manualmente cualquier MD antes de confirmar."
-        )
+    with st.expander(":material/date_range: Planificar semana", expanded=False):
         hoy_plan = date.today()
         if "plan_sem_fecha_ref" not in st.session_state:
             st.session_state["plan_sem_fecha_ref"] = hoy_plan
@@ -261,7 +257,7 @@ if vista_ent_sel == vistas_ent[0]:
         )
 
         dias_sem_plan = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
-        mds_plan_opts = ["MD+1", "MD+1C", "MD+2", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD", "MD-6", "Post-Partido"]
+        mds_plan_opts = ["MD+1", "MD+2", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD", "MD-6", "Post-Partido"]
         tipos_plan_opts = ["Entrenamiento", "Partido Oficial", "Partido Amistoso", "Descanso"]
 
         ses_por_fecha_plan = {}
@@ -295,20 +291,21 @@ if vista_ent_sel == vistas_ent[0]:
         sig_plan = (lunes_plan_str, tuple(tipos_actuales_plan))
         if st.session_state.get("_plan_sem_last_sig") != sig_plan:
             for i_d in range(7):
-                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
+                md_auto_raw = "MD+1" if auto_mds_plan[i_d] == "MD+1C" else auto_mds_plan[i_d]
+                md_auto = md_auto_raw if md_auto_raw in mds_plan_opts else "TD"
                 st.session_state[f"plan_md_{lunes_plan_str}_{i_d}"] = md_auto
-                st.session_state[f"plan_md2_{lunes_plan_str}_{i_d}"] = "MD+1C" if md_auto == "MD+1" else md_auto
+                st.session_state[f"plan_md2_{lunes_plan_str}_{i_d}"] = md_auto
             st.session_state["_plan_sem_last_sig"] = sig_plan
 
         for i_d in range(7):
             k_md = f"plan_md_{lunes_plan_str}_{i_d}"
             k_md2 = f"plan_md2_{lunes_plan_str}_{i_d}"
-            if k_md not in st.session_state:
-                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
+            md_auto_raw = "MD+1" if auto_mds_plan[i_d] == "MD+1C" else auto_mds_plan[i_d]
+            md_auto = md_auto_raw if md_auto_raw in mds_plan_opts else "TD"
+            if k_md not in st.session_state or st.session_state[k_md] not in mds_plan_opts:
                 st.session_state[k_md] = md_auto
-            if k_md2 not in st.session_state:
-                md_auto = auto_mds_plan[i_d] if auto_mds_plan[i_d] in mds_plan_opts else "TD"
-                st.session_state[k_md2] = "MD+1C" if md_auto == "MD+1" else md_auto
+            if k_md2 not in st.session_state or st.session_state[k_md2] not in mds_plan_opts:
+                st.session_state[k_md2] = md_auto
 
         # Vista previa horizontal en tiempo real de los 7 días y su etiqueta MD
         html_prev = "<div style='display:grid; grid-template-columns:repeat(7,1fr); gap:6px; margin:8px 0 14px 0;'>"
@@ -337,60 +334,97 @@ if vista_ent_sel == vistas_ent[0]:
         html_prev += "</div>"
         st.markdown(html_prev, unsafe_allow_html=True)
 
-        def _render_dia_planificador(col_target, idx_dia):
-            d_obj = lunes_plan + timedelta(days=idx_dia)
+        # Rejilla vertical compacta de 7 filas (Lunes a Domingo)
+        ch_d, ch_t, ch_m, ch_e = st.columns([1.15, 1.35, 1.30, 2.20])
+        lbl_hdr_css = "font-size:0.7rem; font-weight:800; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px; padding-bottom:4px;"
+        ch_d.markdown(f"<div style='{lbl_hdr_css}'>Día / Fecha</div>", unsafe_allow_html=True)
+        ch_t.markdown(f"<div style='{lbl_hdr_css}'>Tipo de sesión</div>", unsafe_allow_html=True)
+        ch_m.markdown(f"<div style='{lbl_hdr_css}'>Match Day / Rival</div>", unsafe_allow_html=True)
+        ch_e.markdown(f"<div style='{lbl_hdr_css}'>Detalles</div>", unsafe_allow_html=True)
+
+        for i_d in range(7):
+            d_obj = lunes_plan + timedelta(days=i_d)
             d_str = d_obj.strftime("%Y-%m-%d")
             ses_ex_d = ses_por_fecha_plan.get(d_str, [])
-            with col_target:
-                with st.container(border=True):
-                    hdr_txt = f"**{dias_sem_plan[idx_dia]}** · {d_obj.strftime('%d/%m')}"
-                    if ses_ex_d:
-                        hdr_txt += f" · _{len(ses_ex_d)} existente(s)_"
-                    st.markdown(hdr_txt)
-                    t_sel = st.selectbox(
-                        "Tipo:",
-                        tipos_plan_opts,
-                        key=f"plan_tipo_{lunes_plan_str}_{idx_dia}",
+            c_dia, c_tipo, c_md, c_extra = st.columns([1.15, 1.35, 1.30, 2.20], vertical_alignment="center")
+
+            with c_dia:
+                badge_ex = (
+                    f"<span style='font-size:0.68rem; color:#C5A059; font-weight:700; margin-left:4px;'>· {len(ses_ex_d)} reg.</span>"
+                    if ses_ex_d
+                    else ""
+                )
+                st.markdown(
+                    f"<div style='line-height:1.25;'><strong style='color:#f8fafc; font-size:0.86rem;'>{esc_html(dias_sem_plan[i_d])}</strong> "
+                    f"<span class='font-mono-hud' style='color:#94a3b8; font-size:0.78rem;'>· {esc_html(d_obj.strftime('%d/%m'))}</span>{badge_ex}</div>",
+                    unsafe_allow_html=True,
+                )
+
+            with c_tipo:
+                t_sel = st.selectbox(
+                    "Tipo de sesión:",
+                    tipos_plan_opts,
+                    key=f"plan_tipo_{lunes_plan_str}_{i_d}",
+                    label_visibility="collapsed",
+                )
+
+            with c_md:
+                if t_sel == "Entrenamiento":
+                    st.selectbox(
+                        "Match Day:",
+                        mds_plan_opts,
+                        key=f"plan_md_{lunes_plan_str}_{i_d}",
+                        label_visibility="collapsed",
                     )
-                    if t_sel == "Entrenamiento":
-                        st.selectbox(
-                            "Match Day (auto-MD editable):",
+                elif "Partido" in t_sel:
+                    st.text_input(
+                        "Rival:",
+                        key=f"plan_rival_{lunes_plan_str}_{i_d}",
+                        placeholder="Nombre del rival",
+                        label_visibility="collapsed",
+                    )
+                else:
+                    st.markdown("<span style='color:#64748b; font-size:0.82rem;'>—</span>", unsafe_allow_html=True)
+
+            with c_extra:
+                if t_sel == "Entrenamiento":
+                    c_d1, c_d2 = st.columns([0.95, 1.25], vertical_alignment="center")
+                    doble_on = c_d1.checkbox("Doble sesión", key=f"plan_doble_{lunes_plan_str}_{i_d}")
+                    if doble_on:
+                        c_d2.selectbox(
+                            "Match Day:",
                             mds_plan_opts,
-                            key=f"plan_md_{lunes_plan_str}_{idx_dia}",
+                            key=f"plan_md2_{lunes_plan_str}_{i_d}",
+                            label_visibility="collapsed",
                         )
-                        doble_on = st.checkbox("Doble sesión", key=f"plan_doble_{lunes_plan_str}_{idx_dia}")
-                        if doble_on:
-                            st.selectbox(
-                                "MD 2ª sesión (Tarde):",
-                                mds_plan_opts,
-                                key=f"plan_md2_{lunes_plan_str}_{idx_dia}",
-                            )
-                    elif "Partido" in t_sel:
-                        st.text_input(
-                            "Rival:",
-                            key=f"plan_rival_{lunes_plan_str}_{idx_dia}",
-                            placeholder="Nombre del rival",
-                        )
-                        if t_sel == "Partido Oficial":
-                            st.selectbox(
-                                "Competición:",
-                                ["Liga", "Copa"],
-                                key=f"plan_comp_{lunes_plan_str}_{idx_dia}",
-                            )
-                        st.radio(
-                            "Condición:",
-                            ["Casa", "Fuera"],
-                            horizontal=True,
-                            key=f"plan_cond_{lunes_plan_str}_{idx_dia}",
-                        )
+                elif t_sel == "Partido Oficial":
+                    c_p1, c_p2 = st.columns([0.95, 1.25], vertical_alignment="center")
+                    c_p1.selectbox(
+                        "Competición:",
+                        ["Liga", "Copa"],
+                        key=f"plan_comp_{lunes_plan_str}_{i_d}",
+                        label_visibility="collapsed",
+                    )
+                    c_p2.radio(
+                        "Condición:",
+                        ["Casa", "Fuera"],
+                        horizontal=True,
+                        key=f"plan_cond_{lunes_plan_str}_{i_d}",
+                        label_visibility="collapsed",
+                    )
+                elif t_sel == "Partido Amistoso":
+                    st.radio(
+                        "Condición:",
+                        ["Casa", "Fuera"],
+                        horizontal=True,
+                        key=f"plan_cond_{lunes_plan_str}_{i_d}",
+                        label_visibility="collapsed",
+                    )
+                else:
+                    st.markdown("<span style='color:#64748b; font-size:0.78rem;'>Día de descanso</span>", unsafe_allow_html=True)
 
-        cols_p1 = st.columns(4)
-        for i_d in range(4):
-            _render_dia_planificador(cols_p1[i_d], i_d)
-
-        cols_p2 = st.columns(3)
-        for i_d in range(4, 7):
-            _render_dia_planificador(cols_p2[i_d - 4], i_d)
+            if i_d < 6:
+                st.markdown("<div style='border-bottom:1px solid rgba(255,255,255,0.05); margin:3px 0 5px 0;'></div>", unsafe_allow_html=True)
 
         if st.button(":material/event_available: Crear sesiones de la semana", type="primary", use_container_width=True, key=f"btn_crear_sem_{lunes_plan_str}"):
             ses_a_crear = []
@@ -507,7 +541,7 @@ if vista_ent_sel == vistas_ent[0]:
                     col_t1, col_t2 = st.columns(2)
                     desc_nuevo = col_t1.selectbox(
                         "Match Day:",
-                        ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+1C", "MD+2", "TD", "Post-Partido"],
+                        ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"],
                         key="add_ind_md",
                     )
                     turnos_ocupados = {
@@ -624,8 +658,9 @@ if vista_ent_sel == vistas_ent[0]:
                     nueva_ciudad_ed = ses_ed.get("ciudad_manual", "")
 
                     if nuevo_tipo_ed == "Entrenamiento":
-                        mds_lista = ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+1C", "MD+2", "TD", "Post-Partido"]
-                        idx_md = mds_lista.index(ses_ed.get("descripcion")) if ses_ed.get("descripcion") in mds_lista else 9
+                        mds_lista = ["MD-6", "MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "MD+2", "TD", "Post-Partido"]
+                        desc_actual_ed = "MD+1" if ses_ed.get("descripcion") == "MD+1C" else ses_ed.get("descripcion")
+                        idx_md = mds_lista.index(desc_actual_ed) if desc_actual_ed in mds_lista else 8
                         col_emd1, col_emd2 = st.columns(2)
                         nueva_desc_ed = col_emd1.selectbox("Match Day:", mds_lista, index=idx_md, key=f"md_ed_{idx_sel_ed}")
                         turno_actual_ed = str(ses_ed.get("competicion") or "").strip()
@@ -734,40 +769,43 @@ elif vista_ent_sel == vistas_ent[1]:
                 subtitulo="Progresión cronológica de la carga semanal media frente a la disponibilidad de plantilla",
             )
 
+            ses_inf_t = [s for s in st.session_state.sesiones if s.get("informe_generado")] or st.session_state.sesiones
+            n_part_t = sum(1 for s in ses_inf_t if "Partido" in str(s.get("tipo", "")))
+            n_ent_t = len(ses_inf_t) - n_part_t
+            disp_k = kpis_t.get("disponibilidad_media")
+
             kt1, kt2, kt3, kt4 = st.columns(4)
             with kt1:
                 render_kpi_card(
-                    "Semanas con datos",
+                    "Semanas",
                     f"{int(kpis_t.get('semanas_con_datos', 0))}",
-                    subtitulo="Microciclos con informe",
+                    subtitulo="Microciclos con datos",
                     icono="calendar_month",
                     color_borde="#C5A059",
                 )
             with kt2:
                 render_kpi_card(
-                    "Carga interna semanal media",
-                    f"{kpis_t.get('srpe_semanal_medio', 0.0):.0f} UA",
-                    subtitulo="sRPE medio por semana",
-                    icono="local_fire_department",
-                    color_borde="#f59e0b",
-                )
-            with kt3:
-                pct_hsr_k = kpis_t.get("pct_hsr_90_medio")
-                render_kpi_card(
-                    "% vs partido semanal (HSR)",
-                    f"{pct_hsr_k:.0f}%" if pct_hsr_k is not None else "S/D",
-                    subtitulo=f"Media semanal en entrenos (Ref. {min_ref_ent}')",
-                    icono="speed",
+                    "Sesiones",
+                    f"{len(ses_inf_t)}",
+                    subtitulo=f"{n_ent_t} entrenos · {n_part_t} partidos",
+                    icono="fitness_center",
                     color_borde="#0ea5e9",
                 )
-            with kt4:
-                disp_k = kpis_t.get("disponibilidad_media")
+            with kt3:
                 render_kpi_card(
                     "Disponibilidad media",
                     f"{disp_k:.0f}%" if disp_k is not None else "S/D",
                     subtitulo="Plantilla disponible",
                     icono="groups",
                     color_borde="#10b981",
+                )
+            with kt4:
+                render_kpi_card(
+                    "Carga interna semanal",
+                    f"{kpis_t.get('srpe_semanal_medio', 0.0):.0f} UA",
+                    subtitulo="Media semanal (sRPE)",
+                    icono="local_fire_department",
+                    color_borde="#f59e0b",
                 )
 
             st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
@@ -969,34 +1007,286 @@ elif vista_ent_sel == vistas_ent[1]:
                     )
                     st.plotly_chart(fig_md, use_container_width=True, key="temp_ondulacion_md")
 
-                # Panel de Interpretación Automática (4 tarjetas en grid 2x2)
-                st.markdown("##### Panel de Interpretación Automática")
-                insights_t = ondulacion_temp.get("insights", [])
-                estado_cfg_ins = {
-                    "ok": ("#10b981", "rgba(16, 185, 129, 0.12)", "Óptimo"),
-                    "warn": ("#f59e0b", "rgba(245, 158, 11, 0.12)", "Revisar"),
-                    "alert": ("#ef4444", "rgba(239, 68, 68, 0.12)", "Atención"),
-                    "info": ("#94a3b8", "rgba(148, 163, 184, 0.12)", "Sin datos"),
-                }
-                for i_row in range(0, len(insights_t), 2):
+                # Panel de Interpretación Automática (cuadrícula simétrica 2x2 con ui_components)
+                render_section_header(
+                    "Panel de Interpretación Automática",
+                    icono="psychology",
+                    subtitulo="Lectura rápida de picos, descarga, baremos y dispersión por Match Day",
+                    compact=True,
+                )
+
+                def _mediana_md_t(md_lbl, col_m):
+                    sub_m = df_md_t[(df_md_t["MD_LABEL"] == md_lbl) & (df_md_t[col_m].notna()) & (df_md_t[col_m] > 0)][col_m]
+                    return float(sub_m.median()) if not sub_m.empty else None
+
+                def _md_lbl_ui(md_lbl):
+                    return "MD+1" if md_lbl == "MD+1C" else str(md_lbl)
+
+                # 1) Picos MD-4 / MD-3
+                mds_carga_t = [m for m in mds_disp_t if m in ("MD-5", "MD-4", "MD-3", "MD-2", "MD-1", "TD", "MD+1C")]
+                med_mec_t = {m: _mediana_md_t(m, "ACC+DCC") for m in mds_carga_t}
+                med_mec_t = {k: v for k, v in med_mec_t.items() if v is not None}
+                med_hsr_t = {m: _mediana_md_t(m, "HSR") for m in mds_carga_t}
+                med_hsr_t = {k: v for k, v in med_hsr_t.items() if v is not None}
+                med_td_t = {m: _mediana_md_t(m, "TD") for m in mds_carga_t}
+                med_td_t = {k: v for k, v in med_td_t.items() if v is not None}
+
+                pico_mec_t = max(med_mec_t, key=med_mec_t.get) if med_mec_t else None
+                pico_ext_dict_t = med_hsr_t if med_hsr_t else med_td_t
+                pico_ext_lbl_t = "HSR" if med_hsr_t else "TD"
+                pico_ext_unit_t = "m" if pico_ext_lbl_t == "HSR" else "km"
+                pico_ext_t = max(pico_ext_dict_t, key=pico_ext_dict_t.get) if pico_ext_dict_t else None
+
+                if pico_mec_t is None or pico_ext_t is None:
+                    card_picos = {
+                        "titulo": "Picos MD-4 / MD-3",
+                        "nivel": "amarillo",
+                        "badge": "Sin datos",
+                        "icono": "bolt",
+                        "col": "#94a3b8",
+                        "items": [
+                            {"desc": "Faltan registros GPS por Match Day", "metric": "GPS", "lvl": "contexto"},
+                            {"desc": "Requiere días con ACC+DCC y HSR/TD", "metric": "Pendiente", "lvl": "contexto"},
+                        ],
+                    }
+                elif "MD-4" not in med_mec_t or "MD-3" not in pico_ext_dict_t:
+                    card_picos = {
+                        "titulo": "Picos MD-4 / MD-3",
+                        "nivel": "amarillo",
+                        "badge": "Sin datos",
+                        "icono": "bolt",
+                        "col": "#94a3b8",
+                        "items": [
+                            {"desc": "Muestra parcial sin MD-4 y MD-3 completos", "metric": "Parcial", "lvl": "contexto"},
+                            {"desc": "Pico mecánico (ACC+DCC)", "metric": f"{_md_lbl_ui(pico_mec_t)} · {med_mec_t[pico_mec_t]:.0f}", "lvl": "contexto"},
+                            {"desc": f"Pico extensivo ({pico_ext_lbl_t})", "metric": f"{_md_lbl_ui(pico_ext_t)} · {pico_ext_dict_t[pico_ext_t]:.0f} {pico_ext_unit_t}", "lvl": "contexto"},
+                        ],
+                    }
+                elif pico_mec_t == "MD-4" and pico_ext_t == "MD-3":
+                    card_picos = {
+                        "titulo": "Picos MD-4 / MD-3",
+                        "nivel": "verde",
+                        "badge": "Óptimo",
+                        "icono": "bolt",
+                        "col": "#10b981",
+                        "items": [
+                            {"desc": "Ondulación clásica MD-4 / MD-3", "metric": "Validado", "lvl": "verde"},
+                            {"desc": "Tensión (ACC+DCC)", "metric": f"MD-4 · {med_mec_t['MD-4']:.0f}", "lvl": "verde"},
+                            {"desc": f"Extensivo ({pico_ext_lbl_t})", "metric": f"MD-3 · {pico_ext_dict_t['MD-3']:.0f} {pico_ext_unit_t}", "lvl": "verde"},
+                        ],
+                    }
+                else:
+                    card_picos = {
+                        "titulo": "Picos MD-4 / MD-3",
+                        "nivel": "amarillo",
+                        "badge": "Revisar",
+                        "icono": "bolt",
+                        "col": "#f59e0b",
+                        "items": [
+                            {"desc": "Picos desplazados del patrón", "metric": "MD-4 / MD-3", "lvl": "amarillo"},
+                            {"desc": "Pico mecánico (ACC+DCC)", "metric": f"{_md_lbl_ui(pico_mec_t)} · {med_mec_t[pico_mec_t]:.0f}", "lvl": "verde" if pico_mec_t == "MD-4" else "amarillo"},
+                            {"desc": f"Pico extensivo ({pico_ext_lbl_t})", "metric": f"{_md_lbl_ui(pico_ext_t)} · {pico_ext_dict_t[pico_ext_t]:.0f} {pico_ext_unit_t}", "lvl": "verde" if pico_ext_t == "MD-3" else "amarillo"},
+                        ],
+                    }
+
+                # 2) Descarga pre-partido (Tapering)
+                med_srpe_t = {m: _mediana_md_t(m, "sRPE") for m in mds_disp_t}
+                med_srpe_t = {k: v for k, v in med_srpe_t.items() if v is not None}
+                dias_pico_t = {k: v for k, v in med_srpe_t.items() if k not in ("MD-2", "MD-1", "MD+1", "MD+1C")} or med_srpe_t
+
+                if not dias_pico_t or ("MD-1" not in med_srpe_t and "MD-2" not in med_srpe_t):
+                    card_taper = {
+                        "titulo": "Descarga pre-partido",
+                        "nivel": "amarillo",
+                        "badge": "Sin datos",
+                        "icono": "route",
+                        "col": "#94a3b8",
+                        "items": [
+                            {"desc": "Sin datos en MD-2 / MD-1", "metric": "Tapering", "lvl": "contexto"},
+                            {"desc": "Registra sesiones pre-partido", "metric": "Pendiente", "lvl": "contexto"},
+                        ],
+                    }
+                else:
+                    dia_pico_s = max(dias_pico_t, key=dias_pico_t.get)
+                    val_pico_s = dias_pico_t[dia_pico_s]
+                    if val_pico_s <= 0.0:
+                        card_taper = {
+                            "titulo": "Descarga pre-partido",
+                            "nivel": "amarillo",
+                            "badge": "Sin datos",
+                            "icono": "route",
+                            "col": "#94a3b8",
+                            "items": [
+                                {"desc": "Carga pico igual a 0 UA", "metric": "Tapering", "lvl": "contexto"},
+                                {"desc": "Revisa RPE y duración", "metric": "sRPE", "lvl": "contexto"},
+                            ],
+                        }
+                    else:
+                        baj_md2 = ((val_pico_s - med_srpe_t["MD-2"]) / val_pico_s * 100.0) if "MD-2" in med_srpe_t else None
+                        baj_md1 = ((val_pico_s - med_srpe_t["MD-1"]) / val_pico_s * 100.0) if "MD-1" in med_srpe_t else None
+                        ref_baj = baj_md1 if baj_md1 is not None else baj_md2
+                        if ref_baj < 25.0:
+                            lvl_tap, bdg_tap, col_tap, ver_tap = "amarillo", "Revisar", "#f59e0b", "Descarga escasa pre-partido"
+                        elif ref_baj > 75.0:
+                            lvl_tap, bdg_tap, col_tap, ver_tap = "amarillo", "Revisar", "#f59e0b", "Descarga muy pronunciada"
+                        else:
+                            lvl_tap, bdg_tap, col_tap, ver_tap = "verde", "Óptimo", "#10b981", "Tapering adecuado pre-partido"
+
+                        items_tap = [
+                            {"desc": ver_tap, "metric": f"Pico {_md_lbl_ui(dia_pico_s)} · {val_pico_s:.0f} UA", "lvl": lvl_tap},
+                        ]
+                        if baj_md2 is not None:
+                            items_tap.append({"desc": f"MD-2 vs {_md_lbl_ui(dia_pico_s)}", "metric": f"-{baj_md2:.0f}% · {med_srpe_t['MD-2']:.0f} UA", "lvl": "contexto"})
+                        if baj_md1 is not None:
+                            items_tap.append({"desc": f"MD-1 vs {_md_lbl_ui(dia_pico_s)}", "metric": f"-{baj_md1:.0f}% · {med_srpe_t['MD-1']:.0f} UA", "lvl": "contexto"})
+                        card_taper = {
+                            "titulo": "Descarga pre-partido",
+                            "nivel": lvl_tap,
+                            "badge": bdg_tap,
+                            "icono": "route",
+                            "col": col_tap,
+                            "items": items_tap,
+                        }
+
+                # 3) Cumplimiento de baremos (% vs partido)
+                if not tiene_refs_md or df_md_t["HSR_pct90"].dropna().empty:
+                    card_baremo = {
+                        "titulo": "Cumplimiento de baremos",
+                        "nivel": "amarillo",
+                        "badge": "Sin datos",
+                        "icono": "flag",
+                        "col": "#94a3b8",
+                        "items": [
+                            {"desc": "Sin referencias de partido GPS", "metric": "% vs partido", "lvl": "contexto"},
+                            {"desc": "Requiere partidos con GPS real", "metric": "Pendiente", "lvl": "contexto"},
+                        ],
+                    }
+                else:
+                    ok_chips_t = []
+                    desv_chips_t = []
+                    n_desv_mds_t = 0
+                    n_eval_mds_t = 0
+                    for md_l_b in mds_disp_t:
+                        md_b_key = normalizar_md_baremo(md_l_b)
+                        rng_b = baremos_temp.get(md_b_key, {})
+                        desvs_m = []
+                        n_m_b = 0
+                        for m_lbl_b, col_pct_b, k_bar_b in (
+                            ("TD", "TD_pct90", "TD"),
+                            ("HSR", "HSR_pct90", "HSR"),
+                            ("Sprint", "Sprint_pct90", "SPRINT"),
+                            ("ACC+DCC", "ACC_DCC_pct90", "ACC_DCC"),
+                        ):
+                            med_b = _mediana_md_t(md_l_b, col_pct_b)
+                            if med_b is None:
+                                continue
+                            lo_b, hi_b = rng_b.get(k_bar_b, [0, 100])
+                            n_m_b += 1
+                            if med_b < float(lo_b):
+                                desvs_m.append((m_lbl_b, "Bajo", med_b, int(lo_b)))
+                            elif med_b > float(hi_b):
+                                desvs_m.append((m_lbl_b, "Alto", med_b, int(hi_b)))
+                        if n_m_b > 0:
+                            n_eval_mds_t += 1
+                            md_ui_b = _md_lbl_ui(md_l_b)
+                            if not desvs_m:
+                                ok_chips_t.append(f"{md_ui_b} OK")
+                            else:
+                                n_desv_mds_t += 1
+                                for m_lbl_b, dir_b, med_b, lim_b in desvs_m:
+                                    sign_b = "<" if dir_b == "Bajo" else ">"
+                                    desv_chips_t.append({
+                                        "desc": f"{md_ui_b} {dir_b} en {m_lbl_b}",
+                                        "metric": f"{med_b:.0f}% ({sign_b}{lim_b}%)",
+                                        "lvl": "amarillo" if dir_b == "Bajo" else "rojo",
+                                    })
+
+                    if not desv_chips_t:
+                        items_bar = [{"desc": "Todos los MDs dentro de baremo", "metric": f"{len(ok_chips_t)}/{n_eval_mds_t} OK", "lvl": "verde"}]
+                        if ok_chips_t:
+                            items_bar.append({"desc": " · ".join(ok_chips_t[:4]), "metric": "En rango", "lvl": "verde"})
+                        if len(ok_chips_t) > 4:
+                            items_bar.append({"desc": " · ".join(ok_chips_t[4:8]), "metric": "En rango", "lvl": "verde"})
+                        card_baremo = {
+                            "titulo": "Cumplimiento de baremos",
+                            "nivel": "verde",
+                            "badge": "Óptimo",
+                            "icono": "verified",
+                            "col": "#10b981",
+                            "items": items_bar,
+                        }
+                    else:
+                        lvl_bar = "amarillo" if n_desv_mds_t <= 2 else "rojo"
+                        bdg_bar = "Revisar" if lvl_bar == "amarillo" else "Atención"
+                        col_bar = "#f59e0b" if lvl_bar == "amarillo" else "#ef4444"
+                        items_bar = [
+                            {"desc": f"{len(ok_chips_t)}/{n_eval_mds_t} MDs en rango", "metric": f"{n_desv_mds_t} con desvío", "lvl": lvl_bar},
+                        ]
+                        if ok_chips_t:
+                            items_bar.append({"desc": " · ".join(ok_chips_t[:4]), "metric": "En rango", "lvl": "verde"})
+                            items_bar.extend(desv_chips_t[:2])
+                        else:
+                            items_bar.extend(desv_chips_t[:3])
+                        card_baremo = {
+                            "titulo": "Cumplimiento de baremos",
+                            "nivel": lvl_bar,
+                            "badge": bdg_bar,
+                            "icono": "flag",
+                            "col": col_bar,
+                            "items": items_bar,
+                        }
+
+                # 4) Variabilidad interna (IQR en sRPE)
+                iqr_md_t = {}
+                for md_l_v in mds_disp_t:
+                    sub_v = df_md_t[(df_md_t["MD_LABEL"] == md_l_v) & (df_md_t["sRPE"] > 0)]["sRPE"]
+                    if len(sub_v) >= 3:
+                        q25_v, q50_v, q75_v = np.percentile(sub_v, [25, 50, 75])
+                        iqr_md_t[md_l_v] = {"iqr": float(q75_v - q25_v), "q25": float(q25_v), "q50": float(q50_v), "q75": float(q75_v)}
+
+                if not iqr_md_t:
+                    card_var = {
+                        "titulo": "Variabilidad interna",
+                        "nivel": "amarillo",
+                        "badge": "Sin datos",
+                        "icono": "groups",
+                        "col": "#94a3b8",
+                        "items": [
+                            {"desc": "Mínimo 3 registros sRPE por MD", "metric": "Dispersión", "lvl": "contexto"},
+                            {"desc": "Acumula sesiones para medir IQR", "metric": "Pendiente", "lvl": "contexto"},
+                        ],
+                    }
+                else:
+                    md_top_v = max(iqr_md_t, key=lambda k: iqr_md_t[k]["iqr"])
+                    inf_v = iqr_md_t[md_top_v]
+                    ratio_v = (inf_v["iqr"] / inf_v["q50"] * 100.0) if inf_v["q50"] > 0 else 0.0
+                    es_alta_v = ratio_v >= 45.0
+                    lvl_v = "amarillo" if es_alta_v else "verde"
+                    card_var = {
+                        "titulo": "Variabilidad interna",
+                        "nivel": lvl_v,
+                        "badge": "Revisar" if es_alta_v else "Óptimo",
+                        "icono": "groups",
+                        "col": "#f59e0b" if es_alta_v else "#10b981",
+                        "items": [
+                            {"desc": f"Mayor dispersión: {_md_lbl_ui(md_top_v)}", "metric": f"IQR {inf_v['iqr']:.0f} UA ({ratio_v:.0f}%)", "lvl": lvl_v},
+                            {"desc": "Rango central (P25–P75)", "metric": f"{inf_v['q25']:.0f}–{inf_v['q75']:.0f} UA", "lvl": "contexto"},
+                            {"desc": "Mediana del grupo", "metric": f"{inf_v['q50']:.0f} UA", "lvl": "contexto"},
+                        ],
+                    }
+
+                cards_ins_2x2 = [card_picos, card_taper, card_baremo, card_var]
+                for i_row in range(0, 4, 2):
                     cols_ins = st.columns(2, gap="medium")
-                    for j_col, ins_item in enumerate(insights_t[i_row:i_row + 2]):
-                        col_b, bg_b, lbl_b = estado_cfg_ins.get(ins_item.get("estado", "info"), estado_cfg_ins["info"])
-                        ico_ins_html = material_icon(ins_item.get("icono", "info"), size="1.05rem", color=col_b)
-                        card_ins_html = (
-                            f"<div style='background: radial-gradient(120% 100% at 100% 0%, {bg_b} 0%, #111318 75%); "
-                            f"border: 1px solid {col_b}40; border-left: 4px solid {col_b}; border-radius: 10px; "
-                            f"padding: 13px 15px; margin-bottom: 10px; height: 100%; box-shadow: 0 6px 16px rgba(0,0,0,0.32);'>"
-                            f"<div style='display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;'>"
-                            f"<span style='display:inline-flex; align-items:center; gap:7px; color:#f8fafc; font-size:0.88rem; font-weight:800;'>{ico_ins_html}<span>{esc_html(ins_item.get('titulo', ''))}</span></span>"
-                            f"<span style='font-size:0.66rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px; color:{col_b}; background:{bg_b}; border:1px solid {col_b}45; border-radius:999px; padding:2px 8px; white-space:nowrap;'>{esc_html(lbl_b)}</span>"
-                            f"</div>"
-                            f"<p style='color:#f8fafc; font-size:0.85rem; font-weight:700; margin:0 0 5px 0; line-height:1.35;'>{esc_html(ins_item.get('resumen', ''))}</p>"
-                            f"<p style='color:#94a3b8; font-size:0.79rem; margin:0; line-height:1.42;'>{esc_html(ins_item.get('detalle', ''))}</p>"
-                            f"</div>"
-                        )
+                    for j_col, c_ins in enumerate(cards_ins_2x2[i_row:i_row + 2]):
                         with cols_ins[j_col]:
-                            st.markdown(card_ins_html, unsafe_allow_html=True)
+                            render_alert_card(
+                                c_ins["titulo"],
+                                c_ins["nivel"],
+                                c_ins["items"],
+                                avatar_html=material_icon(c_ins["icono"], size="1.15rem", color=c_ins["col"]),
+                                meta_txt=c_ins["badge"],
+                            )
 
             st.markdown("---")
 
@@ -1093,11 +1383,6 @@ elif vista_ent_sel == vistas_ent[2]:
                 st.caption("Vista resumen de cada semana (los microciclos planificados aparecen automáticamente el domingo previo). Pulsa **Abrir informe** para ver el análisis completo.")
 
                 df_master_m = st.session_state.get("df_master_informes", pd.DataFrame())
-                refs_90_m = calcular_referencias_partido_90(
-                    df_master_m, plantilla=st.session_state.plantilla, config_mapeo=st.session_state.get("config_mapeo")
-                )
-                baremos_m = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
-                baremo_sem_m = baremos_m["SEMANAL"]
                 n_plantilla_m = len(st.session_state.get("plantilla", []))
 
                 for i_chunk in range(0, len(lista_micro_visibles), 2):
@@ -1143,7 +1428,10 @@ elif vista_ent_sel == vistas_ent[2]:
                                 chip_md = "MD"
                                 chip_bg, chip_bd = "rgba(220,38,38,0.22)", "#dc2626"
                             elif ses_d_c:
-                                descs_d = [str(s.get("descripcion") or "TD").strip() for s in ses_d_c]
+                                descs_d = [
+                                    "MD+1" if str(s.get("descripcion") or "TD").strip() == "MD+1C" else str(s.get("descripcion") or "TD").strip()
+                                    for s in ses_d_c
+                                ]
                                 chip_md = descs_d[0] if len(descs_d) == 1 else f"{descs_d[0]}+"
                                 chip_bg, chip_bd = "rgba(16,185,129,0.18)", "#10b981"
                             else:
@@ -1161,11 +1449,18 @@ elif vista_ent_sel == vistas_ent[2]:
 
                         # 3. 4 KPIs clave del microciclo
                         carga_sem_txt = "Planif."
-                        pct_hsr_txt, col_hsr_kpi = "—", "#94a3b8"
+                        dis_sem_txt = "—"
                         disp_med_txt = "—"
-                        n_inf_c = sum(1 for s in ses_sem_c if s.get("informe_generado"))
-                        n_tot_c = len(ses_sem_c)
-                        n_alertas_c = 0
+                        n_part_c = len(partidos_c)
+                        n_ent_c = len(ses_sem_c) - n_part_c
+                        if n_ent_c > 0 and n_part_c > 0:
+                            ses_res_txt = f"{n_ent_c} entr. + {n_part_c} part."
+                        elif n_ent_c > 0:
+                            ses_res_txt = f"{n_ent_c} entr."
+                        elif n_part_c > 0:
+                            ses_res_txt = f"{n_part_c} part."
+                        else:
+                            ses_res_txt = "0 ses."
 
                         # Disponibilidad media de sesiones con disponibilidad registrada
                         pcts_disp_c = []
@@ -1194,41 +1489,14 @@ elif vista_ent_sel == vistas_ent[2]:
                                     carga_sem_val = float(df_m_sem_c.groupby("FECHA")["CARGA"].mean().sum())
                                     carga_sem_txt = f"{carga_sem_val:.0f} UA"
 
-                                df_m_ent_gps = df_m_sem[(~df_m_sem["TIPO_SESION"].astype(str).str.contains("Partido", na=False)) & (df_m_sem["DIS"] > 0)].copy()
-                                if not df_m_ent_gps.empty and refs_90_m.get("tiene_referencias"):
-                                    hsr_col = pd.to_numeric(df_m_ent_gps.get("DIS AI", 0.0), errors="coerce").fillna(0.0)
-                                    if "HID >21" in df_m_ent_gps.columns:
-                                        h21_c = pd.to_numeric(df_m_ent_gps["HID >21"], errors="coerce").fillna(0.0)
-                                        hsr_col = hsr_col.where(hsr_col > 0, h21_c)
-                                    comp_hsr_c = pd.to_numeric(df_m_ent_gps.get("COMP_DIS_AI", 0.0), errors="coerce").fillna(0.0)
-                                    df_m_ent_gps["_HSR_TOT"] = hsr_col + comp_hsr_c
-                                    hsr_por_jug = df_m_ent_gps.groupby(["JUGADOR", "POS"])["_HSR_TOT"].sum()
-                                    pcts_hsr_c = []
-                                    for (jn_c, ps_c), val_hsr_c in hsr_por_jug.items():
-                                        ref_j_c = obtener_ref_partido_jugador_90(refs_90_m, jn_c, pos=ps_c)
-                                        if ref_j_c.get("HSR", 0.0) > 0:
-                                            pcts_hsr_c.append((float(val_hsr_c) / float(ref_j_c["HSR"])) * 100.0)
-                                    if pcts_hsr_c:
-                                        pct_hsr_m = float(np.mean(pcts_hsr_c))
-                                        pct_hsr_txt = f"{pct_hsr_m:.0f}%"
-                                        est_h = evaluar_estado_baremo_pct(pct_hsr_m, baremo_sem_m["HSR"][0], baremo_sem_m["HSR"][1])
-                                        col_hsr_kpi = "#10b981" if est_h == "optimo" else ("#ef4444" if est_h == "alto" else "#f59e0b")
+                                dis_base_c = pd.to_numeric(df_m_sem.get("DIS", 0.0), errors="coerce").fillna(0.0)
+                                dis_comp_c = pd.to_numeric(df_m_sem.get("COMP_DIS", 0.0), errors="coerce").fillna(0.0)
+                                df_m_sem["_DIS_TOT"] = dis_base_c + dis_comp_c
+                                df_m_sem_dis = df_m_sem[df_m_sem["_DIS_TOT"] > 0]
+                                if not df_m_sem_dis.empty:
+                                    dis_sem_val = float(df_m_sem_dis.groupby("FECHA")["_DIS_TOT"].mean().sum())
+                                    dis_sem_txt = f"{dis_sem_val:.1f} km"
 
-                                mask_al = (
-                                    (pd.to_numeric(df_m_sem.get("RATIO A/C", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
-                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C HSR", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
-                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C ACC", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
-                                    | (pd.to_numeric(df_m_sem.get("RATIO A/C DCC", 1.0), errors="coerce").fillna(1.0) >= ACWR_DANGER)
-                                    | (pd.to_numeric(df_m_sem.get("W_Dolor", 0.0), errors="coerce").fillna(0.0) >= 5.0)
-                                    | (
-                                        (pd.to_numeric(df_m_sem.get("TQR", 0.0), errors="coerce").fillna(0.0) > 0)
-                                        & (pd.to_numeric(df_m_sem.get("TQR", 0.0), errors="coerce").fillna(0.0) <= 3.0)
-                                    )
-                                )
-                                n_alertas_c = int(df_m_sem.loc[mask_al, "JUGADOR"].nunique())
-
-                        col_al_kpi = "#ef4444" if n_alertas_c > 0 else "#10b981"
-                        resumen_al_txt = f"{n_alertas_c} al. · {n_inf_c}/{n_tot_c}"
                         ico_micro_card = material_icon("sync", size="1rem", color="#C5A059")
                         ico_riv_card = material_icon("sports_score", size="0.95rem", color="#94a3b8")
 
@@ -1244,10 +1512,10 @@ elif vista_ent_sel == vistas_ent[2]:
                                 f"<div style='display:inline-flex; align-items:center; gap:6px; color:#cbd5e1; font-size:0.8rem; font-weight:700;'>{ico_riv_card}<span>{rival_html}</span></div>"
                                 f"{mini_cal_html}"
                                 f"<div style='display:grid; grid-template-columns:repeat(4,1fr); gap:6px; background:#0b0e14; border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:8px 6px; text-align:center;'>"
-                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Carga Int.</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#f8fafc;'>{esc_html(carga_sem_txt)}</strong></div>"
-                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>% Part. HSR</span><strong class='font-mono-hud' style='font-size:0.85rem; color:{col_hsr_kpi};'>{esc_html(pct_hsr_txt)}</strong></div>"
-                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Disponib.</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#10b981;'>{esc_html(disp_med_txt)}</strong></div>"
-                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Alertas/Ses.</span><strong class='font-mono-hud' style='font-size:0.82rem; color:{col_al_kpi};'>{esc_html(resumen_al_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Carga interna</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#f8fafc;'>{esc_html(carga_sem_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Disponibilidad</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#10b981;'>{esc_html(disp_med_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Distancia total</span><strong class='font-mono-hud' style='font-size:0.85rem; color:#0ea5e9;'>{esc_html(dis_sem_txt)}</strong></div>"
+                                f"<div><span style='display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase;'>Sesiones</span><strong class='font-mono-hud' style='font-size:0.82rem; color:#e2e8f0;'>{esc_html(ses_res_txt)}</strong></div>"
                                 f"</div>"
                                 f"</div>"
                             )
@@ -1967,57 +2235,130 @@ elif vista_ent_sel == vistas_ent[3]:
                 else:
                     opciones_disp = ["Recuperación Post-Partido", "Lesionado", "Readaptación", "Enfermo", "Falta", "Selección", "No disponible"]
                     default_disp = "Disponible"
-                
+
                 disp_dict_clean = {limpiar_nombre(k): v for k, v in sesion.get("disponibilidad", {}).items()}
                 jugs_plantilla = [p["JUGADOR"] for p in st.session_state.plantilla]
-                
-                # --- RENDERIZAR KPIs EN UNA SOLA FILA ---
-                todas_opciones = [default_disp] + opciones_disp
-                conteos = Counter([disp_dict_clean.get(limpiar_nombre(j), default_disp) for j in jugs_plantilla])
-                
-                cols_m = st.columns(len(todas_opciones))
-                for i, opc in enumerate(todas_opciones):
-                    cols_m[i].metric(opc, conteos.get(opc, 0))
-                st.markdown("---")
-                
+                jugs_set_disp = set(jugs_plantilla)
+
                 jugadores_por_estado = {est: [] for est in opciones_disp}
                 for j in jugs_plantilla:
                     est = disp_dict_clean.get(limpiar_nombre(j), default_disp)
                     if est in opciones_disp:
                         jugadores_por_estado[est].append(j)
 
-                st.info(f":material/lightbulb: Por defecto, todos los jugadores de la plantilla que no añadas abajo se marcarán automáticamente como **{default_disp}**.")
-                
-                with st.form(key=f"form_disp_{idx_real}"):
-                    selecciones = {}
-                    
-                    # RENDERIZAR SELECTORES EN UNA SOLA FILA HORIZONTAL
-                    cols_disp = st.columns(len(opciones_disp))
-                    for i, est in enumerate(opciones_disp):
-                        with cols_disp[i]:
-                            selecciones[est] = st.multiselect(f"{est}", jugs_plantilla, default=jugadores_por_estado[est])
-                            
-                    if st.form_submit_button(":material/save: Guardar Disponibilidad", type="primary", use_container_width=True):
-                        disp_final = {}
-                        for j in jugs_plantilla:
-                            asignado = False
-                            for est, lista_jugs in selecciones.items():
-                                if j in lista_jugs:
-                                    disp_final[j] = est
-                                    asignado = True
-                                    break
-                            if not asignado:
-                                disp_final[j] = default_disp
-                                
-                        st.session_state.sesiones[idx_real]["disponibilidad"] = disp_final
-                        
-                        # NUEVO: Recalcular imputación al cambiar la disponibilidad
-                        if st.session_state.sesiones[idx_real].get("informe_generado") and st.session_state.sesiones[idx_real].get("datos_informe"):
-                            st.session_state.sesiones[idx_real]["datos_informe"] = aplicar_imputacion_gps_global(st.session_state.sesiones[idx_real]["datos_informe"], st.session_state.sesiones[idx_real], st.session_state.plantilla)
-                            
-                        guardar_datos(modulo="sesiones")
-                        st.success("Disponibilidad guardada y datos GPS re-imputados correctamente.")
-                        st.rerun()
+                disp_sig = (
+                    idx_real,
+                    sesion.get("fecha"),
+                    sesion.get("tipo"),
+                    sesion.get("competicion", ""),
+                    tuple(sorted(disp_dict_clean.items())),
+                    tuple(jugs_plantilla),
+                )
+                if st.session_state.get(f"_disp_sig_{idx_real}") != disp_sig:
+                    vistos_init = set()
+                    for est in opciones_disp:
+                        k_ms = f"disp_ms_{idx_real}_{est}"
+                        vals_init = []
+                        for j in jugadores_por_estado[est]:
+                            if j in jugs_set_disp and j not in vistos_init:
+                                vals_init.append(j)
+                                vistos_init.add(j)
+                        st.session_state[k_ms] = vals_init
+                    st.session_state[f"_disp_sig_{idx_real}"] = disp_sig
+
+                # Garantizar unicidad en memoria antes de pintar widgets
+                vistos_disp = set()
+                for est in opciones_disp:
+                    k_ms = f"disp_ms_{idx_real}_{est}"
+                    vals_cur = st.session_state.get(k_ms, [])
+                    vals_limpios = []
+                    for j in vals_cur:
+                        if j in jugs_set_disp and j not in vistos_disp:
+                            vals_limpios.append(j)
+                            vistos_disp.add(j)
+                    if vals_limpios != list(vals_cur):
+                        st.session_state[k_ms] = vals_limpios
+
+                # --- RENDERIZAR KPIs EN VIVO EN UNA SOLA FILA ---
+                todas_opciones = [default_disp] + opciones_disp
+                conteos_live = {est: len(st.session_state.get(f"disp_ms_{idx_real}_{est}", [])) for est in opciones_disp}
+                asignados_pre = sum(conteos_live.values())
+                conteos_live[default_disp] = max(0, len(jugs_plantilla) - asignados_pre)
+
+                cols_m = st.columns(len(todas_opciones))
+                for i, opc in enumerate(todas_opciones):
+                    cols_m[i].metric(opc, conteos_live.get(opc, 0))
+                st.markdown("---")
+
+                selecciones = {}
+                filas_disp = [opciones_disp[:3], opciones_disp[3:]] if es_partido else [opciones_disp[:4], opciones_disp[4:]]
+                for fila_ests in filas_disp:
+                    cols_disp = st.columns(len(fila_ests))
+                    for col_i, est in enumerate(fila_ests):
+                        k_ms = f"disp_ms_{idx_real}_{est}"
+                        ocupados_otros = {
+                            p
+                            for e_o in opciones_disp
+                            if e_o != est
+                            for p in st.session_state.get(f"disp_ms_{idx_real}_{e_o}", [])
+                        }
+                        opts_est = [j for j in jugs_plantilla if j not in ocupados_otros]
+                        with cols_disp[col_i]:
+                            selecciones[est] = st.multiselect(f"{est}", options=opts_est, key=k_ms)
+
+                asignados_set = {p for lst in selecciones.values() for p in lst}
+                sin_asignar = [j for j in jugs_plantilla if j not in asignados_set]
+                if sin_asignar:
+                    ico_pend = material_icon("info", size="0.95rem", color="#C5A059")
+                    detalle_pend = (
+                        f": <span style='color:#e2e8f0;'>{', '.join(esc_html(j) for j in sin_asignar)}</span>"
+                        if len(sin_asignar) <= 6
+                        else ""
+                    )
+                    st.markdown(
+                        f"<div style='background:rgba(197,160,89,0.08); border:1px solid rgba(197,160,89,0.22); "
+                        f"border-radius:8px; padding:8px 12px; margin:8px 0 10px 0; font-size:0.8rem; color:#cbd5e1; "
+                        f"display:flex; align-items:center; gap:7px; flex-wrap:wrap;'>"
+                        f"{ico_pend}<span><strong>{len(sin_asignar)} de {len(jugs_plantilla)}</strong> sin estado asignado "
+                        f"(quedarán como <strong>{esc_html(default_disp)}</strong>){detalle_pend}</span></div>",
+                        unsafe_allow_html=True,
+                    )
+                elif jugs_plantilla:
+                    ico_ok_d = material_icon("check_circle", size="0.95rem", color="#10b981")
+                    st.markdown(
+                        f"<div style='background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.22); "
+                        f"border-radius:8px; padding:8px 12px; margin:8px 0 10px 0; font-size:0.8rem; color:#cbd5e1; "
+                        f"display:flex; align-items:center; gap:7px;'>"
+                        f"{ico_ok_d}<span>Plantilla completa asignada (<strong>{len(jugs_plantilla)}/{len(jugs_plantilla)}</strong>).</span></div>",
+                        unsafe_allow_html=True,
+                    )
+
+                if st.button(":material/save: Guardar Disponibilidad", type="primary", use_container_width=True, key=f"btn_save_disp_{idx_real}"):
+                    disp_final = {}
+                    for j in jugs_plantilla:
+                        asignado = False
+                        for est, lista_jugs in selecciones.items():
+                            if j in lista_jugs:
+                                disp_final[j] = est
+                                asignado = True
+                                break
+                        if not asignado:
+                            disp_final[j] = default_disp
+
+                    st.session_state.sesiones[idx_real]["disponibilidad"] = disp_final
+
+                    # NUEVO: Recalcular imputación al cambiar la disponibilidad
+                    if st.session_state.sesiones[idx_real].get("informe_generado") and st.session_state.sesiones[idx_real].get("datos_informe"):
+                        st.session_state.sesiones[idx_real]["datos_informe"] = aplicar_imputacion_gps_global(
+                            st.session_state.sesiones[idx_real]["datos_informe"],
+                            st.session_state.sesiones[idx_real],
+                            st.session_state.plantilla,
+                        )
+
+                    st.session_state.pop(f"_disp_sig_{idx_real}", None)
+                    guardar_datos(modulo="sesiones")
+                    st.success("Disponibilidad guardada y datos GPS re-imputados correctamente.")
+                    st.rerun()
 
             # ---------------------------------------------------------
             # HERRAMIENTA 2: INFORME MAESTRO
@@ -3931,9 +4272,11 @@ elif vista_ent_sel == vistas_ent[4]:
         )
         baremos_sim = obtener_baremos_xmd(st.session_state.get("config_mapeo"))
 
-        md_perfiles = ["MD-4", "MD-3", "MD-2", "MD-1", "MD+1C", "Personalizado"]
+        md_perfiles = ["MD-4", "MD-3", "MD-2", "MD-1", "MD+1", "Personalizado"]
         with st.container(border=True):
-            if st.session_state.get("sim_md_perfil") not in md_perfiles:
+            if st.session_state.get("sim_md_perfil") == "MD+1C":
+                st.session_state["sim_md_perfil"] = "MD+1"
+            elif st.session_state.get("sim_md_perfil") not in md_perfiles:
                 st.session_state["sim_md_perfil"] = "MD-4"
 
             md_perfil_sel = st.segmented_control(
@@ -3946,8 +4289,9 @@ elif vista_ent_sel == vistas_ent[4]:
                 key="sim_md_perfil",
             ) or "MD-4"
 
+            md_perfil_query = "MD+1C" if md_perfil_sel == "MD+1" else md_perfil_sel
             perfil_precarga = obtener_perfil_simulador_md(
-                md_perfil_sel,
+                md_perfil_query,
                 df_hist_real,
                 refs_90_sim,
                 baremos_xmd=baremos_sim,
@@ -4312,20 +4656,55 @@ elif vista_ent_sel == vistas_ent[4]:
             fmt_sim["A/C SPR (Post)"] = "{:.2f}"
         cols_ver_sim.extend(["Techo Seguro (min)", "Techo Carga (UA)", "Pauta Fisiológica"])
 
-        df_sim_table = df_sim.sort_values("Max A/C (Post)", ascending=False)[cols_ver_sim].reset_index(drop=True)
-        estilo_sim = (
-            df_sim_table.style.hide(axis="index")
-            .format(escape="html")
-            .format(fmt_sim)
-            .format_index(escape="html", axis=1)
-            .map(
-                lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;"
-                if isinstance(x, (int, float))
-                else "",
-                subset=cols_post_sim,
+        with st.expander("Ver tabla completa de la plantilla", expanded=False):
+            cf_sim1, cf_sim2 = st.columns(2)
+            filtro_est_sim = cf_sim1.selectbox(
+                "Estado proyectado:",
+                ["Todos", "Riesgo > 1.50", "Precaución 1.30–1.50", "Óptimo <= 1.30"],
+                key="sim_tbl_filtro_estado",
             )
-            .set_table_attributes('class="modern-dark-table"')
-        )
-        st.markdown(estilo_sim.to_html(), unsafe_allow_html=True)
+            pos_sim_set = set(df_sim["POS"].astype(str))
+            pos_sim_opts = (
+                ["Todas"]
+                + [p for p in ("POR", "DEF", "MED", "ATA") if p in pos_sim_set]
+                + sorted(pos_sim_set - {"POR", "DEF", "MED", "ATA"})
+            )
+            filtro_pos_sim = cf_sim2.selectbox(
+                "Demarcación:",
+                pos_sim_opts,
+                key="sim_tbl_filtro_pos",
+            )
+
+            df_sim_filt = df_sim.copy()
+            if filtro_est_sim == "Riesgo > 1.50":
+                df_sim_filt = df_sim_filt[df_sim_filt["Max A/C (Post)"] > ACWR_DANGER]
+            elif filtro_est_sim == "Precaución 1.30–1.50":
+                df_sim_filt = df_sim_filt[
+                    (df_sim_filt["Max A/C (Post)"] > ACWR_SWEET_MAX) & (df_sim_filt["Max A/C (Post)"] <= ACWR_DANGER)
+                ]
+            elif filtro_est_sim == "Óptimo <= 1.30":
+                df_sim_filt = df_sim_filt[df_sim_filt["Max A/C (Post)"] <= ACWR_SWEET_MAX]
+
+            if filtro_pos_sim != "Todas":
+                df_sim_filt = df_sim_filt[df_sim_filt["POS"].astype(str) == filtro_pos_sim]
+
+            if df_sim_filt.empty:
+                st.info("No hay jugadores que coincidan con los filtros seleccionados.")
+            else:
+                df_sim_table = df_sim_filt.sort_values("Max A/C (Post)", ascending=False)[cols_ver_sim].reset_index(drop=True)
+                estilo_sim = (
+                    df_sim_table.style.hide(axis="index")
+                    .format(escape="html")
+                    .format(fmt_sim)
+                    .format_index(escape="html", axis=1)
+                    .map(
+                        lambda x: f"background-color: {color_ratio_ac(x)}; color: black; font-weight: bold;"
+                        if isinstance(x, (int, float))
+                        else "",
+                        subset=cols_post_sim,
+                    )
+                    .set_table_attributes('class="modern-dark-table"')
+                )
+                st.markdown(estilo_sim.to_html(), unsafe_allow_html=True)
 
     _render_simulador_carga_fragment()
