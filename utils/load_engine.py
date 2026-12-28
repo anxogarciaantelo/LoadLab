@@ -1,4 +1,5 @@
 import copy
+import json
 import re
 import unicodedata
 from datetime import date, datetime, timedelta
@@ -4207,3 +4208,543 @@ def construir_evolucion_mensual_lesiones(df_les_filtrada, df_les_rango_base=None
             "Burden_Dias": int(burden_por_mes.get(ym, 0)),
         })
     return pd.DataFrame(filas, columns=cols)
+
+
+# ==============================================================================
+# FASE 14: METADATOS RETROCOMPATIBLES DE LESIONES, RTP INDEPENDIENTE Y TARJETAS DE ANTROPOMETRÍA
+# ==============================================================================
+
+_LESION_META_RE = re.compile(r"\s*\[LL_META\](\{.*?\})\[/LL_META\]\s*$", re.DOTALL)
+
+
+def extraer_meta_lesion(comentarios_raw):
+    """Separa el texto visible del bloque JSON retrocompatible [LL_META]...[/LL_META] en `comentarios`."""
+    if comentarios_raw is None:
+        return "", {}
+    try:
+        if pd.isna(comentarios_raw):
+            return "", {}
+    except Exception:
+        pass
+    txt = str(comentarios_raw)
+    match = _LESION_META_RE.search(txt)
+    if not match:
+        return txt.strip(), {}
+    texto_visible = txt[:match.start()].strip()
+    meta_dict = {}
+    try:
+        parsed = json.loads(match.group(1))
+        if isinstance(parsed, dict):
+            meta_dict = parsed
+    except Exception:
+        meta_dict = {}
+    return texto_visible, meta_dict
+
+
+def _limpiar_meta_vacia(meta):
+    if not isinstance(meta, dict):
+        return {}
+    out = {}
+    for k, v in meta.items():
+        if v is None or v == "" or v == {} or v == []:
+            continue
+        if isinstance(v, dict):
+            sub = _limpiar_meta_vacia(v)
+            if sub:
+                out[str(k)] = sub
+        else:
+            out[str(k)] = v
+    return out
+
+
+def serializar_comentarios_lesion(texto_visible, meta):
+    """Combina el texto visible con metadatos compactos sin crear columnas nuevas en Supabase."""
+    txt = str(texto_visible or "").strip()
+    # Evitar duplicar etiquetas si el usuario las pegase manualmente
+    txt = _LESION_META_RE.sub("", txt).strip()
+    meta_clean = _limpiar_meta_vacia(meta)
+    if not meta_clean:
+        return txt
+    meta_json = json.dumps(meta_clean, ensure_ascii=False, separators=(",", ":"))
+    if txt:
+        return f"{txt}\n\n[LL_META]{meta_json}[/LL_META]"
+    return f"[LL_META]{meta_json}[/LL_META]"
+
+
+def obtener_estado_rtp_manual(lesion):
+    """Lee las decisiones manuales del entrenador en RTP almacenadas en la lesión."""
+    _, meta = extraer_meta_lesion((lesion or {}).get("comentarios", ""))
+    rtp_raw = meta.get("rtp", {}) if isinstance(meta.get("rtp"), dict) else {}
+    extra_raw = rtp_raw.get("extra_sesiones", {}) if isinstance(rtp_raw.get("extra_sesiones"), dict) else {}
+    extra_sesiones = {}
+    for idx in range(4):
+        try:
+            extra_sesiones[idx] = max(int(extra_raw.get(str(idx), extra_raw.get(idx, 0)) or 0), 0)
+        except Exception:
+            extra_sesiones[idx] = 0
+
+    fase_manual = rtp_raw.get("fase_manual")
+    if fase_manual is not None:
+        try:
+            fase_manual = max(0, min(3, int(fase_manual)))
+        except Exception:
+            fase_manual = None
+
+    ses_base = rtp_raw.get("sesiones_base_ajuste")
+    if ses_base is not None:
+        try:
+            ses_base = max(0, int(ses_base))
+        except Exception:
+            ses_base = None
+
+    revisiones = rtp_raw.get("revisiones", [])
+    if not isinstance(revisiones, list):
+        revisiones = []
+
+    return {
+        "extra_sesiones": extra_sesiones,
+        "fase_manual": fase_manual,
+        "sesiones_base_ajuste": ses_base,
+        "ultima_revision_ref": str(rtp_raw.get("ultima_revision_ref") or ""),
+        "revisiones": revisiones,
+    }
+
+
+def calcular_progresion_rtp_manual(req_base, sesiones_rehab_count, rtp_manual=None):
+    """
+    Calcula la fase actual y sesiones completadas/requeridas aplicando ÚNICAMENTE
+    los ajustes manuales decididos por el entrenador (nunca regresiones ni +1 automáticos).
+    """
+    req_b = [max(int(x or 0), 0) for x in (list(req_base) + [0, 0, 0])[:3]]
+    manual = rtp_manual or {}
+    extra = manual.get("extra_sesiones", {}) if isinstance(manual.get("extra_sesiones"), dict) else {}
+    extra_norm = {idx: max(int(extra.get(idx, extra.get(str(idx), 0)) or 0), 0) for idx in range(4)}
+
+    req_fases = [req_b[0] + extra_norm[0], req_b[1] + extra_norm[1], req_b[2] + extra_norm[2], 999]
+    consolidacion_f4 = extra_norm[3]
+    total_ses = max(int(sesiones_rehab_count or 0), 0)
+
+    fase_manual = manual.get("fase_manual")
+    comp_fases = [0, 0, 0, 0]
+
+    if fase_manual is None:
+        fase_actual = 0
+        while fase_actual < 3 and comp_fases[fase_actual] >= req_fases[fase_actual]:
+            fase_actual += 1
+        for _ in range(total_ses):
+            comp_fases[fase_actual] += 1
+            while fase_actual < 3 and comp_fases[fase_actual] >= req_fases[fase_actual]:
+                fase_actual += 1
+    else:
+        fase_ini = max(0, min(3, int(fase_manual)))
+        ses_base = manual.get("sesiones_base_ajuste")
+        ses_post = max(total_ses - int(ses_base or 0), 0)
+        for prev_f in range(fase_ini):
+            comp_fases[prev_f] = req_fases[prev_f]
+        fase_actual = fase_ini
+        for _ in range(ses_post):
+            comp_fases[fase_actual] += 1
+            while fase_actual < 3 and comp_fases[fase_actual] >= req_fases[fase_actual]:
+                fase_actual += 1
+
+    return {
+        "fase_actual": fase_actual,
+        "req_fases": req_fases,
+        "comp_fases": comp_fases,
+        "extra_sesiones": extra_norm,
+        "consolidacion_f4": consolidacion_f4,
+    }
+
+
+def aplicar_decision_rtp_manual(
+    lesion,
+    accion,
+    fase_actual,
+    sesiones_rehab_count,
+    alerta_ref="",
+    motivo="",
+    fecha_str=None,
+    fase_destino=None,
+):
+    """Registra una decisión manual del entrenador en `lesion['comentarios']` preservando `_db_id` e `id`."""
+    texto_vis, meta = extraer_meta_lesion(lesion.get("comentarios", ""))
+    rtp_estado = obtener_estado_rtp_manual(lesion)
+
+    fase_act = max(0, min(3, int(fase_actual or 0)))
+    ses_cnt = max(0, int(sesiones_rehab_count or 0))
+    extra_dict = {str(k): int(v) for k, v in rtp_estado["extra_sesiones"].items() if int(v) > 0}
+    fase_manual = rtp_estado["fase_manual"]
+    ses_base = rtp_estado["sesiones_base_ajuste"]
+    ultima_ref = str(alerta_ref or rtp_estado["ultima_revision_ref"] or "")
+    revisiones = list(rtp_estado["revisiones"])
+
+    fase_log = fase_act + 1
+    if accion == "consolidar":
+        k_f = str(fase_act)
+        extra_dict[k_f] = extra_dict.get(k_f, 0) + 1
+    elif accion == "retroceder":
+        if fase_act > 0:
+            fase_manual = fase_act - 1
+            ses_base = ses_cnt
+            fase_log = fase_manual + 1
+    elif accion == "ajustar_fase":
+        destino = max(0, min(3, int(fase_destino if fase_destino is not None else fase_act)))
+        fase_manual = destino
+        ses_base = ses_cnt
+        fase_log = destino + 1
+    elif accion == "mantener":
+        pass
+    elif accion == "restablecer":
+        extra_dict = {}
+        fase_manual = None
+        ses_base = None
+        ultima_ref = ""
+    else:
+        raise ValueError(f"Acción RTP manual no reconocida: {accion}")
+
+    f_log = str(fecha_str or date.today().strftime("%Y-%m-%d"))
+    revisiones.append({
+        "fecha": f_log,
+        "accion": str(accion),
+        "fase": int(fase_log),
+        "alerta_ref": str(alerta_ref or "")[:120],
+        "motivo": str(motivo or "")[:160],
+    })
+    revisiones = revisiones[-12:]
+
+    if accion == "restablecer" and not revisiones:
+        meta.pop("rtp", None)
+    else:
+        nuevo_rtp = {"revisiones": revisiones}
+        if extra_dict:
+            nuevo_rtp["extra_sesiones"] = extra_dict
+        if fase_manual is not None:
+            nuevo_rtp["fase_manual"] = int(fase_manual)
+            nuevo_rtp["sesiones_base_ajuste"] = int(ses_base or 0)
+        if ultima_ref:
+            nuevo_rtp["ultima_revision_ref"] = ultima_ref
+        meta["rtp"] = nuevo_rtp
+
+    lesion["comentarios"] = serializar_comentarios_lesion(texto_vis, meta)
+    return lesion
+
+
+def evaluar_criterios_independientes_rtp(
+    avg_eq_7d,
+    min_j_7d,
+    fallos_demanda,
+    vmax_hist,
+    vmax_reciente_14d,
+    dolores_7d,
+    fatigas_7d,
+    max_dolor_post_7d,
+    eval_acwr_actual,
+    ratio_ac_actual,
+    ewma_cronica_actual,
+    cronica_pre_lesion,
+    exposiciones_vmax,
+    req_exposiciones,
+):
+    """
+    Evalúa cada criterio RTP de forma estrictamente independiente:
+    un pico de dolor o un ACWR elevado marca en alerta ÚNICAMENTE su propio criterio,
+    sin reiniciar ni invalidar el cumplimiento del resto.
+    """
+    avg_eq = safe_float(avg_eq_7d)
+    min_7d = safe_float(min_j_7d)
+    crit_microciclo = (avg_eq > 0.0) and (min_7d >= avg_eq * 0.85)
+
+    fallos_list = list(fallos_demanda or [])
+    crit_demandas_90 = (min_7d > 0.0) and (len(fallos_list) == 0)
+
+    v_hist = safe_float(vmax_hist)
+    v_rec = safe_float(vmax_reciente_14d)
+    crit_vmax = (v_hist > 0.0) and (v_rec >= v_hist * 0.90)
+
+    dolores = [safe_float(x) for x in (dolores_7d or []) if safe_float(x) > 0.0]
+    fatigas = [safe_float(x) for x in (fatigas_7d or []) if safe_float(x) > 0.0]
+    avg_dolor = float(np.mean(dolores)) if dolores else 0.0
+    avg_fatiga = float(np.mean(fatigas)) if fatigas else 0.0
+    ult_dolor = dolores[-1] if dolores else 0.0
+    ult_fatiga = fatigas[-1] if fatigas else 0.0
+    max_dol_post = safe_float(max_dolor_post_7d)
+    pico_dolor_7d = (avg_dolor >= 4.0) or (ult_dolor >= 4.0) or (max_dol_post >= 4.0)
+    crit_dolor_fatiga = (
+        bool(dolores)
+        and bool(fatigas)
+        and (avg_dolor < 4.0)
+        and (avg_fatiga < 4.0)
+        and (ult_dolor < 4.0)
+        and (ult_fatiga < 4.0)
+        and (max_dol_post < 4.0)
+    )
+
+    ev_ac = eval_acwr_actual if isinstance(eval_acwr_actual, dict) else {}
+    acwr_alerta = bool(ev_ac.get("penalizado", False))
+    crit_acwr = not acwr_alerta
+    r_ac = safe_float(ratio_ac_actual)
+    if acwr_alerta:
+        det_acwr = str(ev_ac.get("motivo") or f"Ratio A/C elevado ({r_ac:.2f})")
+    elif ev_ac.get("motivo"):
+        det_acwr = str(ev_ac.get("motivo"))
+    else:
+        det_acwr = f"Ratio A/C actual: {r_ac:.2f} (Crónica: {safe_float(ewma_cronica_actual):.0f} UA)"
+
+    c_pre = safe_float(cronica_pre_lesion)
+    c_act = safe_float(ewma_cronica_actual)
+    crit_cronica = (c_pre > 0.0) and (c_act >= c_pre * 0.90)
+
+    exp_v = max(int(exposiciones_vmax or 0), 0)
+    req_e = max(int(req_exposiciones or 1), 1)
+    crit_exposiciones = exp_v >= req_e
+
+    avisos = []
+    if pico_dolor_7d:
+        det_d_al = f"Último: {ult_dolor:.0f}/7 | Media 7d: {avg_dolor:.1f}/7"
+        if max_dol_post >= 4.0:
+            det_d_al += f" | Post-sesión máx: {max_dol_post:.0f}/7"
+        avisos.append({"tipo": "dolor", "desc": "Dolor muscular elevado detectado", "metric": det_d_al, "lvl": "rojo"})
+    if acwr_alerta:
+        avisos.append({
+            "tipo": "acwr",
+            "desc": "Pico de Ratio A/C / sobrecarga semanal detectado",
+            "metric": det_acwr,
+            "lvl": "amarillo",
+        })
+
+    return {
+        "crit_microciclo": crit_microciclo,
+        "crit_demandas_90": crit_demandas_90,
+        "crit_vmax": crit_vmax,
+        "crit_dolor_fatiga": crit_dolor_fatiga,
+        "crit_acwr": crit_acwr,
+        "crit_cronica": crit_cronica,
+        "crit_exposiciones": crit_exposiciones,
+        "avg_dolor": avg_dolor,
+        "avg_fatiga": avg_fatiga,
+        "ult_dolor": ult_dolor,
+        "ult_fatiga": ult_fatiga,
+        "has_dolor_fatiga": bool(dolores and fatigas),
+        "det_acwr": det_acwr,
+        "avisos_entrenador": avisos,
+    }
+
+
+def resolver_edicion_lesion(
+    lesion_actual,
+    nueva_fecha_les,
+    nueva_fecha_alta,
+    nuevo_tipo,
+    nueva_zona,
+    nuevo_mecanismo,
+    nuevo_grado,
+    nuevo_estado,
+    nuevo_comentario_visible,
+    sesiones=None,
+    hoy=None,
+):
+    """
+    Aplica una edición completa sobre un registro de lesión existente *in-place*,
+    preservando `_db_id`/`id`, metadatos RTP y la regla de que 'Readaptación' cuenta como alta médica.
+    """
+    if not isinstance(lesion_actual, dict):
+        raise ValueError("Registro de lesión inválido.")
+
+    f_les = _to_date_safe(nueva_fecha_les)
+    f_alta = _to_date_safe(nueva_fecha_alta) if nueva_fecha_alta is not None else None
+    hoy_dt = _to_date_safe(hoy) if hoy is not None else date.today()
+
+    if f_alta is not None and f_alta < f_les:
+        raise ValueError("La fecha de alta no puede ser anterior a la fecha de lesión.")
+
+    _, meta = extraer_meta_lesion(lesion_actual.get("comentarios", ""))
+    meta = dict(meta) if isinstance(meta, dict) else {}
+
+    estado_final = str(nuevo_estado or "Activa").strip() or "Activa"
+    dias_baja_final = None
+
+    if f_alta is not None:
+        dias_baja_final = max((f_alta - f_les).days, 0)
+        meta["fecha_alta"] = f_alta.strftime("%Y-%m-%d")
+        if estado_final == "Activa":
+            estado_final = "Recuperado"
+    else:
+        if estado_final == "Activa":
+            meta.pop("fecha_alta", None)
+            dias_baja_final = None
+        else:
+            # Respeta la regla de que "Readaptación" cuenta como alta médica
+            jug_clean = limpiar_nombre(lesion_actual.get("jugador", ""))
+            fecha_auto = None
+            for s in sorted(sesiones or [], key=lambda x: str(x.get("fecha", ""))):
+                try:
+                    s_dt = datetime.strptime(str(s.get("fecha", ""))[:10], "%Y-%m-%d").date()
+                except Exception:
+                    continue
+                if s_dt > f_les:
+                    disp_map = {limpiar_nombre(k): v for k, v in (s.get("disponibilidad") or {}).items()}
+                    if disp_map.get(jug_clean) in ("Disponible", "Readaptación", "Titular", "Suplente"):
+                        fecha_auto = s_dt
+                        break
+            if fecha_auto is not None:
+                dias_baja_final = max((fecha_auto - f_les).days, 0)
+                meta["fecha_alta"] = fecha_auto.strftime("%Y-%m-%d")
+            else:
+                meta.pop("fecha_alta", None)
+                dias_prev = int(round(safe_float(lesion_actual.get("dias_baja", 0.0))))
+                dias_baja_final = dias_prev if dias_prev > 0 else max((hoy_dt - f_les).days, 0)
+
+    grado_txt = str(nuevo_grado or "").strip()
+    if not grado_txt or grado_txt == "Automática (por días)":
+        meta.pop("grado", None)
+    else:
+        meta["grado"] = grado_txt
+
+    mec_txt = str(nuevo_mecanismo or "Sin contacto").strip()
+    contacto_val = "Sí" if mec_txt.lower() in ("contacto", "sí", "si") else "No"
+
+    lesion_actual["id_sesion"] = f_les.strftime("%Y-%m-%d")
+    lesion_actual["tipo"] = str(nuevo_tipo or lesion_actual.get("tipo", "")).strip()
+    lesion_actual["zona"] = str(nueva_zona or lesion_actual.get("zona", "")).strip()
+    lesion_actual["contacto"] = contacto_val
+    lesion_actual["estado"] = estado_final
+    lesion_actual["dias_baja"] = dias_baja_final
+    lesion_actual["comentarios"] = serializar_comentarios_lesion(nuevo_comentario_visible, meta)
+    return lesion_actual
+
+
+def calcular_composicion_antropometria_df(df):
+    """
+    Calcula sumatorio 4 pliegues, % Graso (Faulkner 1968: 0.153), Kg Magros y asimetrías bilaterales
+    manteniendo las protecciones de Fase 5 (NaN si suma_pliegues <= 0 y NaN si falta un lado).
+    """
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+
+    df_out = df.copy()
+    for col in ("Peso", "P_Tricipital", "P_Subescapular", "P_Suprailiaco", "P_Abdominal"):
+        if col in df_out.columns:
+            df_out[col] = pd.to_numeric(df_out[col], errors="coerce").fillna(0.0)
+        else:
+            df_out[col] = 0.0
+
+    suma_raw = (
+        df_out["P_Tricipital"]
+        + df_out["P_Subescapular"]
+        + df_out["P_Suprailiaco"]
+        + df_out["P_Abdominal"]
+    )
+    df_out["Suma_Pliegues"] = np.where(suma_raw > 0.0, suma_raw, np.nan)
+    df_out["% Graso"] = np.where(suma_raw > 0.0, (suma_raw * 0.153) + 5.783, np.nan)
+    df_out["Peso"] = np.where(df_out["Peso"] > 0.0, df_out["Peso"], np.nan)
+    df_out["Kg Magros"] = np.where(
+        (suma_raw > 0.0) & pd.notna(df_out["Peso"]),
+        df_out["Peso"] * (1.0 - (df_out["% Graso"] / 100.0)),
+        np.nan,
+    )
+
+    for part, col_d, col_i in (
+        ("Bíceps", "Per_Biceps_D", "Per_Biceps_I"),
+        ("Muslo", "Per_Muslo_D", "Per_Muslo_I"),
+        ("Pierna", "Per_Pierna_D", "Per_Pierna_I"),
+    ):
+        val_d = pd.to_numeric(df_out[col_d], errors="coerce") if col_d in df_out.columns else pd.Series(np.nan, index=df_out.index)
+        val_i = pd.to_numeric(df_out[col_i], errors="coerce") if col_i in df_out.columns else pd.Series(np.nan, index=df_out.index)
+        ambos_validos = val_d.notna() & val_i.notna() & (val_d > 0.0) & (val_i > 0.0)
+        df_out[f"Asimetría {part}"] = np.where(
+            ambos_validos,
+            (np.abs(val_d - val_i) / np.maximum(val_d, val_i)) * 100.0,
+            np.nan,
+        )
+    return df_out
+
+
+def construir_resumen_valoraciones_antro(df_antro):
+    """Agrupa registros antropométricos por fecha de valoración (más reciente primero) respetando NaN."""
+    if df_antro is None or df_antro.empty or "fecha" not in df_antro.columns:
+        return []
+
+    df_calc = calcular_composicion_antropometria_df(df_antro)
+    df_calc["_fecha_str"] = df_calc["fecha"].astype(str).str.slice(0, 10)
+    df_calc = df_calc[df_calc["_fecha_str"].str.len() >= 10].copy()
+    if df_calc.empty:
+        return []
+
+    res = []
+    fechas_ord = sorted(df_calc["_fecha_str"].dropna().unique().tolist(), reverse=True)
+    for f_str in fechas_ord:
+        sub = df_calc[df_calc["_fecha_str"] == f_str]
+        n_jug = int(sub["jugador"].nunique()) if "jugador" in sub.columns else len(sub)
+        n_plieg = int(sub["Suma_Pliegues"].notna().sum())
+        peso_m = sub["Peso"].mean()
+        plieg_m = sub["Suma_Pliegues"].mean()
+        grasa_m = sub["% Graso"].mean()
+        magra_m = sub["Kg Magros"].mean()
+        res.append({
+            "fecha": f_str,
+            "anio_mes": f_str[:7],
+            "n_jugadores": n_jug,
+            "n_con_pliegues": n_plieg,
+            "solo_pesaje": n_plieg == 0,
+            "peso_medio": float(peso_m) if pd.notna(peso_m) else np.nan,
+            "pliegues_medio": float(plieg_m) if pd.notna(plieg_m) else np.nan,
+            "grasa_media": float(grasa_m) if pd.notna(grasa_m) else np.nan,
+            "magra_media": float(magra_m) if pd.notna(magra_m) else np.nan,
+        })
+    return res
+
+
+def construir_tarjetas_jugador_antro(df_jug):
+    """
+    Construye la lista cronológica inversa (más reciente primero) de tarjetas de valoración
+    para un jugador, calculando deltas respecto a la medición anterior válida y evitando 100% falsos.
+    """
+    if df_jug is None or df_jug.empty:
+        return []
+
+    df_calc = calcular_composicion_antropometria_df(df_jug)
+    df_calc["_fecha_str"] = df_calc["fecha"].astype(str).str.slice(0, 10)
+    df_calc["_fecha_dt"] = pd.to_datetime(df_calc["_fecha_str"], errors="coerce")
+    df_calc = df_calc.sort_values("_fecha_dt", ascending=True).reset_index(drop=True)
+
+    prev_peso = np.nan
+    prev_plieg = np.nan
+    prev_grasa = np.nan
+    tarjetas_asc = []
+
+    def _opt_float(v):
+        return float(v) if pd.notna(v) else np.nan
+
+    for _, row in df_calc.iterrows():
+        peso = _opt_float(row.get("Peso"))
+        plieg = _opt_float(row.get("Suma_Pliegues"))
+        grasa = _opt_float(row.get("% Graso"))
+        magra = _opt_float(row.get("Kg Magros"))
+
+        delta_peso = (peso - prev_peso) if (pd.notna(peso) and pd.notna(prev_peso)) else np.nan
+        delta_plieg = (plieg - prev_plieg) if (pd.notna(plieg) and pd.notna(prev_plieg)) else np.nan
+        delta_grasa = (grasa - prev_grasa) if (pd.notna(grasa) and pd.notna(prev_grasa)) else np.nan
+
+        if pd.notna(peso):
+            prev_peso = peso
+        if pd.notna(plieg):
+            prev_plieg = plieg
+        if pd.notna(grasa):
+            prev_grasa = grasa
+
+        tarjetas_asc.append({
+            "fecha": str(row.get("_fecha_str", "")),
+            "solo_pesaje": pd.isna(plieg),
+            "peso": peso,
+            "suma_pliegues": plieg,
+            "pct_graso": grasa,
+            "kg_magros": magra,
+            "delta_peso": delta_peso,
+            "delta_pliegues": delta_plieg,
+            "delta_grasa": delta_grasa,
+            "asim_muslo": _opt_float(row.get("Asimetría Muslo")),
+            "asim_pierna": _opt_float(row.get("Asimetría Pierna")),
+            "asim_biceps": _opt_float(row.get("Asimetría Bíceps")),
+        })
+
+    return list(reversed(tarjetas_asc))

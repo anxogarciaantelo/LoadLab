@@ -38,6 +38,18 @@ _MATERIAL_SVG_PATHS = {
     "traffic": '<path d="M20 10h-3V8.86c1.72-.45 3-2 3-3.86h-3V4c0-.55-.45-1-1-1H8c-.55 0-1 .45-1 1v1H4c0 1.86 1.28 3.41 3 3.86V10H4c0 1.86 1.28 3.41 3 3.86V15H4c0 1.86 1.28 3.41 3 3.86V20c0 .55.45 1 1 1h8c.55 0 1-.45 1-1v-1.14c1.72-.45 3-2 3-3.86h-3v-1.14c1.72-.45 3-2 3-3.86zm-8 9c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2zm0-5c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2zm0-5c-1.11 0-2-.9-2-2s.89-2 2-2 2 .9 2 2-.89 2-2 2z"/>',
     "verified": '<path d="m23 12-2.44-2.79.34-3.69-3.61-.82-1.89-3.2L12 2.96 8.6 1.5 6.71 4.69 3.1 5.5l.34 3.7L1 12l2.44 2.79-.34 3.7 3.61.82L8.6 22.5l3.4-1.47 3.4 1.46 1.89-3.19 3.61-.82-.34-3.69L23 12zm-12.91 4.72-3.8-3.81 1.48-1.48 2.32 2.33 5.85-5.87 1.48 1.48-7.33 7.35z"/>',
     "warning": '<path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>',
+    "accessibility_new": '<path d="M20.5 6c-2.61.7-5.67 1-8.5 1s-5.89-.3-8.5-1L3 8c1.86.5 4 .83 6 1v13h2v-6h2v6h2V9c2-.17 4.14-.5 6-1l-.5-2zM12 6c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"/>',
+    "add_circle": '<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2z"/>',
+    "analytics": '<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 12h2v5H7zm8-5h2v10h-2zm-4 7h2v3h-2zm0-4h2v2h-2z"/>',
+    "arrow_back": '<path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>',
+    "edit_note": '<path d="M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71a.996.996 0 0 1 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z"/>',
+    "filter_alt": '<path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/>',
+    "history": '<path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/>',
+    "scale": '<path d="M14 11V8c4.56-.58 8-3.1 8-6H2c0 2.9 3.44 5.42 8 6v3c-3.68.73-8 3.61-8 11h6v-2H4.13c.93-6.83 6.65-7.2 7.87-7.2s6.94.37 7.87 7.2H16v2h6c0-7.39-4.32-10.27-8-11zm-2-5c-2.61 0-5.13-.76-6.97-2h13.94c-1.84 1.24-4.36 2-6.97 2zm0 10c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zm0 4c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/>',
+    "search": '<path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>',
+    "straighten": '<path d="M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 10H3V8h2v4h2V8h2v4h2V8h2v4h2V8h2v4h2V8h2v8z"/>',
+    "undo": '<path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/>',
+    "visibility": '<path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>',
 }
 
 
@@ -323,3 +335,77 @@ def render_microcycle_progress_bar(
         f'</div>'
     )
     st.markdown(html_bar, unsafe_allow_html=True)
+
+
+def render_antro_card(
+    titulo,
+    badge_txt="",
+    metricas=None,
+    subtitulo="",
+    pie_html="",
+    color_borde="#C5A059",
+    icono="calendar_month",
+    avatar_html="",
+    badge_color=None,
+):
+    """Renderiza una tarjeta Dark Mode unificada para valoraciones y jugadores en Antropometría."""
+    b_col = badge_color or color_borde
+    head_left = (
+        f'<div style="display:inline-flex; align-items:center; gap:9px; min-width:0;">'
+        f'{avatar_html if avatar_html else material_icon(icono, size="1.05rem", color=color_borde)}'
+        f'<div style="min-width:0;">'
+        f'<div style="color:#f8fafc; font-size:0.95rem; font-weight:800; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="{esc_html(titulo)}">{esc_html(titulo)}</div>'
+        + (f'<div style="color:#94a3b8; font-size:0.72rem; font-weight:600; margin-top:2px;">{esc_html(subtitulo)}</div>' if subtitulo else "")
+        + f'</div></div>'
+    )
+    badge_html = (
+        f'<span class="font-mono-hud" style="font-size:0.66rem; font-weight:800; text-transform:uppercase; letter-spacing:0.4px; color:{b_col}; background:{b_col}18; border:1px solid {b_col}40; padding:2px 8px; border-radius:999px; white-space:nowrap;">{esc_html(badge_txt)}</span>'
+        if badge_txt
+        else ""
+    )
+
+    items = list(metricas or [])
+    n_cols = max(len(items), 1)
+    cells_html = []
+    for m in items:
+        lbl = esc_html(m.get("label", ""))
+        val = esc_html(m.get("value", "-"))
+        val_col = m.get("color", "#f8fafc")
+        delta_txt = str(m.get("delta", "") or "").strip()
+        delta_col = m.get("delta_color", "#94a3b8")
+        d_html = (
+            f'<div class="font-mono-hud" style="font-size:0.64rem; color:{delta_col}; font-weight:700; margin-top:2px;">{esc_html(delta_txt)}</div>'
+            if delta_txt
+            else ""
+        )
+        cells_html.append(
+            f'<div style="text-align:center; padding:2px 4px;">'
+            f'<span style="display:block; font-size:0.58rem; color:#94a3b8; font-weight:800; text-transform:uppercase; letter-spacing:0.35px; margin-bottom:2px;">{lbl}</span>'
+            f'<strong class="font-mono-hud" style="font-size:0.9rem; color:{val_col}; font-weight:800; line-height:1.15;">{val}</strong>'
+            f'{d_html}'
+            f'</div>'
+        )
+
+    grid_html = (
+        f'<div style="display:grid; grid-template-columns:repeat({n_cols}, 1fr); gap:6px; background:#0b0e14; border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:9px 7px; margin-top:10px;">'
+        f'{"".join(cells_html)}'
+        f'</div>'
+        if items
+        else ""
+    )
+    footer_div = (
+        f'<div style="margin-top:8px; padding-top:7px; border-top:1px solid rgba(255,255,255,0.06);">{pie_html}</div>'
+        if pie_html
+        else ""
+    )
+
+    card_html = (
+        f'<div class="ll-antro-card" style="background: radial-gradient(120% 100% at 50% 0%, {color_borde}16 0%, #111318 75%); '
+        f'border:1px solid rgba(255,255,255,0.08); border-top:3px solid {color_borde}; border-radius:12px; '
+        f'padding:13px 14px; margin-bottom:8px; box-shadow:0 8px 20px rgba(0,0,0,0.35);">'
+        f'<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">{head_left}{badge_html}</div>'
+        f'{grid_html}'
+        f'{footer_div}'
+        f'</div>'
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
